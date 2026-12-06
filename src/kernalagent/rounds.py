@@ -3,16 +3,20 @@ import os
 import re
 from pathlib import Path
 from statistics import median
+from uuid import uuid4
 
-from .compare import comparable_runs, read_run
-from .experiment import load_case, load_object, save_result, validate_block_size, validate_implementation
+from .experiment import load_case, load_object, save_result, save_text, validate_block_size, validate_implementation
+from .pair import PairSpec, execution_lock, fingerprint, measure_pair
 from .workflow import bench, link, read_profile
 
 NOISE_MULTIPLIER = 2
 
 
 def load_plan(path: Path, **overrides) -> dict:
-    plan = {**load_object(path), **{key: value for key, value in overrides.items() if value is not None}}
+    plan = load_object(path)
+    plan.pop("run_id", None)
+    plan.pop("plan_sha256", None)
+    plan.update({key: value for key, value in overrides.items() if value is not None})
     additional = plan.get("also_compare")
     if overrides.get("also_compare") is None and isinstance(additional, list):
         chosen = tuple(overrides[key] for key in ("baseline", "candidate") if overrides.get(key) is not None)
@@ -53,14 +57,20 @@ def validate_plan(plan: dict, origin: Path) -> dict:
         if not isinstance(config_path, str) or not config_path:
             raise ValueError(f"{name}: config must be a benchmark configuration path")
         path = (origin / config_path).resolve()
-        config, recorded = load_case(path)
+        config_sha = hashlib.sha256(path.read_bytes()).hexdigest()
+        if "config_sha256" in scenario and scenario["config_sha256"] != config_sha:
+            raise ValueError(
+                f"{name}: config_sha256 differs for {path}. Saved {scenario['config_sha256']}, current {config_sha}"
+            )
+        config, recorded = load_case(path, config_sha256=config_sha)
         if config.operator != "softmax":
             raise ValueError(f"{name}: experiment requires a Softmax configuration")
-        config_sha = hashlib.sha256(path.read_bytes()).hexdigest()
         input_sha = recorded["sha256"] if recorded else None
-        for key, digest in (("config_sha256", config_sha), ("input_sha256", input_sha)):
-            if key in scenario and scenario[key] != digest:
-                raise ValueError(f"{name}: {key} differs from the saved plan")
+        if "input_sha256" in scenario and scenario["input_sha256"] != input_sha:
+            source = recorded["source_path"] if recorded else path
+            raise ValueError(
+                f"{name}: input_sha256 differs for {source}. Saved {scenario['input_sha256']}, current {input_sha}"
+            )
         block_size = scenario.get("block_size", 1)
         validate_block_size(block_size)
         profile = scenario.get("profile", True)
@@ -83,52 +93,37 @@ def evaluate(deltas: list[float], noise: float) -> str:
     return "当前数据不足以确认收益"
 
 
-def measure_pair(config: Path, block: int, directory: Path, order: tuple[str, str]) -> dict:
-    paths = [directory / f"{index}-{name}.json" for index, name in enumerate(order, start=1)]
-    results = [bench(config, name, path, block_size=block) for name, path in zip(order, paths)]
-    runs = comparable_runs(*paths)
-    return {
-        "order": list(order),
-        "timing_method": runs[0].conditions["timing_method"],
-        "calls_per_sample": block,
-        "runs": [
-            {
-                "file": path,
-                "median_ms": median(run.latencies_ms),
-                "correctness": result["correctness"],
-                "initialization": result["implementation_details"],
-            }
-            for path, run, result in zip(paths, runs, results)
-        ],
-    }
-
-
 def run_scenario(plan: dict, scenario: dict, output: Path) -> dict:
-    config, _ = load_case(scenario["config"])
+    config, _ = load_case(scenario["config"], config_sha256=scenario["config_sha256"])
     baselines = (plan["baseline"], *plan["also_compare"])
     candidate = plan["candidate"]
-    block = scenario["block_size"]
     aa = {name: [] for name in (*baselines, candidate)}
     ab = {name: [] for name in baselines}
+    conditions = None
+
+    def execute(phase: str, name: str, number: int, order: tuple[str, str]) -> dict:
+        nonlocal conditions
+        spec = PairSpec(
+            plan["run_id"], scenario["name"], phase, name, number, scenario["config"],
+            scenario["config_sha256"], scenario["input_sha256"], order, scenario["block_size"],
+        )
+        pair = measure_pair(spec, output.parent, benchmark=bench, expected_conditions=conditions)
+        conditions = pair["conditions"]
+        return pair
+
     for index in range(1, plan["rounds"] + 1):
         for name, pairs in aa.items():
-            pair = measure_pair(scenario["config"], block, output / "aa" / name / str(index), (name, name))
+            pair = execute("aa", name, index, (name, name))
             pair["delta_ms"] = pair["runs"][0]["median_ms"] - pair["runs"][1]["median_ms"]
             pairs.append(pair)
     for index in range(1, plan["rounds"] + 1):
         for name, pairs in ab.items():
             order = (name, candidate) if index % 2 else (candidate, name)
-            pair = measure_pair(scenario["config"], block, output / "ab" / name / str(index), order)
+            pair = execute("ab", name, index, order)
             base, cand = (pair["runs"][order.index(implementation)]["median_ms"] for implementation in (name, candidate))
             pair["delta_ms"] = base - cand
             pair["speedup"] = base / cand
             pairs.append(pair)
-
-    anchor = aa[plan["baseline"]][0]["runs"][0]["file"]
-    for comparisons in (aa, ab):
-        for pairs in comparisons.values():
-            for pair in pairs:
-                comparable_runs(anchor, pair["runs"][0]["file"])
 
     noise = {name: max(abs(pair["delta_ms"]) for pair in pairs) for name, pairs in aa.items()}
     comparisons = {}
@@ -146,7 +141,7 @@ def run_scenario(plan: dict, scenario: dict, output: Path) -> dict:
     return {
         "name": scenario["name"], "shape": list(config.shape), "dtype": config.dtype, "samples": config.samples,
         "config": scenario["config"], "aa": aa, "ab": ab, "noise_ms": noise, "comparisons": comparisons,
-        "profile": {}, "conditions": read_run(anchor).conditions,
+        "profile": {}, "conditions": conditions,
     }
 
 
@@ -156,22 +151,51 @@ def capture_scenario(plan: dict, scenario: dict, measured: dict, output: Path) -
     baseline, candidate = plan["baseline"], plan["candidate"]
     pair = measured["ab"][baseline][0]
     for name, run in zip(pair["order"], pair["runs"]):
-        directory = output / "profiles" / name
-        details = directory / "capture.json"
-        try:
-            timeline = collect(scenario["config"], name, directory, block_size=scenario["block_size"])
-            profile = read_profile(timeline, run["file"])
-            metadata = load_object(details)
-            measured["profile"][name] = {
-                "status": "captured", "details": details, "timeline": timeline, "trace": profile["trace"],
-                "sqlite": directory / metadata["sqlite"], "version": metadata["nsight_version"],
-                "kernels": profile["kernel_summary"],
-            }
-        except (OSError, RuntimeError, ValueError) as error:
-            measured["profile"][name] = {
-                "status": "pending_acceptance", "error": str(error),
-                **({"details": details} if details.is_file() else {}),
-            }
+        profiles = output / "profiles"
+        directory = profiles / name
+        retry = 1
+        while directory.exists():
+            try:
+                saved = read_capture(directory, scenario, name, run["file"])
+            except (OSError, ValueError):
+                directory = profiles / f"{name}-retry-{retry}"
+                retry += 1
+            else:
+                measured["profile"][name] = saved
+                break
+        else:
+            details = directory / "capture.json"
+            try:
+                collect(scenario["config"], name, directory, block_size=scenario["block_size"])
+                measured["profile"][name] = read_capture(directory, scenario, name, run["file"])
+            except (OSError, RuntimeError, ValueError) as error:
+                measured["profile"][name] = {
+                    "status": "pending_acceptance", "error": str(error),
+                    **({"details": details} if details.is_file() else {}),
+                }
+
+
+def read_capture(directory: Path, scenario: dict, name: str, raw_result: Path) -> dict:
+    details = directory / "capture.json"
+    metadata = load_object(details)
+    if metadata.get("config_sha256") != scenario["config_sha256"] or metadata.get("implementation") != name:
+        raise ValueError(f"{details}: capture differs from the saved plan")
+    if metadata.get("status") == "pending_acceptance" and isinstance(metadata.get("error"), str):
+        diagnostics = metadata.get("diagnostics")
+        if not isinstance(diagnostics, list) or not all(isinstance(line, str) for line in diagnostics):
+            raise ValueError(f"{details}: invalid capture diagnostics")
+        return {
+            "status": "pending_acceptance", "details": details,
+            "error": "; ".join(diagnostics[:4]) or metadata["error"],
+        }
+    timeline, sqlite = directory / "timeline.json", directory / "timeline.sqlite"
+    if metadata.get("status") != "captured" or not sqlite.is_file() or not (directory / "capture.nsys-rep").is_file():
+        raise ValueError(f"{details}: incomplete capture")
+    profile = read_profile(timeline, raw_result)
+    return {
+        "status": "captured", "details": details, "timeline": timeline, "trace": profile["trace"],
+        "sqlite": sqlite, "version": metadata.get("nsight_version"), "kernels": profile["kernel_summary"],
+    }
 
 
 def write_experiment_report(plan: dict, scenarios: list[dict], destination: Path) -> None:
@@ -219,7 +243,7 @@ def write_experiment_report(plan: dict, scenarios: list[dict], destination: Path
                     first, second = pair["runs"]
                     order = " → ".join(f"`{implementation}`" for implementation in pair["order"])
                     lines.append(
-                        f"| `{name}` | {index} | {order} | "
+                        f"| `{name}` | [{index}](<{link(pair['completion'], destination)}>) | {order} | "
                         f"[{first['median_ms'] * 1000:.3f}](<{link(first['file'], destination)}>) | "
                         f"[{second['median_ms'] * 1000:.3f}](<{link(second['file'], destination)}>) | "
                         f"{pair['delta_ms'] * 1000:+.3f} |"
@@ -262,14 +286,20 @@ def write_experiment_report(plan: dict, scenarios: list[dict], destination: Path
                 ]
         else:
             lines.append("该场景未采集 Nsight。")
-    destination.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    save_text(destination, "\n".join(lines) + "\n")
 
 
 def run_experiment(raw: dict, origin: Path, output: Path) -> Path:
     plan = validate_plan(raw, origin)
     output = output.resolve()
     output.mkdir(parents=True, exist_ok=False)
-    plan_path = output / "plan.json"
+    with execution_lock(output / "experiment.lock"):
+        plan["run_id"] = uuid4().hex
+        save_plan(plan, output)
+        return execute_experiment(plan, output)
+
+
+def save_plan(plan: dict, output: Path) -> None:
     scenarios = []
     for scenario in plan["scenarios"]:
         try:
@@ -277,7 +307,40 @@ def run_experiment(raw: dict, origin: Path, output: Path) -> Path:
         except ValueError:
             path = str(scenario["config"])
         scenarios.append({**scenario, "config": path})
-    save_result(plan_path, {**plan, "scenarios": scenarios})
+    document = {**plan, "scenarios": scenarios}
+    save_result(output / "plan.json", {**document, "plan_sha256": fingerprint(document)})
+
+
+def resume_experiment(output: Path) -> Path:
+    output = output.resolve()
+    plan_path = output / "plan.json"
+    if not plan_path.is_file():
+        raise ValueError(f"{output}: no saved plan.json. Start a new experiment")
+    with execution_lock(output / "experiment.lock"):
+        try:
+            saved = load_object(plan_path)
+            sealed = "run_id" in saved or "plan_sha256" in saved
+            run_id = saved.pop("run_id", None)
+            digest = saved.pop("plan_sha256", None)
+            if sealed and (
+                not isinstance(run_id, str) or not re.fullmatch(r"[0-9a-f]{32}", run_id)
+                or digest != fingerprint({**saved, "run_id": run_id})
+            ):
+                raise ValueError(f"{plan_path}: saved plan fingerprint differs")
+            plan = validate_plan(saved, output)
+            for scenario in saved["scenarios"]:
+                if "config_sha256" not in scenario or "input_sha256" not in scenario:
+                    raise ValueError(f"{scenario['name']}: saved plan is missing config or input fingerprints")
+        except (OSError, ValueError) as error:
+            raise ValueError(f"{error}. Start in a new run directory") from error
+        plan["run_id"] = run_id or uuid4().hex
+        if run_id is None:
+            # Older plans can be resumed, but their flat result files have no attempt identity.
+            save_plan(plan, output)
+        return execute_experiment(plan, output)
+
+
+def execute_experiment(plan: dict, output: Path) -> Path:
     measurements = [run_scenario(plan, scenario, output / scenario["name"]) for scenario in plan["scenarios"]]
     for scenario, measured in zip(plan["scenarios"], measurements):
         if plan["profile"] and scenario["profile"]:
@@ -286,14 +349,14 @@ def run_experiment(raw: dict, origin: Path, output: Path) -> Path:
     # Keep result references portable relative to the summary next to the saved plan.
     def portable(value):
         if isinstance(value, Path):
-            return link(value, plan_path)
+            return link(value, output / "summary.json")
         if isinstance(value, dict):
             return {key: portable(item) for key, item in value.items()}
         if isinstance(value, list):
             return [portable(item) for item in value]
         return value
 
-    save_result(output / "summary.json", {"plan": plan_path.name, "scenarios": portable(measurements)})
+    save_result(output / "summary.json", {"run_id": plan["run_id"], "plan": "plan.json", "scenarios": portable(measurements)})
     report = output / "report.md"
     write_experiment_report(plan, measurements, report)
     return report

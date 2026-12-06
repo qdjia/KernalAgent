@@ -74,8 +74,8 @@ class ExperimentConfig:
         return cls(tuple(shape), dtype, warmup, samples, seed, operator)
 
 
-def load_case(path: Path) -> tuple[ExperimentConfig, dict[str, Any] | None]:
-    payload = load_object(path)
+def load_case(path: Path, *, config_sha256: str | None = None) -> tuple[ExperimentConfig, dict[str, Any] | None]:
+    payload = load_object(path, expected_sha256=config_sha256)
     input_file = payload.pop("input_file", None)
     config = ExperimentConfig.parse(payload, payload.pop("operator", "softmax"))
     if input_file is None:
@@ -100,9 +100,12 @@ def load_case(path: Path) -> tuple[ExperimentConfig, dict[str, Any] | None]:
     return config, {**recorded, "sha256": hashlib.sha256(data).hexdigest(), "source_path": source}
 
 
-def load_object(path: Path) -> dict[str, Any]:
+def load_object(path: Path, *, expected_sha256: str | None = None) -> dict[str, Any]:
     try:
-        payload = json.loads(path.read_text(encoding="utf-8-sig"))
+        data = path.read_bytes()
+        if expected_sha256 is not None and hashlib.sha256(data).hexdigest() != expected_sha256:
+            raise ValueError("config_sha256 differs from the saved plan or pair spec")
+        payload = json.loads(data.decode("utf-8-sig"))
     except (ValueError, OSError) as error:
         raise ValueError(f"{path}: {error}") from error
     if not isinstance(payload, dict):
@@ -111,7 +114,10 @@ def load_object(path: Path) -> dict[str, Any]:
 
 
 def save_result(path: Path, result: dict[str, Any]) -> None:
-    content = json.dumps(result, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
+    save_text(path, json.dumps(result, indent=2, ensure_ascii=False, allow_nan=False) + "\n")
+
+
+def save_text(path: Path, content: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile(dir=path.parent, delete=False) as temporary:
         temporary_path = Path(temporary.name)

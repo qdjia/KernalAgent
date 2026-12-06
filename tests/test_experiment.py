@@ -74,15 +74,19 @@ class ResultTests(unittest.TestCase):
     def test_aa_precedes_alternating_ab(self):
         order = []
 
-        def bench_stub(config, implementation, output, *, block_size):
+        def bench_stub(config, implementation, output, *, block_size, pair_execution):
             order.append(implementation)
-            result = {**self.result, "implementation": implementation, "implementation_details": {}}
+            result = {**self.result, "implementation": implementation, "pair_execution": pair_execution}
             save_result(output, result)
             return result
 
-        plan = {"baseline": "torch_builtin", "candidate": "nvrtc_fused", "also_compare": [], "rounds": 2}
+        plan = validate_plan({
+            "baseline": "torch_builtin", "candidate": "nvrtc_fused", "rounds": 2, "profile": False,
+            "scenarios": [{"name": "test", "config": "softmax.json"}],
+        }, EXAMPLES)
+        plan["run_id"] = "test-run"
         with patch("kernalagent.rounds.bench", side_effect=bench_stub):
-            result = run_scenario(plan, {"name": "test", "config": EXAMPLES / "softmax.json", "block_size": 1}, self.directory)
+            result = run_scenario(plan, plan["scenarios"][0], self.directory / "test")
         a, b = plan["baseline"], plan["candidate"]
         self.assertEqual(order, [a, a, b, b] * 2 + [a, b, b, a])
         self.assertEqual(result["comparisons"][a]["verdict"], "当前数据不足以确认收益")

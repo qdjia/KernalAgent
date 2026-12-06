@@ -7,8 +7,12 @@ from .compare import comparable_runs
 from .experiment import IMPLEMENTATIONS, ExperimentConfig, load_case, load_object, save_result
 
 
-def bench(config: Path, implementation: str, output: Path, *, block_size: int = 1) -> dict:
-    experiment, recorded = load_case(config)
+def bench(
+    config: Path, implementation: str, output: Path, *, block_size: int = 1, pair_execution: dict | None = None
+) -> dict:
+    experiment, recorded = load_case(config, config_sha256=pair_execution["config_sha256"] if pair_execution else None)
+    if pair_execution and (recorded["sha256"] if recorded else None) != pair_execution["input_sha256"]:
+        raise ValueError(f"{config}: input_sha256 differs from the pair spec")
     inputs = [config]
     if recorded:
         inputs.append(recorded["source_path"])
@@ -21,6 +25,8 @@ def bench(config: Path, implementation: str, output: Path, *, block_size: int = 
             raise RuntimeError("PyTorch is required for bench. Use `uv run --extra cuda kernalagent bench`.") from error
         raise
     result = run_benchmark(experiment, implementation, recorded, block_size=block_size)
+    if pair_execution:
+        result["pair_execution"] = pair_execution
     save_result(output, result)
     if not result["correctness"]["passed"]:
         raise RuntimeError(f"correctness check failed. See {output} for details.")

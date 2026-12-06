@@ -1,7 +1,9 @@
 import argparse
+import json
 import sqlite3
 import subprocess
 import sys
+from contextlib import redirect_stdout
 from pathlib import Path
 
 from .compare import compare
@@ -57,12 +59,18 @@ def main() -> int:
     agent.add_argument("--profile", action=argparse.BooleanOptionalAction, default=None)
 
     experiment = commands.add_parser("experiment", help="run interleaved A/A and A/B Softmax measurements")
-    experiment.add_argument("plan", type=Path)
-    experiment.add_argument("--output-dir", type=Path, required=True)
+    experiment.add_argument("plan", type=Path, nargs="?")
+    target = experiment.add_mutually_exclusive_group(required=True)
+    target.add_argument("--output-dir", type=Path)
+    target.add_argument("--resume", type=Path, metavar="RUN_DIR", help="continue from RUN_DIR/plan.json")
     experiment.add_argument("--baseline", choices=IMPLEMENTATIONS)
     experiment.add_argument("--candidate", choices=IMPLEMENTATIONS)
     experiment.add_argument("--also-compare", choices=IMPLEMENTATIONS, action="append")
     experiment.add_argument("--profile", action=argparse.BooleanOptionalAction, default=None)
+
+    pair = commands.add_parser("pair", help="execute or recover one pair from an explicit JSON spec")
+    pair.add_argument("spec", type=Path)
+    pair.add_argument("--run-dir", type=Path, required=True)
 
     args = parser.parse_args()
     try:
@@ -95,14 +103,24 @@ def main() -> int:
                 )
                 print(f"Saved report to {path}")
             case "experiment":
-                from .rounds import load_plan, run_experiment
+                from .rounds import load_plan, resume_experiment, run_experiment
 
-                plan = load_plan(
-                    args.plan, baseline=args.baseline, candidate=args.candidate,
-                    also_compare=args.also_compare, profile=args.profile,
-                )
-                path = run_experiment(plan, args.plan.parent, args.output_dir)
+                overrides = dict(baseline=args.baseline, candidate=args.candidate, also_compare=args.also_compare, profile=args.profile)
+                if args.resume:
+                    if args.plan is not None or any(value is not None for value in overrides.values()):
+                        experiment.error("--resume uses the saved plan and does not accept a plan argument or overrides")
+                    path = resume_experiment(args.resume)
+                else:
+                    if args.plan is None:
+                        experiment.error("a plan is required with --output-dir")
+                    path = run_experiment(load_plan(args.plan, **overrides), args.plan.parent, args.output_dir)
                 print(f"Saved report to {path}")
+            case "pair":
+                from .pair import PairSpec, measure_pair
+
+                with redirect_stdout(sys.stderr):
+                    result = measure_pair(PairSpec.from_file(args.spec), args.run_dir)
+                print(json.dumps(result, default=str, allow_nan=False))
         return 0
     except (ImportError, OSError, RuntimeError, ValueError, sqlite3.Error, subprocess.CalledProcessError) as error:
         print(f"kernalagent: {error}", file=sys.stderr)

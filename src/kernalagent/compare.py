@@ -26,8 +26,9 @@ class Run:
     latencies_ms: list[float]
 
 
-def read_run(path: Path) -> Run:
-    result = load_object(path)
+def read_run(path: Path, *, result: dict[str, Any] | None = None) -> Run:
+    if result is None:
+        result = load_object(path)
     if type(result.get("schema_version")) is not int or result["schema_version"] != SCHEMA_VERSION:
         raise ValueError(f"{path}: unsupported result schema_version")
     implementation = result.get("implementation")
@@ -85,19 +86,20 @@ def read_run(path: Path) -> Run:
     return Run(implementation, conditions, latencies)
 
 
-def comparable_runs(baseline_path: Path, candidate_path: Path) -> tuple[Run, Run]:
-    baseline, candidate = read_run(baseline_path), read_run(candidate_path)
-    if baseline.conditions != candidate.conditions:
-        keys = sorted(baseline.conditions.keys() | candidate.conditions.keys())
+def check_conditions(baseline: dict, candidate: dict) -> None:
+    if baseline != candidate:
+        keys = sorted(baseline.keys() | candidate.keys())
         mismatches = [
-            f"{key}: {baseline.conditions.get(key)!r} vs {candidate.conditions.get(key)!r}"
+            f"{key}: {baseline.get(key)!r} vs {candidate.get(key)!r}"
             for key in keys
-            if key not in baseline.conditions
-            or key not in candidate.conditions
-            or baseline.conditions[key] != candidate.conditions[key]
+            if key not in baseline or key not in candidate or baseline[key] != candidate[key]
         ]
         raise ValueError("experimental conditions differ:\n  " + "\n  ".join(mismatches))
 
+
+def comparable_runs(baseline_path: Path, candidate_path: Path) -> tuple[Run, Run]:
+    baseline, candidate = read_run(baseline_path), read_run(candidate_path)
+    check_conditions(baseline.conditions, candidate.conditions)
     return baseline, candidate
 
 

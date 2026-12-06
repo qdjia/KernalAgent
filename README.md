@@ -18,6 +18,22 @@ uv run --locked --extra cuda kernalagent experiment examples/softmax-experiment.
 uv run --locked --extra cuda kernalagent experiment results/softmax-demo/plan.json --output-dir results/softmax-repeat --no-profile
 ```
 
+### 续跑和单轮工具
+
+实验进程中断后，在原运行目录继续。续跑使用该目录中保存的计划和运行 ID。配置或输入的 SHA-256 发生变化时，需要用新目录启动实验。
+
+```powershell
+uv run --locked --extra cuda kernalagent experiment --resume results/softmax-demo
+```
+
+每轮的 ID 由 `run_id/场景/aa 或 ab/对照实现/轮次` 组成。轮次目录内保存 `spec.json`、编号独立的 `attempts/` 和原子提交的 `complete.json`。完成记录包含两份原始结果的相对路径及 SHA-256。两份结果已落盘且均可验证时，续跑补写完成记录。只有一份有效结果或身份不匹配时，续跑按原顺序重测整对并保留旧尝试。轮次和实验入口使用进程退出后自动释放的系统文件锁。旧格式结果仍可用 `compare` 读取。续跑旧运行目录时，已有的平铺结果会保留，配对轮次按新格式重新采样。
+
+主控或审查程序可以调用 `kernalagent.pair.measure_pair()`，也可以执行一份保存好的轮次规格。`pair` 的标准输出是一份 JSON，包含轮次 ID、尝试编号、两次执行的位置、原始结果路径、中位延迟、计时口径和正确性。`disposition` 表示实测 `measured`、已有结果 `reused` 或补记完成 `recovered`。
+
+```powershell
+uv run --locked --extra cuda kernalagent pair results/softmax-demo/synthetic/ab/torch_builtin/1/spec.json --run-dir results/softmax-demo
+```
+
 每个场景先测各实现的 A/A 复测，再按 `A→B`、`B→A` 交替执行 A/B。报告用两种实现各自 A/A 的最大绝对差的两倍作为该对照组的阈值，并展示 A/B 的逐轮配对差。各轮方向一致且配对差中位数的绝对值超过阈值时，才判定候选更快或更慢。延迟结论取自无追踪运行。原生 Nsight 失败时报告标记待验收，`capture.json` 保存命令、版本和错误诊断。
 
 合成场景每次放入一个调用，短算子场景每个样本放入 64 个调用。分块样本的 `block_elapsed_ms` 保存整块事件时长，`latencies_ms` 保存除以 `block_size` 后的每调用平均时长。两种方法都可以包含主机提交间隙。`bench` 和 `profile` 也支持通过 `--block-size` 选择分块大小。

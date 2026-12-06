@@ -1,0 +1,121 @@
+{
+  "schema_version": 1,
+  "implementation": "torch_eager",
+  "source": "KernalAgent PyTorch eager",
+  "conditions": {
+    "operator": "softmax",
+    "axis": -1,
+    "config": {
+      "shape": [
+        1,
+        1000
+      ],
+      "dtype": "float32",
+      "warmup": 20,
+      "samples": 50,
+      "seed": 42
+    },
+    "input_generation": "recorded_tensor_v1",
+    "input_sha256": "f275eac8d9ef7ebf6aae219772bdb08a3629ae1ab34fc85560895c19d57139bc",
+    "workload": {
+      "model": "TorchVision ResNet-18 IMAGENET1K_V1",
+      "model_device": "NVIDIA GeForce RTX 4060 Laptop GPU",
+      "torch": "2.11.0+cu128",
+      "torchvision": "0.26.0+cu128",
+      "weights_source": "https://pytorch.s3.us-east-1.amazonaws.com/models/resnet18-f37072fd.pth",
+      "weights_sha256": "f37072fd47e89c5e827621c5baffa7500819f7896bbacec160b1a16c560e07ec",
+      "image": "dog.jpg",
+      "image_source": "https://raw.githubusercontent.com/pytorch/hub/master/images/dog.jpg",
+      "image_sha256": "f3f87bb8ab3c26c7ecfd3ac60421d7f32b0503d1d6c5baf8bac42ed93d86351a",
+      "model_input_shape": [
+        1,
+        3,
+        224,
+        224
+      ],
+      "model_output_shape": [
+        1,
+        1000
+      ],
+      "top1": "Samoyed"
+    },
+    "accumulation_dtype": "float32",
+    "timing_method": "cuda_events_single_call_ms",
+    "device": {
+      "name": "NVIDIA GeForce RTX 4060 Laptop GPU",
+      "compute_capability": [
+        8,
+        9
+      ],
+      "total_memory_bytes": 8585216000,
+      "driver_version": "617.71"
+    },
+    "runtime": {
+      "pytorch": "2.11.0+cu128",
+      "cuda": "12.8",
+      "python": "3.12.16",
+      "os": "Windows-11-10.0.26300-SP0"
+    },
+    "verification": {
+      "reference": "torch_builtin",
+      "rtol": 1e-05,
+      "atol": 1e-07
+    }
+  },
+  "correctness": {
+    "passed": true,
+    "max_abs_error": 4.172325134277344e-07
+  },
+  "latencies_ms": [
+    0.062463998794555664,
+    0.05734400078654289,
+    0.058368001133203506,
+    0.03788800165057182,
+    0.025855999439954758,
+    0.053247999399900436,
+    0.05718399956822395,
+    0.04105599969625473,
+    0.05734400078654289,
+    0.06108799949288368,
+    0.03891199827194214,
+    0.026623999699950218,
+    0.06323199719190598,
+    0.037567999213933945,
+    0.04710400104522705,
+    0.06675200164318085,
+    0.04940799996256828,
+    0.11366400122642517,
+    0.09100800007581711,
+    0.058400001376867294,
+    0.050175998359918594,
+    0.036031998693943024,
+    0.049984000623226166,
+    0.035840000957250595,
+    0.04095999896526337,
+    0.053247999399900436,
+    0.05632000043988228,
+    0.03481600061058998,
+    0.053247999399900436,
+    0.061535999178886414,
+    0.06143999844789505,
+    0.03891199827194214,
+    0.05632000043988228,
+    0.04608000069856644,
+    0.04915200173854828,
+    0.062463998794555664,
+    0.05119999870657921,
+    0.10060799866914749,
+    0.07254400104284286,
+    0.08806400001049042,
+    0.11952000111341476,
+    0.10924799740314484,
+    0.03788800165057182,
+    0.06963200122117996,
+    0.16767999529838562,
+    0.160863995552063,
+    0.04371200129389763,
+    0.1536320000886917,
+    0.12595200538635254,
+    0.29686400294303894
+  ]
+}

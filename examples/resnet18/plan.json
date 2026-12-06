@@ -1,0 +1,17 @@
+{
+  "request": "用 ResNet-18 对实际图像做推理，比较分类 logits 的 Softmax，float32，预热 20 次，采样 50 次",
+  "action": "run",
+  "workload": "resnet18",
+  "profile": false,
+  "config": {
+    "operator": "softmax",
+    "shape": [
+      1,
+      1000
+    ],
+    "dtype": "float32",
+    "warmup": 20,
+    "samples": 50,
+    "seed": 42
+  }
+}

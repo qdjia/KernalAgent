@@ -1,0 +1,5983 @@
+{
+  "trace": "capture.nsys-rep",
+  "sqlite": "timeline.sqlite",
+  "run": "run.json",
+  "trace_range": "kernalagent.measure.52dc96db0b7c44a784f5c0bebb95127b",
+  "time_unit": "ns",
+  "range": {
+    "start": 2575411786,
+    "end": 2641876340,
+    "global_tid": 281491334497231
+  },
+  "cpu_cuda_api": [
+    {
+      "start": 2575420590,
+      "end": 2575422165,
+      "correlationId": 1668,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2575422815,
+      "end": 2575435095,
+      "correlationId": 1669,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2575453283,
+      "end": 2575468270,
+      "correlationId": 1682,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2575478775,
+      "end": 2575485349,
+      "correlationId": 1692,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2575493199,
+      "end": 2575499307,
+      "correlationId": 1702,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2575507548,
+      "end": 2575525297,
+      "correlationId": 1716,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2575532214,
+      "end": 2575538178,
+      "correlationId": 1726,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2575546673,
+      "end": 2575547144,
+      "correlationId": 1732,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2575547297,
+      "end": 2575551299,
+      "correlationId": 1733,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2575553751,
+      "end": 2576767684,
+      "correlationId": 1736,
+      "name": "cudaEventSynchronize_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2576771064,
+      "end": 2576772109,
+      "correlationId": 1737,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2576772283,
+      "end": 2576772568,
+      "correlationId": 1738,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2576779849,
+      "end": 2576780428,
+      "correlationId": 1745,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2576780616,
+      "end": 2576787132,
+      "correlationId": 1746,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2576797552,
+      "end": 2576804689,
+      "correlationId": 1759,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2576811204,
+      "end": 2576815055,
+      "correlationId": 1769,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2576819965,
+      "end": 2576824939,
+      "correlationId": 1779,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2576832516,
+      "end": 2576838056,
+      "correlationId": 1793,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2576844081,
+      "end": 2576849705,
+      "correlationId": 1803,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2576857093,
+      "end": 2576857525,
+      "correlationId": 1809,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2576857653,
+      "end": 2576860334,
+      "correlationId": 1810,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2576861635,
+      "end": 2577870534,
+      "correlationId": 1813,
+      "name": "cudaEventSynchronize_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2577871881,
+      "end": 2577872621,
+      "correlationId": 1814,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2577872789,
+      "end": 2577873082,
+      "correlationId": 1815,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2577877555,
+      "end": 2577877958,
+      "correlationId": 1822,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2577878150,
+      "end": 2577882952,
+      "correlationId": 1823,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2577891379,
+      "end": 2577896474,
+      "correlationId": 1836,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2577901751,
+      "end": 2577905467,
+      "correlationId": 1846,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2577909562,
+      "end": 2577912845,
+      "correlationId": 1856,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2577917939,
+      "end": 2577922675,
+      "correlationId": 1870,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2577928155,
+      "end": 2577933446,
+      "correlationId": 1880,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2577939362,
+      "end": 2577939756,
+      "correlationId": 1886,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2577939906,
+      "end": 2577942385,
+      "correlationId": 1887,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2577943365,
+      "end": 2578958941,
+      "correlationId": 1890,
+      "name": "cudaEventSynchronize_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2578961202,
+      "end": 2578961802,
+      "correlationId": 1891,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2578961893,
+      "end": 2578962109,
+      "correlationId": 1892,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2578966414,
+      "end": 2578966738,
+      "correlationId": 1899,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2578966873,
+      "end": 2578973026,
+      "correlationId": 1900,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2578981961,
+      "end": 2578986854,
+      "correlationId": 1913,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2578991792,
+      "end": 2578994951,
+      "correlationId": 1923,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2578998905,
+      "end": 2579003726,
+      "correlationId": 1933,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2579010622,
+      "end": 2579016084,
+      "correlationId": 1947,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2579021643,
+      "end": 2579026545,
+      "correlationId": 1957,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2579032121,
+      "end": 2579032469,
+      "correlationId": 1963,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2579032631,
+      "end": 2579036532,
+      "correlationId": 1964,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2579037950,
+      "end": 2580100262,
+      "correlationId": 1967,
+      "name": "cudaEventSynchronize_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2580102016,
+      "end": 2580102901,
+      "correlationId": 1968,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2580103066,
+      "end": 2580103368,
+      "correlationId": 1969,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2580108492,
+      "end": 2580108917,
+      "correlationId": 1976,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2580109122,
+      "end": 2580114548,
+      "correlationId": 1977,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2580123751,
+      "end": 2580129617,
+      "correlationId": 1990,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2580135004,
+      "end": 2580138680,
+      "correlationId": 2000,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2580142750,
+      "end": 2580145584,
+      "correlationId": 2010,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2580150238,
+      "end": 2580153152,
+      "correlationId": 2024,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2580156805,
+      "end": 2580159488,
+      "correlationId": 2034,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2580164310,
+      "end": 2580164650,
+      "correlationId": 2040,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2580164761,
+      "end": 2580166932,
+      "correlationId": 2041,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2580167864,
+      "end": 2581325574,
+      "correlationId": 2044,
+      "name": "cudaEventSynchronize_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2581327461,
+      "end": 2581328328,
+      "correlationId": 2045,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2581328499,
+      "end": 2581328847,
+      "correlationId": 2046,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2581334230,
+      "end": 2581334703,
+      "correlationId": 2053,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2581334938,
+      "end": 2581340221,
+      "correlationId": 2054,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2581350307,
+      "end": 2581356328,
+      "correlationId": 2067,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2581362339,
+      "end": 2581370066,
+      "correlationId": 2077,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2581378939,
+      "end": 2581383647,
+      "correlationId": 2087,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2581390227,
+      "end": 2581393874,
+      "correlationId": 2101,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2581398172,
+      "end": 2581401221,
+      "correlationId": 2111,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2581406629,
+      "end": 2581407029,
+      "correlationId": 2117,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2581407180,
+      "end": 2581409623,
+      "correlationId": 2118,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2581410625,
+      "end": 2582503275,
+      "correlationId": 2121,
+      "name": "cudaEventSynchronize_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2582503659,
+      "end": 2582504060,
+      "correlationId": 2122,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2582504154,
+      "end": 2582504383,
+      "correlationId": 2123,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2582506206,
+      "end": 2582506442,
+      "correlationId": 2130,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2582506537,
+      "end": 2582509654,
+      "correlationId": 2131,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2582516249,
+      "end": 2582520256,
+      "correlationId": 2144,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2582524329,
+      "end": 2582527115,
+      "correlationId": 2154,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2582530392,
+      "end": 2582532946,
+      "correlationId": 2164,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2582536993,
+      "end": 2582539730,
+      "correlationId": 2178,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2582542941,
+      "end": 2582545488,
+      "correlationId": 2188,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2582548836,
+      "end": 2582549139,
+      "correlationId": 2194,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2582549247,
+      "end": 2582551100,
+      "correlationId": 2195,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2582551790,
+      "end": 2584007585,
+      "correlationId": 2198,
+      "name": "cudaEventSynchronize_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2584009440,
+      "end": 2584010249,
+      "correlationId": 2199,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2584010395,
+      "end": 2584010639,
+      "correlationId": 2200,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2584015327,
+      "end": 2584015723,
+      "correlationId": 2207,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2584015905,
+      "end": 2584021444,
+      "correlationId": 2208,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2584032036,
+      "end": 2584037728,
+      "correlationId": 2221,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2584043088,
+      "end": 2584046870,
+      "correlationId": 2231,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2584051360,
+      "end": 2584054233,
+      "correlationId": 2241,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2584059542,
+      "end": 2584062494,
+      "correlationId": 2255,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2584066392,
+      "end": 2584069063,
+      "correlationId": 2265,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2584073542,
+      "end": 2584073870,
+      "correlationId": 2271,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2584074018,
+      "end": 2584076327,
+      "correlationId": 2272,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2584077230,
+      "end": 2585428725,
+      "correlationId": 2275,
+      "name": "cudaEventSynchronize_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2585430449,
+      "end": 2585431279,
+      "correlationId": 2276,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2585431447,
+      "end": 2585431729,
+      "correlationId": 2277,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2585436604,
+      "end": 2585437061,
+      "correlationId": 2284,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2585437287,
+      "end": 2585442534,
+      "correlationId": 2285,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2585451869,
+      "end": 2585457754,
+      "correlationId": 2298,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2585463635,
+      "end": 2585467477,
+      "correlationId": 2308,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2585472094,
+      "end": 2585475445,
+      "correlationId": 2318,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2585480812,
+      "end": 2585484221,
+      "correlationId": 2332,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2585488238,
+      "end": 2585491033,
+      "correlationId": 2342,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2585495649,
+      "end": 2585496080,
+      "correlationId": 2348,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2585496232,
+      "end": 2585498455,
+      "correlationId": 2349,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2585499335,
+      "end": 2586742785,
+      "correlationId": 2352,
+      "name": "cudaEventSynchronize_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2586744492,
+      "end": 2586745201,
+      "correlationId": 2353,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2586745287,
+      "end": 2586745522,
+      "correlationId": 2354,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2586749370,
+      "end": 2586749696,
+      "correlationId": 2361,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2586749834,
+      "end": 2586755367,
+      "correlationId": 2362,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2586763695,
+      "end": 2586768440,
+      "correlationId": 2375,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2586773266,
+      "end": 2586776676,
+      "correlationId": 2385,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2586780602,
+      "end": 2586785965,
+      "correlationId": 2395,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2586792782,
+      "end": 2586797948,
+      "correlationId": 2409,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2586803491,
+      "end": 2586808395,
+      "correlationId": 2419,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2586813799,
+      "end": 2586814143,
+      "correlationId": 2425,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2586814317,
+      "end": 2586818037,
+      "correlationId": 2426,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2586819402,
+      "end": 2587975053,
+      "correlationId": 2429,
+      "name": "cudaEventSynchronize_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2587976956,
+      "end": 2587977870,
+      "correlationId": 2430,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2587978034,
+      "end": 2587978380,
+      "correlationId": 2431,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2587983438,
+      "end": 2587983938,
+      "correlationId": 2438,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2587984187,
+      "end": 2587989409,
+      "correlationId": 2439,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2587999047,
+      "end": 2588006310,
+      "correlationId": 2452,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2588013211,
+      "end": 2588019005,
+      "correlationId": 2462,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2588024933,
+      "end": 2588030272,
+      "correlationId": 2472,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2588037472,
+      "end": 2588042898,
+      "correlationId": 2486,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2588048568,
+      "end": 2588053246,
+      "correlationId": 2496,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2588058956,
+      "end": 2588059352,
+      "correlationId": 2502,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2588059502,
+      "end": 2588063295,
+      "correlationId": 2503,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2588064757,
+      "end": 2589392588,
+      "correlationId": 2506,
+      "name": "cudaEventSynchronize_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2589393689,
+      "end": 2589394384,
+      "correlationId": 2507,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2589394552,
+      "end": 2589394879,
+      "correlationId": 2508,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2589399322,
+      "end": 2589399732,
+      "correlationId": 2515,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2589399927,
+      "end": 2589404026,
+      "correlationId": 2516,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2589411982,
+      "end": 2589418669,
+      "correlationId": 2529,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2589424901,
+      "end": 2589430437,
+      "correlationId": 2539,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2589436005,
+      "end": 2589441722,
+      "correlationId": 2549,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2589448810,
+      "end": 2589454138,
+      "correlationId": 2563,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2589459503,
+      "end": 2589464187,
+      "correlationId": 2573,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2589469543,
+      "end": 2589469932,
+      "correlationId": 2579,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2589470070,
+      "end": 2589473868,
+      "correlationId": 2580,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2589475306,
+      "end": 2590611570,
+      "correlationId": 2583,
+      "name": "cudaEventSynchronize_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2590613306,
+      "end": 2590613873,
+      "correlationId": 2584,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2590613957,
+      "end": 2590614190,
+      "correlationId": 2585,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2590617817,
+      "end": 2590618157,
+      "correlationId": 2592,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2590618293,
+      "end": 2590623293,
+      "correlationId": 2593,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2590631927,
+      "end": 2590637989,
+      "correlationId": 2606,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2590644365,
+      "end": 2590649604,
+      "correlationId": 2616,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2590655165,
+      "end": 2590660798,
+      "correlationId": 2626,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2590668748,
+      "end": 2590673542,
+      "correlationId": 2640,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2590678870,
+      "end": 2590682309,
+      "correlationId": 2650,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2590686847,
+      "end": 2590687159,
+      "correlationId": 2656,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2590687318,
+      "end": 2590690869,
+      "correlationId": 2657,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2590692237,
+      "end": 2591838745,
+      "correlationId": 2660,
+      "name": "cudaEventSynchronize_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2591840574,
+      "end": 2591841413,
+      "correlationId": 2661,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2591841612,
+      "end": 2591841975,
+      "correlationId": 2662,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2591847297,
+      "end": 2591847797,
+      "correlationId": 2669,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2591848071,
+      "end": 2591853989,
+      "correlationId": 2670,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2591863775,
+      "end": 2591871440,
+      "correlationId": 2683,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2591878912,
+      "end": 2591884633,
+      "correlationId": 2693,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2591890493,
+      "end": 2591896600,
+      "correlationId": 2703,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2591903761,
+      "end": 2591909374,
+      "correlationId": 2717,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2591915193,
+      "end": 2591920126,
+      "correlationId": 2727,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2591926078,
+      "end": 2591926567,
+      "correlationId": 2733,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2591926728,
+      "end": 2591930539,
+      "correlationId": 2734,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2591931984,
+      "end": 2593881113,
+      "correlationId": 2737,
+      "name": "cudaEventSynchronize_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2593883494,
+      "end": 2593884574,
+      "correlationId": 2738,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2593884717,
+      "end": 2593885013,
+      "correlationId": 2739,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2593890974,
+      "end": 2593891510,
+      "correlationId": 2746,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2593891737,
+      "end": 2593898657,
+      "correlationId": 2747,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2593908476,
+      "end": 2593916901,
+      "correlationId": 2760,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2593934034,
+      "end": 2593939827,
+      "correlationId": 2770,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2593945653,
+      "end": 2593950762,
+      "correlationId": 2780,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2593957723,
+      "end": 2593962919,
+      "correlationId": 2794,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2593968541,
+      "end": 2593973373,
+      "correlationId": 2804,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2593979065,
+      "end": 2593979460,
+      "correlationId": 2810,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2593979618,
+      "end": 2593983447,
+      "correlationId": 2811,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2593984838,
+      "end": 2595120342,
+      "correlationId": 2814,
+      "name": "cudaEventSynchronize_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2595122477,
+      "end": 2595123370,
+      "correlationId": 2815,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2595123535,
+      "end": 2595123861,
+      "correlationId": 2816,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2595129292,
+      "end": 2595129780,
+      "correlationId": 2823,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2595130075,
+      "end": 2595136433,
+      "correlationId": 2824,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2595146279,
+      "end": 2595152168,
+      "correlationId": 2837,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2595157777,
+      "end": 2595163674,
+      "correlationId": 2847,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2595169583,
+      "end": 2595175281,
+      "correlationId": 2857,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2595182290,
+      "end": 2595186205,
+      "correlationId": 2871,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2595192196,
+      "end": 2595202083,
+      "correlationId": 2881,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2595207623,
+      "end": 2595208017,
+      "correlationId": 2887,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2595208191,
+      "end": 2595211873,
+      "correlationId": 2888,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2595213296,
+      "end": 2596347261,
+      "correlationId": 2891,
+      "name": "cudaEventSynchronize_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2596349114,
+      "end": 2596350174,
+      "correlationId": 2892,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2596350338,
+      "end": 2596350639,
+      "correlationId": 2893,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2596356197,
+      "end": 2596356660,
+      "correlationId": 2900,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2596356891,
+      "end": 2596362413,
+      "correlationId": 2901,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2596372167,
+      "end": 2596379346,
+      "correlationId": 2914,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2596386139,
+      "end": 2596390434,
+      "correlationId": 2924,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2596394942,
+      "end": 2596399670,
+      "correlationId": 2934,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2596406752,
+      "end": 2596411843,
+      "correlationId": 2948,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2596417490,
+      "end": 2596422315,
+      "correlationId": 2958,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2596427993,
+      "end": 2596428380,
+      "correlationId": 2964,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2596428560,
+      "end": 2596432359,
+      "correlationId": 2965,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2596433751,
+      "end": 2597765454,
+      "correlationId": 2968,
+      "name": "cudaEventSynchronize_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2597767177,
+      "end": 2597767755,
+      "correlationId": 2969,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2597767838,
+      "end": 2597768088,
+      "correlationId": 2970,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2597771900,
+      "end": 2597772220,
+      "correlationId": 2977,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2597772357,
+      "end": 2597777993,
+      "correlationId": 2978,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2597786414,
+      "end": 2597791619,
+      "correlationId": 2991,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2597796480,
+      "end": 2597801154,
+      "correlationId": 3001,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2597806680,
+      "end": 2597811487,
+      "correlationId": 3011,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2597818405,
+      "end": 2597823541,
+      "correlationId": 3025,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2597829015,
+      "end": 2597833446,
+      "correlationId": 3035,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2597838774,
+      "end": 2597839146,
+      "correlationId": 3041,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2597839261,
+      "end": 2597842942,
+      "correlationId": 3042,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2597844327,
+      "end": 2598994134,
+      "correlationId": 3045,
+      "name": "cudaEventSynchronize_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2598996093,
+      "end": 2598996870,
+      "correlationId": 3046,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2598997070,
+      "end": 2598997377,
+      "correlationId": 3047,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2599002438,
+      "end": 2599002895,
+      "correlationId": 3054,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2599003159,
+      "end": 2599008687,
+      "correlationId": 3055,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2599018483,
+      "end": 2599025512,
+      "correlationId": 3068,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2599032365,
+      "end": 2599038008,
+      "correlationId": 3078,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2599043839,
+      "end": 2599049256,
+      "correlationId": 3088,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2599056383,
+      "end": 2599061587,
+      "correlationId": 3102,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2599067302,
+      "end": 2599072129,
+      "correlationId": 3112,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2599077754,
+      "end": 2599078173,
+      "correlationId": 3118,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2599078336,
+      "end": 2599082060,
+      "correlationId": 3119,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2599083447,
+      "end": 2600228760,
+      "correlationId": 3122,
+      "name": "cudaEventSynchronize_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2600229915,
+      "end": 2600230543,
+      "correlationId": 3123,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2600230692,
+      "end": 2600230962,
+      "correlationId": 3124,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2600235039,
+      "end": 2600235459,
+      "correlationId": 3131,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2600235659,
+      "end": 2600239559,
+      "correlationId": 3132,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2600247374,
+      "end": 2600253651,
+      "correlationId": 3145,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2600259783,
+      "end": 2600265296,
+      "correlationId": 3155,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2600270839,
+      "end": 2600276035,
+      "correlationId": 3165,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2600283710,
+      "end": 2600288535,
+      "correlationId": 3179,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2600293757,
+      "end": 2600297039,
+      "correlationId": 3189,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2600301463,
+      "end": 2600301810,
+      "correlationId": 3195,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2600301986,
+      "end": 2600305206,
+      "correlationId": 3196,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2600306544,
+      "end": 2601630222,
+      "correlationId": 3199,
+      "name": "cudaEventSynchronize_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2601644078,
+      "end": 2601647162,
+      "correlationId": 3200,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2601647324,
+      "end": 2601647655,
+      "correlationId": 3201,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2601668839,
+      "end": 2601670294,
+      "correlationId": 3208,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2601670824,
+      "end": 2601696214,
+      "correlationId": 3209,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2601739705,
+      "end": 2601761070,
+      "correlationId": 3222,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2601777689,
+      "end": 2601783124,
+      "correlationId": 3232,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2601792313,
+      "end": 2601798604,
+      "correlationId": 3242,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2601814018,
+      "end": 2601822478,
+      "correlationId": 3256,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2601834543,
+      "end": 2601838879,
+      "correlationId": 3266,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2601852825,
+      "end": 2601853374,
+      "correlationId": 3272,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2601853546,
+      "end": 2601856654,
+      "correlationId": 3273,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2601857868,
+      "end": 2602982515,
+      "correlationId": 3276,
+      "name": "cudaEventSynchronize_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2602986200,
+      "end": 2602987465,
+      "correlationId": 3277,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2602987662,
+      "end": 2602987983,
+      "correlationId": 3278,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2602996241,
+      "end": 2602996920,
+      "correlationId": 3285,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2602997232,
+      "end": 2603008334,
+      "correlationId": 3286,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2603026077,
+      "end": 2603039584,
+      "correlationId": 3299,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2603049231,
+      "end": 2603055350,
+      "correlationId": 3309,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2603062897,
+      "end": 2603069453,
+      "correlationId": 3319,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2603077399,
+      "end": 2603082773,
+      "correlationId": 3333,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2603097081,
+      "end": 2603103290,
+      "correlationId": 3343,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2603112208,
+      "end": 2603112807,
+      "correlationId": 3349,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2603113031,
+      "end": 2603117156,
+      "correlationId": 3350,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2603118892,
+      "end": 2604230040,
+      "correlationId": 3353,
+      "name": "cudaEventSynchronize_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2604232087,
+      "end": 2604232900,
+      "correlationId": 3354,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2604233092,
+      "end": 2604233396,
+      "correlationId": 3355,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2604238651,
+      "end": 2604239059,
+      "correlationId": 3362,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2604239258,
+      "end": 2604244697,
+      "correlationId": 3363,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2604254409,
+      "end": 2604261696,
+      "correlationId": 3376,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2604268474,
+      "end": 2604274905,
+      "correlationId": 3386,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2604280415,
+      "end": 2604283787,
+      "correlationId": 3396,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2604289175,
+      "end": 2604292505,
+      "correlationId": 3410,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2604296380,
+      "end": 2604300664,
+      "correlationId": 3420,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2604306325,
+      "end": 2604306670,
+      "correlationId": 3426,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2604306805,
+      "end": 2604310379,
+      "correlationId": 3427,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2604311711,
+      "end": 2605578207,
+      "correlationId": 3430,
+      "name": "cudaEventSynchronize_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2605579890,
+      "end": 2605580431,
+      "correlationId": 3431,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2605580528,
+      "end": 2605580755,
+      "correlationId": 3432,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2605584318,
+      "end": 2605584644,
+      "correlationId": 3439,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2605584782,
+      "end": 2605589841,
+      "correlationId": 3440,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2605598453,
+      "end": 2605604698,
+      "correlationId": 3453,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2605611052,
+      "end": 2605616247,
+      "correlationId": 3463,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2605621890,
+      "end": 2605626931,
+      "correlationId": 3473,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2605633775,
+      "end": 2605639043,
+      "correlationId": 3487,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2605644587,
+      "end": 2605649282,
+      "correlationId": 3497,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2605654609,
+      "end": 2605654968,
+      "correlationId": 3503,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2605655094,
+      "end": 2605658835,
+      "correlationId": 3504,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2605660241,
+      "end": 2606839340,
+      "correlationId": 3507,
+      "name": "cudaEventSynchronize_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2606841180,
+      "end": 2606841981,
+      "correlationId": 3508,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2606842110,
+      "end": 2606842442,
+      "correlationId": 3509,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2606847672,
+      "end": 2606848142,
+      "correlationId": 3516,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2606848366,
+      "end": 2606853583,
+      "correlationId": 3517,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2606863285,
+      "end": 2606870296,
+      "correlationId": 3530,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2606877189,
+      "end": 2606893553,
+      "correlationId": 3540,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2606898030,
+      "end": 2606902931,
+      "correlationId": 3550,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2606910026,
+      "end": 2606915509,
+      "correlationId": 3564,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2606921121,
+      "end": 2606926113,
+      "correlationId": 3574,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2606931835,
+      "end": 2606932205,
+      "correlationId": 3580,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2606932399,
+      "end": 2606936266,
+      "correlationId": 3581,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2606937720,
+      "end": 2608102893,
+      "correlationId": 3584,
+      "name": "cudaEventSynchronize_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2608108246,
+      "end": 2608109978,
+      "correlationId": 3585,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2608110154,
+      "end": 2608110457,
+      "correlationId": 3586,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2608132336,
+      "end": 2608133153,
+      "correlationId": 3593,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2608133425,
+      "end": 2608172026,
+      "correlationId": 3594,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2608192389,
+      "end": 2608216530,
+      "correlationId": 3607,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2608227965,
+      "end": 2608237502,
+      "correlationId": 3617,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2608245777,
+      "end": 2608257690,
+      "correlationId": 3627,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2608267128,
+      "end": 2608272714,
+      "correlationId": 3641,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2608279999,
+      "end": 2608285487,
+      "correlationId": 3651,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2608295558,
+      "end": 2608296167,
+      "correlationId": 3657,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2608296371,
+      "end": 2608301036,
+      "correlationId": 3658,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2608302740,
+      "end": 2609554950,
+      "correlationId": 3661,
+      "name": "cudaEventSynchronize_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2609559339,
+      "end": 2609560921,
+      "correlationId": 3662,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2609561090,
+      "end": 2609561411,
+      "correlationId": 3663,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2609570021,
+      "end": 2609570791,
+      "correlationId": 3670,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2609571023,
+      "end": 2609586070,
+      "correlationId": 3671,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2609603160,
+      "end": 2609617349,
+      "correlationId": 3684,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2609627831,
+      "end": 2609634233,
+      "correlationId": 3694,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2609642028,
+      "end": 2609646238,
+      "correlationId": 3704,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2609653499,
+      "end": 2609656894,
+      "correlationId": 3718,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2609667543,
+      "end": 2609685483,
+      "correlationId": 3728,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2609695621,
+      "end": 2609696137,
+      "correlationId": 3734,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2609696336,
+      "end": 2609699384,
+      "correlationId": 3735,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2609700485,
+      "end": 2610863649,
+      "correlationId": 3738,
+      "name": "cudaEventSynchronize_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2610864808,
+      "end": 2610865607,
+      "correlationId": 3739,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2610865709,
+      "end": 2610866006,
+      "correlationId": 3740,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2610870299,
+      "end": 2610870694,
+      "correlationId": 3747,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2610870841,
+      "end": 2610874987,
+      "correlationId": 3748,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2610883919,
+      "end": 2610890442,
+      "correlationId": 3761,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2610897092,
+      "end": 2610902580,
+      "correlationId": 3771,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2610908519,
+      "end": 2610913684,
+      "correlationId": 3781,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2610920815,
+      "end": 2610925443,
+      "correlationId": 3795,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2610929416,
+      "end": 2610932015,
+      "correlationId": 3805,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2610936526,
+      "end": 2610936891,
+      "correlationId": 3811,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2610937025,
+      "end": 2610939201,
+      "correlationId": 3812,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2610940051,
+      "end": 2612086564,
+      "correlationId": 3815,
+      "name": "cudaEventSynchronize_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2612087678,
+      "end": 2612088414,
+      "correlationId": 3816,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2612088608,
+      "end": 2612089012,
+      "correlationId": 3817,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2612093059,
+      "end": 2612093470,
+      "correlationId": 3824,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2612093656,
+      "end": 2612097558,
+      "correlationId": 3825,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2612105339,
+      "end": 2612110195,
+      "correlationId": 3838,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2612115253,
+      "end": 2612118975,
+      "correlationId": 3848,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2612123053,
+      "end": 2612126436,
+      "correlationId": 3858,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2612131318,
+      "end": 2612134378,
+      "correlationId": 3872,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2612138024,
+      "end": 2612140676,
+      "correlationId": 3882,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2612144600,
+      "end": 2612144920,
+      "correlationId": 3888,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2612145051,
+      "end": 2612147104,
+      "correlationId": 3889,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2612147916,
+      "end": 2613583872,
+      "correlationId": 3892,
+      "name": "cudaEventSynchronize_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2613585236,
+      "end": 2613585922,
+      "correlationId": 3893,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2613586071,
+      "end": 2613586362,
+      "correlationId": 3894,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2613593779,
+      "end": 2613594178,
+      "correlationId": 3901,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2613594450,
+      "end": 2613599021,
+      "correlationId": 3902,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2613607720,
+      "end": 2613613588,
+      "correlationId": 3915,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2613619045,
+      "end": 2613635103,
+      "correlationId": 3925,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2613639470,
+      "end": 2613642744,
+      "correlationId": 3935,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2613647635,
+      "end": 2613650735,
+      "correlationId": 3949,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2613654374,
+      "end": 2613657118,
+      "correlationId": 3959,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2613661336,
+      "end": 2613661669,
+      "correlationId": 3965,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2613661821,
+      "end": 2613663873,
+      "correlationId": 3966,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2613664810,
+      "end": 2614922621,
+      "correlationId": 3969,
+      "name": "cudaEventSynchronize_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2614924056,
+      "end": 2614924941,
+      "correlationId": 3970,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2614925120,
+      "end": 2614925447,
+      "correlationId": 3971,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2614929948,
+      "end": 2614930363,
+      "correlationId": 3978,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2614930598,
+      "end": 2614935545,
+      "correlationId": 3979,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2614944660,
+      "end": 2614963950,
+      "correlationId": 3992,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2614969223,
+      "end": 2614973274,
+      "correlationId": 4002,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2614977730,
+      "end": 2614981030,
+      "correlationId": 4012,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2614986446,
+      "end": 2614989610,
+      "correlationId": 4026,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2614993469,
+      "end": 2614996292,
+      "correlationId": 4036,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2615000671,
+      "end": 2615001029,
+      "correlationId": 4042,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2615001192,
+      "end": 2615003298,
+      "correlationId": 4043,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2615004218,
+      "end": 2616249678,
+      "correlationId": 4046,
+      "name": "cudaEventSynchronize_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2616250909,
+      "end": 2616251546,
+      "correlationId": 4047,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2616251704,
+      "end": 2616252004,
+      "correlationId": 4048,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2616256049,
+      "end": 2616256485,
+      "correlationId": 4055,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2616256656,
+      "end": 2616261975,
+      "correlationId": 4056,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2616270047,
+      "end": 2616275800,
+      "correlationId": 4069,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2616280869,
+      "end": 2616284288,
+      "correlationId": 4079,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2616288457,
+      "end": 2616291447,
+      "correlationId": 4089,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2616296372,
+      "end": 2616299616,
+      "correlationId": 4103,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2616303379,
+      "end": 2616306041,
+      "correlationId": 4113,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2616309993,
+      "end": 2616310345,
+      "correlationId": 4119,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2616310497,
+      "end": 2616314315,
+      "correlationId": 4120,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2616315665,
+      "end": 2617541960,
+      "correlationId": 4123,
+      "name": "cudaEventSynchronize_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2617543433,
+      "end": 2617544240,
+      "correlationId": 4124,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2617544421,
+      "end": 2617544729,
+      "correlationId": 4125,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2617549756,
+      "end": 2617550154,
+      "correlationId": 4132,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2617550439,
+      "end": 2617556380,
+      "correlationId": 4133,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2617565380,
+      "end": 2617571362,
+      "correlationId": 4146,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2617576553,
+      "end": 2617580504,
+      "correlationId": 4156,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2617585303,
+      "end": 2617589027,
+      "correlationId": 4166,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2617594234,
+      "end": 2617599359,
+      "correlationId": 4180,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2617605021,
+      "end": 2617610661,
+      "correlationId": 4190,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2617616932,
+      "end": 2617617273,
+      "correlationId": 4196,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2617617408,
+      "end": 2617621322,
+      "correlationId": 4197,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2617622765,
+      "end": 2618877350,
+      "correlationId": 4200,
+      "name": "cudaEventSynchronize_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2618880683,
+      "end": 2618881862,
+      "correlationId": 4201,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2618882004,
+      "end": 2618882318,
+      "correlationId": 4202,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2618889439,
+      "end": 2618889921,
+      "correlationId": 4209,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2618890110,
+      "end": 2618898590,
+      "correlationId": 4210,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2618910377,
+      "end": 2618919682,
+      "correlationId": 4223,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2618928732,
+      "end": 2618934659,
+      "correlationId": 4233,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2618940830,
+      "end": 2618946168,
+      "correlationId": 4243,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2618954172,
+      "end": 2618959609,
+      "correlationId": 4257,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2618965447,
+      "end": 2618970535,
+      "correlationId": 4267,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2618977615,
+      "end": 2618978088,
+      "correlationId": 4273,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2618978240,
+      "end": 2618982082,
+      "correlationId": 4274,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2618983474,
+      "end": 2620120072,
+      "correlationId": 4277,
+      "name": "cudaEventSynchronize_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2620122159,
+      "end": 2620123357,
+      "correlationId": 4278,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2620123524,
+      "end": 2620123840,
+      "correlationId": 4279,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2620129542,
+      "end": 2620130104,
+      "correlationId": 4286,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2620130577,
+      "end": 2620136964,
+      "correlationId": 4287,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2620148759,
+      "end": 2620157475,
+      "correlationId": 4300,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2620164801,
+      "end": 2620170632,
+      "correlationId": 4310,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2620177157,
+      "end": 2620182832,
+      "correlationId": 4320,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2620190878,
+      "end": 2620206670,
+      "correlationId": 4334,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2620215024,
+      "end": 2620220719,
+      "correlationId": 4344,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2620228341,
+      "end": 2620228819,
+      "correlationId": 4350,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2620229079,
+      "end": 2620233075,
+      "correlationId": 4351,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2620234847,
+      "end": 2621383267,
+      "correlationId": 4354,
+      "name": "cudaEventSynchronize_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2621384793,
+      "end": 2621385771,
+      "correlationId": 4355,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2621385943,
+      "end": 2621386234,
+      "correlationId": 4356,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2621391133,
+      "end": 2621391590,
+      "correlationId": 4363,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2621391813,
+      "end": 2621397399,
+      "correlationId": 4364,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2621408469,
+      "end": 2621416621,
+      "correlationId": 4377,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2621423364,
+      "end": 2621428648,
+      "correlationId": 4387,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2621434163,
+      "end": 2621437762,
+      "correlationId": 4397,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2621443559,
+      "end": 2621446735,
+      "correlationId": 4411,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2621451385,
+      "end": 2621455917,
+      "correlationId": 4421,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2621461979,
+      "end": 2621462368,
+      "correlationId": 4427,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2621462548,
+      "end": 2621466363,
+      "correlationId": 4428,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2621467669,
+      "end": 2622792119,
+      "correlationId": 4431,
+      "name": "cudaEventSynchronize_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2622796376,
+      "end": 2622798250,
+      "correlationId": 4432,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2622798427,
+      "end": 2622798723,
+      "correlationId": 4433,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2622807988,
+      "end": 2622808634,
+      "correlationId": 4440,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2622808865,
+      "end": 2622828560,
+      "correlationId": 4441,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2622848169,
+      "end": 2622861582,
+      "correlationId": 4454,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2622871626,
+      "end": 2622878097,
+      "correlationId": 4464,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2622917721,
+      "end": 2622945675,
+      "correlationId": 4474,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2622972027,
+      "end": 2622981926,
+      "correlationId": 4488,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2622992538,
+      "end": 2622998508,
+      "correlationId": 4498,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2623011546,
+      "end": 2623012411,
+      "correlationId": 4504,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2623012670,
+      "end": 2623018646,
+      "correlationId": 4505,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2623020634,
+      "end": 2624056161,
+      "correlationId": 4508,
+      "name": "cudaEventSynchronize_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2624056925,
+      "end": 2624057675,
+      "correlationId": 4509,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2624057782,
+      "end": 2624058029,
+      "correlationId": 4510,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2624061279,
+      "end": 2624061579,
+      "correlationId": 4517,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2624061701,
+      "end": 2624066316,
+      "correlationId": 4518,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2624076337,
+      "end": 2624081365,
+      "correlationId": 4531,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2624089200,
+      "end": 2624092733,
+      "correlationId": 4541,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2624097759,
+      "end": 2624103244,
+      "correlationId": 4551,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2624110481,
+      "end": 2624114193,
+      "correlationId": 4565,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2624118424,
+      "end": 2624121264,
+      "correlationId": 4575,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2624125921,
+      "end": 2624126220,
+      "correlationId": 4581,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2624126341,
+      "end": 2624129984,
+      "correlationId": 4582,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2624131417,
+      "end": 2625327382,
+      "correlationId": 4585,
+      "name": "cudaEventSynchronize_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2625332038,
+      "end": 2625333932,
+      "correlationId": 4586,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2625334099,
+      "end": 2625334443,
+      "correlationId": 4587,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2625343784,
+      "end": 2625344614,
+      "correlationId": 4594,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2625344876,
+      "end": 2625360713,
+      "correlationId": 4595,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2625379690,
+      "end": 2625394867,
+      "correlationId": 4608,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2625405693,
+      "end": 2625412554,
+      "correlationId": 4618,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2625420417,
+      "end": 2625426063,
+      "correlationId": 4628,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2625434889,
+      "end": 2625440844,
+      "correlationId": 4642,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2625448133,
+      "end": 2625453259,
+      "correlationId": 4652,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2625462223,
+      "end": 2625462720,
+      "correlationId": 4658,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2625462887,
+      "end": 2625467397,
+      "correlationId": 4659,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2625468959,
+      "end": 2627405569,
+      "correlationId": 4662,
+      "name": "cudaEventSynchronize_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2627409516,
+      "end": 2627410779,
+      "correlationId": 4663,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2627410980,
+      "end": 2627411252,
+      "correlationId": 4664,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2627420152,
+      "end": 2627420905,
+      "correlationId": 4671,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2627421142,
+      "end": 2627431389,
+      "correlationId": 4672,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2627447301,
+      "end": 2627456995,
+      "correlationId": 4685,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2627464572,
+      "end": 2627470512,
+      "correlationId": 4695,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2627477849,
+      "end": 2627483569,
+      "correlationId": 4705,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2627491850,
+      "end": 2627498959,
+      "correlationId": 4719,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2627505550,
+      "end": 2627511007,
+      "correlationId": 4729,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2627519210,
+      "end": 2627519623,
+      "correlationId": 4735,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2627519757,
+      "end": 2627523762,
+      "correlationId": 4736,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2627525347,
+      "end": 2628667521,
+      "correlationId": 4739,
+      "name": "cudaEventSynchronize_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2628671782,
+      "end": 2628673068,
+      "correlationId": 4740,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2628673272,
+      "end": 2628673577,
+      "correlationId": 4741,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2628681866,
+      "end": 2628682443,
+      "correlationId": 4748,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2628682858,
+      "end": 2628692048,
+      "correlationId": 4749,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2628709090,
+      "end": 2628720130,
+      "correlationId": 4762,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2628729303,
+      "end": 2628735055,
+      "correlationId": 4772,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2628741855,
+      "end": 2628747528,
+      "correlationId": 4782,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2628755257,
+      "end": 2628760913,
+      "correlationId": 4796,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2628767495,
+      "end": 2628772736,
+      "correlationId": 4806,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2628780319,
+      "end": 2628780651,
+      "correlationId": 4812,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2628780809,
+      "end": 2628784705,
+      "correlationId": 4813,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2628786214,
+      "end": 2629940771,
+      "correlationId": 4816,
+      "name": "cudaEventSynchronize_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2629950657,
+      "end": 2629953436,
+      "correlationId": 4817,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2629953573,
+      "end": 2629953913,
+      "correlationId": 4818,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2629970410,
+      "end": 2629971686,
+      "correlationId": 4825,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2629972261,
+      "end": 2629996296,
+      "correlationId": 4826,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2630022509,
+      "end": 2630041345,
+      "correlationId": 4839,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2630054127,
+      "end": 2630061190,
+      "correlationId": 4849,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2630069886,
+      "end": 2630075775,
+      "correlationId": 4859,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2630085487,
+      "end": 2630091100,
+      "correlationId": 4873,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2630099048,
+      "end": 2630104307,
+      "correlationId": 4883,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2630114715,
+      "end": 2630115236,
+      "correlationId": 4889,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2630115411,
+      "end": 2630119707,
+      "correlationId": 4890,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2630121646,
+      "end": 2631353250,
+      "correlationId": 4893,
+      "name": "cudaEventSynchronize_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2631354560,
+      "end": 2631355293,
+      "correlationId": 4894,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2631355414,
+      "end": 2631355659,
+      "correlationId": 4895,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2631359836,
+      "end": 2631360293,
+      "correlationId": 4902,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2631360474,
+      "end": 2631364579,
+      "correlationId": 4903,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2631373322,
+      "end": 2631379933,
+      "correlationId": 4916,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2631386476,
+      "end": 2631392338,
+      "correlationId": 4926,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2631398034,
+      "end": 2631403269,
+      "correlationId": 4936,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2631410526,
+      "end": 2631415835,
+      "correlationId": 4950,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2631421766,
+      "end": 2631426929,
+      "correlationId": 4960,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2631432647,
+      "end": 2631433021,
+      "correlationId": 4966,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2631433163,
+      "end": 2631437011,
+      "correlationId": 4967,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2631438393,
+      "end": 2632583251,
+      "correlationId": 4970,
+      "name": "cudaEventSynchronize_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2632584991,
+      "end": 2632585745,
+      "correlationId": 4971,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2632585835,
+      "end": 2632586201,
+      "correlationId": 4972,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2632590092,
+      "end": 2632590344,
+      "correlationId": 4979,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2632590466,
+      "end": 2632596803,
+      "correlationId": 4980,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2632607231,
+      "end": 2632614521,
+      "correlationId": 4993,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2632621251,
+      "end": 2632626786,
+      "correlationId": 5003,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2632632698,
+      "end": 2632637909,
+      "correlationId": 5013,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2632644922,
+      "end": 2632650417,
+      "correlationId": 5027,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2632656150,
+      "end": 2632661597,
+      "correlationId": 5037,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2632667728,
+      "end": 2632668071,
+      "correlationId": 5043,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2632668190,
+      "end": 2632672033,
+      "correlationId": 5044,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2632673398,
+      "end": 2633858905,
+      "correlationId": 5047,
+      "name": "cudaEventSynchronize_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2633867184,
+      "end": 2633869399,
+      "correlationId": 5048,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2633869571,
+      "end": 2633869911,
+      "correlationId": 5049,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2633883894,
+      "end": 2633884891,
+      "correlationId": 5056,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2633885283,
+      "end": 2633907247,
+      "correlationId": 5057,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2633934992,
+      "end": 2633954612,
+      "correlationId": 5070,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2633967688,
+      "end": 2633975120,
+      "correlationId": 5080,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2633984164,
+      "end": 2633990090,
+      "correlationId": 5090,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2634000156,
+      "end": 2634005977,
+      "correlationId": 5104,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2634014404,
+      "end": 2634019810,
+      "correlationId": 5114,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2634031185,
+      "end": 2634031747,
+      "correlationId": 5120,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2634031927,
+      "end": 2634036432,
+      "correlationId": 5121,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2634038326,
+      "end": 2635310397,
+      "correlationId": 5124,
+      "name": "cudaEventSynchronize_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2635312762,
+      "end": 2635313761,
+      "correlationId": 5125,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2635313896,
+      "end": 2635314129,
+      "correlationId": 5126,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2635320265,
+      "end": 2635320714,
+      "correlationId": 5133,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2635320889,
+      "end": 2635327823,
+      "correlationId": 5134,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2635338836,
+      "end": 2635345502,
+      "correlationId": 5147,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2635351318,
+      "end": 2635357301,
+      "correlationId": 5157,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2635363388,
+      "end": 2635367106,
+      "correlationId": 5167,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2635373077,
+      "end": 2635376132,
+      "correlationId": 5181,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2635380703,
+      "end": 2635383695,
+      "correlationId": 5191,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2635389130,
+      "end": 2635389469,
+      "correlationId": 5197,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2635389609,
+      "end": 2635394056,
+      "correlationId": 5198,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2635395508,
+      "end": 2636603354,
+      "correlationId": 5201,
+      "name": "cudaEventSynchronize_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2636606968,
+      "end": 2636608320,
+      "correlationId": 5202,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2636608533,
+      "end": 2636608908,
+      "correlationId": 5203,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2636616572,
+      "end": 2636617190,
+      "correlationId": 5210,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2636617618,
+      "end": 2636625700,
+      "correlationId": 5211,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2636638957,
+      "end": 2636648363,
+      "correlationId": 5224,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2636656454,
+      "end": 2636662379,
+      "correlationId": 5234,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2636668558,
+      "end": 2636674471,
+      "correlationId": 5244,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2636682139,
+      "end": 2636688036,
+      "correlationId": 5258,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2636694491,
+      "end": 2636699925,
+      "correlationId": 5268,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2636707397,
+      "end": 2636707801,
+      "correlationId": 5274,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2636707987,
+      "end": 2636710835,
+      "correlationId": 5275,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2636711985,
+      "end": 2637880585,
+      "correlationId": 5278,
+      "name": "cudaEventSynchronize_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2637884342,
+      "end": 2637885748,
+      "correlationId": 5279,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2637885983,
+      "end": 2637886278,
+      "correlationId": 5280,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2637894079,
+      "end": 2637894902,
+      "correlationId": 5287,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2637895264,
+      "end": 2637904740,
+      "correlationId": 5288,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2637920649,
+      "end": 2637931790,
+      "correlationId": 5301,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2637940342,
+      "end": 2637946371,
+      "correlationId": 5311,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2637952793,
+      "end": 2637958749,
+      "correlationId": 5321,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2637966920,
+      "end": 2637972413,
+      "correlationId": 5335,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2637978748,
+      "end": 2637984455,
+      "correlationId": 5345,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2637992139,
+      "end": 2637992543,
+      "correlationId": 5351,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2637992682,
+      "end": 2637996717,
+      "correlationId": 5352,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2637998539,
+      "end": 2639306511,
+      "correlationId": 5355,
+      "name": "cudaEventSynchronize_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2639311364,
+      "end": 2639313195,
+      "correlationId": 5356,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2639313371,
+      "end": 2639313811,
+      "correlationId": 5357,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2639322461,
+      "end": 2639323064,
+      "correlationId": 5364,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2639323453,
+      "end": 2639334796,
+      "correlationId": 5365,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2639352966,
+      "end": 2639364629,
+      "correlationId": 5378,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2639374897,
+      "end": 2639381281,
+      "correlationId": 5388,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2639388338,
+      "end": 2639394323,
+      "correlationId": 5398,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2639402941,
+      "end": 2639408563,
+      "correlationId": 5412,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2639415219,
+      "end": 2639420465,
+      "correlationId": 5422,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2639428914,
+      "end": 2639429358,
+      "correlationId": 5428,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2639429480,
+      "end": 2639433643,
+      "correlationId": 5429,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2639435162,
+      "end": 2640577569,
+      "correlationId": 5432,
+      "name": "cudaEventSynchronize_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2640582511,
+      "end": 2640584078,
+      "correlationId": 5433,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2640584161,
+      "end": 2640584528,
+      "correlationId": 5434,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2640593460,
+      "end": 2640594049,
+      "correlationId": 5441,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2640594248,
+      "end": 2640605386,
+      "correlationId": 5442,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2640624771,
+      "end": 2640637754,
+      "correlationId": 5455,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2640648293,
+      "end": 2640654141,
+      "correlationId": 5465,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2640661802,
+      "end": 2640667035,
+      "correlationId": 5475,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2640675226,
+      "end": 2640680774,
+      "correlationId": 5489,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2640687711,
+      "end": 2640693664,
+      "correlationId": 5499,
+      "name": "cudaLaunchKernel_v7000",
+      "api": "runtime"
+    },
+    {
+      "start": 2640701734,
+      "end": 2640702183,
+      "correlationId": 5505,
+      "name": "cudaStreamIsCapturing_v10000",
+      "api": "runtime"
+    },
+    {
+      "start": 2640702353,
+      "end": 2640706392,
+      "correlationId": 5506,
+      "name": "cudaEventRecordWithFlags_v11010",
+      "api": "runtime"
+    },
+    {
+      "start": 2640707790,
+      "end": 2641849930,
+      "correlationId": 5509,
+      "name": "cudaEventSynchronize_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2641854582,
+      "end": 2641855936,
+      "correlationId": 5510,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    },
+    {
+      "start": 2641856123,
+      "end": 2641856435,
+      "correlationId": 5511,
+      "name": "cudaEventQuery_v3020",
+      "api": "runtime"
+    }
+  ],
+  "gpu_kernels": [
+    {
+      "start": 2575557059,
+      "end": 2575739266,
+      "correlationId": 1682,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2575740994,
+      "end": 2576048320,
+      "correlationId": 1692,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2576049952,
+      "end": 2576388285,
+      "correlationId": 1702,
+      "name": "vectorized_elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2576389885,
+      "end": 2576526428,
+      "correlationId": 1716,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2576528540,
+      "end": 2576764859,
+      "correlationId": 1726,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2576837978,
+      "end": 2577028185,
+      "correlationId": 1759,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2577029881,
+      "end": 2577240375,
+      "correlationId": 1769,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2577241943,
+      "end": 2577508597,
+      "correlationId": 1779,
+      "name": "vectorized_elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2577510773,
+      "end": 2577620404,
+      "correlationId": 1793,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2577621908,
+      "end": 2577868915,
+      "correlationId": 1803,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2577926194,
+      "end": 2578115441,
+      "correlationId": 1836,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2578117137,
+      "end": 2578329071,
+      "correlationId": 1846,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2578331215,
+      "end": 2578596685,
+      "correlationId": 1856,
+      "name": "vectorized_elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2578598349,
+      "end": 2578704012,
+      "correlationId": 1870,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2578705676,
+      "end": 2578956715,
+      "correlationId": 1880,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2579015114,
+      "end": 2579204361,
+      "correlationId": 1913,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2579206377,
+      "end": 2579417479,
+      "correlationId": 1923,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2579419079,
+      "end": 2579684741,
+      "correlationId": 1933,
+      "name": "vectorized_elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2579686277,
+      "end": 2579797157,
+      "correlationId": 1947,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2579798820,
+      "end": 2580098050,
+      "correlationId": 1957,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2580246625,
+      "end": 2580423712,
+      "correlationId": 1990,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2580425216,
+      "end": 2580682622,
+      "correlationId": 2000,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2580684254,
+      "end": 2580955004,
+      "correlationId": 2010,
+      "name": "vectorized_elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2580956604,
+      "end": 2581079355,
+      "correlationId": 2024,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2581081435,
+      "end": 2581323417,
+      "correlationId": 2034,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2581463800,
+      "end": 2581654743,
+      "correlationId": 2067,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2581656407,
+      "end": 2581867765,
+      "correlationId": 2077,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2581869397,
+      "end": 2582139667,
+      "correlationId": 2087,
+      "name": "vectorized_elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2582141747,
+      "end": 2582251731,
+      "correlationId": 2101,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2582253395,
+      "end": 2582502609,
+      "correlationId": 2111,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2582636144,
+      "end": 2582825134,
+      "correlationId": 2144,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2582826798,
+      "end": 2583037837,
+      "correlationId": 2154,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2583039853,
+      "end": 2583462826,
+      "correlationId": 2164,
+      "name": "vectorized_elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2583464490,
+      "end": 2583721032,
+      "correlationId": 2178,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2583722696,
+      "end": 2584005574,
+      "correlationId": 2188,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2584103557,
+      "end": 2584310052,
+      "correlationId": 2221,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2584312196,
+      "end": 2584668481,
+      "correlationId": 2231,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2584670113,
+      "end": 2584996255,
+      "correlationId": 2241,
+      "name": "vectorized_elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2584997791,
+      "end": 2585156701,
+      "correlationId": 2255,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2585158237,
+      "end": 2585426780,
+      "correlationId": 2265,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2585556411,
+      "end": 2585774457,
+      "correlationId": 2298,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2585776089,
+      "end": 2586032119,
+      "correlationId": 2308,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2586033623,
+      "end": 2586338805,
+      "correlationId": 2318,
+      "name": "vectorized_elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2586340469,
+      "end": 2586456660,
+      "correlationId": 2332,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2586458804,
+      "end": 2586741010,
+      "correlationId": 2342,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2586791442,
+      "end": 2587008848,
+      "correlationId": 2375,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2587010544,
+      "end": 2587253038,
+      "correlationId": 2385,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2587254542,
+      "end": 2587563980,
+      "correlationId": 2395,
+      "name": "vectorized_elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2587566156,
+      "end": 2587694475,
+      "correlationId": 2409,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2587696171,
+      "end": 2587972873,
+      "correlationId": 2419,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2588017865,
+      "end": 2588230695,
+      "correlationId": 2452,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2588232327,
+      "end": 2588588868,
+      "correlationId": 2462,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2588591108,
+      "end": 2588966114,
+      "correlationId": 2472,
+      "name": "vectorized_elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2588967682,
+      "end": 2589125537,
+      "correlationId": 2486,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2589127201,
+      "end": 2589391295,
+      "correlationId": 2496,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2589434110,
+      "end": 2589651837,
+      "correlationId": 2529,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2589653853,
+      "end": 2589898331,
+      "correlationId": 2539,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2589899963,
+      "end": 2590208345,
+      "correlationId": 2549,
+      "name": "vectorized_elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2590209849,
+      "end": 2590329592,
+      "correlationId": 2563,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2590331256,
+      "end": 2590609846,
+      "correlationId": 2573,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2590654645,
+      "end": 2590873044,
+      "correlationId": 2606,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2590874708,
+      "end": 2591119826,
+      "correlationId": 2616,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2591121458,
+      "end": 2591429424,
+      "correlationId": 2626,
+      "name": "vectorized_elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2591430896,
+      "end": 2591556943,
+      "correlationId": 2640,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2591559119,
+      "end": 2591836653,
+      "correlationId": 2650,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2591889132,
+      "end": 2592106411,
+      "correlationId": 2683,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2592108203,
+      "end": 2592357609,
+      "correlationId": 2693,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2592359209,
+      "end": 2593076420,
+      "correlationId": 2703,
+      "name": "vectorized_elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2593078660,
+      "end": 2593258114,
+      "correlationId": 2717,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2593259682,
+      "end": 2593877630,
+      "correlationId": 2727,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2593945949,
+      "end": 2594155228,
+      "correlationId": 2760,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2594156924,
+      "end": 2594406074,
+      "correlationId": 2770,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2594408250,
+      "end": 2594716600,
+      "correlationId": 2780,
+      "name": "vectorized_elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2594718232,
+      "end": 2594837207,
+      "correlationId": 2794,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2594838935,
+      "end": 2595117973,
+      "correlationId": 2804,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2595170005,
+      "end": 2595387155,
+      "correlationId": 2837,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2595389363,
+      "end": 2595635121,
+      "correlationId": 2847,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2595636753,
+      "end": 2595943119,
+      "correlationId": 2857,
+      "name": "vectorized_elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2595944847,
+      "end": 2596058510,
+      "correlationId": 2871,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2596060110,
+      "end": 2596344492,
+      "correlationId": 2881,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2596411532,
+      "end": 2596626506,
+      "correlationId": 2914,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2596628266,
+      "end": 2596989415,
+      "correlationId": 2924,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2596990983,
+      "end": 2597342149,
+      "correlationId": 2934,
+      "name": "vectorized_elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2597343653,
+      "end": 2597499236,
+      "correlationId": 2948,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2597501316,
+      "end": 2597763362,
+      "correlationId": 2958,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2597815969,
+      "end": 2598032576,
+      "correlationId": 2991,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2598034144,
+      "end": 2598277726,
+      "correlationId": 3001,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2598279262,
+      "end": 2598587708,
+      "correlationId": 3011,
+      "name": "vectorized_elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2598589756,
+      "end": 2598712955,
+      "correlationId": 3025,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2598714651,
+      "end": 2598991929,
+      "correlationId": 3035,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2599040600,
+      "end": 2599258775,
+      "correlationId": 3068,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2599260311,
+      "end": 2599507829,
+      "correlationId": 3078,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2599509909,
+      "end": 2599818227,
+      "correlationId": 3088,
+      "name": "vectorized_elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2599819699,
+      "end": 2599950706,
+      "correlationId": 3102,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2599952306,
+      "end": 2600227408,
+      "correlationId": 3112,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2600269999,
+      "end": 2600488718,
+      "correlationId": 3145,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2600490734,
+      "end": 2600758508,
+      "correlationId": 3155,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2600760140,
+      "end": 2601204681,
+      "correlationId": 3165,
+      "name": "vectorized_elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2601206345,
+      "end": 2601337832,
+      "correlationId": 3179,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2601339336,
+      "end": 2601617734,
+      "correlationId": 3189,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2601801444,
+      "end": 2602018019,
+      "correlationId": 3222,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2602019683,
+      "end": 2602259361,
+      "correlationId": 3232,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2602260993,
+      "end": 2602570943,
+      "correlationId": 3242,
+      "name": "vectorized_elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2602572607,
+      "end": 2602699134,
+      "correlationId": 3256,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2602701246,
+      "end": 2602978876,
+      "correlationId": 3266,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2603056315,
+      "end": 2603274202,
+      "correlationId": 3299,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2603275930,
+      "end": 2603517944,
+      "correlationId": 3309,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2603519512,
+      "end": 2603825942,
+      "correlationId": 3319,
+      "name": "vectorized_elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2603828182,
+      "end": 2603944917,
+      "correlationId": 3333,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2603946453,
+      "end": 2604227603,
+      "correlationId": 3343,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2604276850,
+      "end": 2604494897,
+      "correlationId": 3376,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2604496689,
+      "end": 2604737263,
+      "correlationId": 3386,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2604739535,
+      "end": 2605140332,
+      "correlationId": 3396,
+      "name": "vectorized_elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2605142028,
+      "end": 2605241931,
+      "correlationId": 3410,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2605243595,
+      "end": 2605576329,
+      "correlationId": 3420,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2605617704,
+      "end": 2605834535,
+      "correlationId": 3453,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2605836743,
+      "end": 2606103333,
+      "correlationId": 3463,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2606104965,
+      "end": 2606422403,
+      "correlationId": 3473,
+      "name": "vectorized_elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2606423939,
+      "end": 2606564098,
+      "correlationId": 3487,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2606565698,
+      "end": 2606837088,
+      "correlationId": 3497,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2606915391,
+      "end": 2607133661,
+      "correlationId": 3530,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2607135389,
+      "end": 2607377116,
+      "correlationId": 3540,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2607378684,
+      "end": 2607690457,
+      "correlationId": 3550,
+      "name": "vectorized_elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2607692089,
+      "end": 2607818936,
+      "correlationId": 3564,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2607821016,
+      "end": 2608096854,
+      "correlationId": 3574,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2608252181,
+      "end": 2608469428,
+      "correlationId": 3607,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2608471124,
+      "end": 2608714834,
+      "correlationId": 3617,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2608716434,
+      "end": 2609037392,
+      "correlationId": 3627,
+      "name": "vectorized_elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2609039600,
+      "end": 2609155119,
+      "correlationId": 3641,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2609156687,
+      "end": 2609549516,
+      "correlationId": 3651,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2609632651,
+      "end": 2609849386,
+      "correlationId": 3684,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2609850890,
+      "end": 2610124360,
+      "correlationId": 3694,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2610126504,
+      "end": 2610440069,
+      "correlationId": 3704,
+      "name": "vectorized_elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2610441701,
+      "end": 2610585476,
+      "correlationId": 3718,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2610586980,
+      "end": 2610862082,
+      "correlationId": 3728,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2610910466,
+      "end": 2611127136,
+      "correlationId": 3761,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2611129280,
+      "end": 2611370943,
+      "correlationId": 3771,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2611372447,
+      "end": 2611681852,
+      "correlationId": 3781,
+      "name": "vectorized_elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2611683452,
+      "end": 2611805563,
+      "correlationId": 3795,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2611807035,
+      "end": 2612085337,
+      "correlationId": 3805,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2612310744,
+      "end": 2612528182,
+      "correlationId": 3838,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2612529686,
+      "end": 2612774004,
+      "correlationId": 3848,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2612775540,
+      "end": 2613083154,
+      "correlationId": 3858,
+      "name": "vectorized_elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2613084658,
+      "end": 2613203601,
+      "correlationId": 3872,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2613205681,
+      "end": 2613582095,
+      "correlationId": 3882,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2613705966,
+      "end": 2613920460,
+      "correlationId": 3915,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2613922124,
+      "end": 2614185290,
+      "correlationId": 3925,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2614186826,
+      "end": 2614503688,
+      "correlationId": 3935,
+      "name": "vectorized_elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2614505704,
+      "end": 2614646663,
+      "correlationId": 3949,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2614648359,
+      "end": 2614921061,
+      "correlationId": 3959,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2615062852,
+      "end": 2615279746,
+      "correlationId": 3992,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2615281314,
+      "end": 2615525824,
+      "correlationId": 4002,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2615527936,
+      "end": 2615839326,
+      "correlationId": 4012,
+      "name": "vectorized_elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2615840958,
+      "end": 2615969437,
+      "correlationId": 4026,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2615971005,
+      "end": 2616248059,
+      "correlationId": 4036,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2616321275,
+      "end": 2616538969,
+      "correlationId": 4069,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2616541017,
+      "end": 2616785943,
+      "correlationId": 4079,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2616787543,
+      "end": 2617092053,
+      "correlationId": 4089,
+      "name": "vectorized_elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2617093653,
+      "end": 2617211252,
+      "correlationId": 4103,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2617212852,
+      "end": 2617540210,
+      "correlationId": 4113,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2617615057,
+      "end": 2617817648,
+      "correlationId": 4146,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2617819312,
+      "end": 2618141485,
+      "correlationId": 4156,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2618142989,
+      "end": 2618460651,
+      "correlationId": 4166,
+      "name": "vectorized_elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2618462219,
+      "end": 2618595722,
+      "correlationId": 4180,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2618597706,
+      "end": 2618874120,
+      "correlationId": 4190,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2618931496,
+      "end": 2619147686,
+      "correlationId": 4223,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2619149254,
+      "end": 2619391364,
+      "correlationId": 4233,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2619392900,
+      "end": 2619706466,
+      "correlationId": 4243,
+      "name": "vectorized_elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2619708674,
+      "end": 2619839553,
+      "correlationId": 4257,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2619841185,
+      "end": 2620117823,
+      "correlationId": 4267,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2620196894,
+      "end": 2620414685,
+      "correlationId": 4300,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2620416349,
+      "end": 2620663611,
+      "correlationId": 4310,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2620665755,
+      "end": 2620970681,
+      "correlationId": 4320,
+      "name": "vectorized_elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2620972185,
+      "end": 2621101752,
+      "correlationId": 4334,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2621103288,
+      "end": 2621380854,
+      "correlationId": 4344,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2621429013,
+      "end": 2621642132,
+      "correlationId": 4377,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2621644244,
+      "end": 2622014609,
+      "correlationId": 4387,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2622016113,
+      "end": 2622362543,
+      "correlationId": 4397,
+      "name": "vectorized_elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2622364143,
+      "end": 2622523949,
+      "correlationId": 4411,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2622525549,
+      "end": 2622787851,
+      "correlationId": 4421,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2622873643,
+      "end": 2623090057,
+      "correlationId": 4454,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2623091657,
+      "end": 2623339559,
+      "correlationId": 4464,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2623341191,
+      "end": 2623647557,
+      "correlationId": 4474,
+      "name": "vectorized_elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2623649157,
+      "end": 2623769892,
+      "correlationId": 4488,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2623772068,
+      "end": 2624054690,
+      "correlationId": 4498,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2624151394,
+      "end": 2624367584,
+      "correlationId": 4531,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2624369440,
+      "end": 2624610334,
+      "correlationId": 4541,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2624611966,
+      "end": 2624918524,
+      "correlationId": 4551,
+      "name": "vectorized_elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2624920572,
+      "end": 2625040411,
+      "correlationId": 4565,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2625041979,
+      "end": 2625322233,
+      "correlationId": 4575,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2625434840,
+      "end": 2625653015,
+      "correlationId": 4608,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2625654615,
+      "end": 2625959892,
+      "correlationId": 4618,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2625962004,
+      "end": 2626610320,
+      "correlationId": 4628,
+      "name": "vectorized_elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2626612048,
+      "end": 2626761647,
+      "correlationId": 4642,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2626763215,
+      "end": 2627400266,
+      "correlationId": 4652,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2627483945,
+      "end": 2627697960,
+      "correlationId": 4685,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2627700200,
+      "end": 2627942534,
+      "correlationId": 4695,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2627944038,
+      "end": 2628255332,
+      "correlationId": 4705,
+      "name": "vectorized_elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2628256868,
+      "end": 2628384739,
+      "correlationId": 4719,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2628386243,
+      "end": 2628662881,
+      "correlationId": 4729,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2628736352,
+      "end": 2628953663,
+      "correlationId": 4762,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2628955199,
+      "end": 2629198877,
+      "correlationId": 4772,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2629200445,
+      "end": 2629507355,
+      "correlationId": 4782,
+      "name": "vectorized_elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2629509051,
+      "end": 2629627226,
+      "correlationId": 4796,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2629629306,
+      "end": 2629930231,
+      "correlationId": 4806,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2630064214,
+      "end": 2630272533,
+      "correlationId": 4839,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2630274037,
+      "end": 2630596979,
+      "correlationId": 4849,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2630598515,
+      "end": 2630921776,
+      "correlationId": 4859,
+      "name": "vectorized_elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2630923984,
+      "end": 2631079055,
+      "correlationId": 4873,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2631080623,
+      "end": 2631351565,
+      "correlationId": 4883,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2631393837,
+      "end": 2631612459,
+      "correlationId": 4916,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2631614219,
+      "end": 2631865225,
+      "correlationId": 4926,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2631867305,
+      "end": 2632175943,
+      "correlationId": 4936,
+      "name": "vectorized_elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2632177639,
+      "end": 2632297318,
+      "correlationId": 4950,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2632298982,
+      "end": 2632581316,
+      "correlationId": 4960,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2632677123,
+      "end": 2632894370,
+      "correlationId": 4993,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2632896386,
+      "end": 2633137056,
+      "correlationId": 5003,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2633138688,
+      "end": 2633449534,
+      "correlationId": 5013,
+      "name": "vectorized_elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2633451166,
+      "end": 2633565181,
+      "correlationId": 5027,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2633566685,
+      "end": 2633850299,
+      "correlationId": 5037,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2633970586,
+      "end": 2634179769,
+      "correlationId": 5070,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2634181433,
+      "end": 2634554422,
+      "correlationId": 5080,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2634555958,
+      "end": 2634888211,
+      "correlationId": 5090,
+      "name": "vectorized_elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2634889875,
+      "end": 2635033330,
+      "correlationId": 5104,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2635035346,
+      "end": 2635306608,
+      "correlationId": 5114,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2635423535,
+      "end": 2635641198,
+      "correlationId": 5147,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2635642702,
+      "end": 2635888204,
+      "correlationId": 5157,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2635889708,
+      "end": 2636195178,
+      "correlationId": 5167,
+      "name": "vectorized_elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2636197226,
+      "end": 2636318473,
+      "correlationId": 5181,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2636320105,
+      "end": 2636599847,
+      "correlationId": 5191,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2636694694,
+      "end": 2636911429,
+      "correlationId": 5224,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2636912965,
+      "end": 2637154115,
+      "correlationId": 5234,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2637156291,
+      "end": 2637469985,
+      "correlationId": 5244,
+      "name": "vectorized_elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2637471553,
+      "end": 2637597280,
+      "correlationId": 5258,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2637598912,
+      "end": 2637876030,
+      "correlationId": 5268,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2637945469,
+      "end": 2638162812,
+      "correlationId": 5301,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2638164988,
+      "end": 2638476473,
+      "correlationId": 5311,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2638478009,
+      "end": 2638882710,
+      "correlationId": 5321,
+      "name": "vectorized_elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2638884278,
+      "end": 2639038645,
+      "correlationId": 5335,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2639040245,
+      "end": 2639300979,
+      "correlationId": 5345,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2639380563,
+      "end": 2639597489,
+      "correlationId": 5378,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2639599025,
+      "end": 2639844623,
+      "correlationId": 5388,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2639846127,
+      "end": 2640158669,
+      "correlationId": 5398,
+      "name": "vectorized_elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2640160333,
+      "end": 2640292108,
+      "correlationId": 5412,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2640294220,
+      "end": 2640572106,
+      "correlationId": 5422,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2640660041,
+      "end": 2640878088,
+      "correlationId": 5455,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2640879752,
+      "end": 2641121606,
+      "correlationId": 5465,
+      "name": "elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2641123142,
+      "end": 2641436292,
+      "correlationId": 5475,
+      "name": "vectorized_elementwise_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2641438404,
+      "end": 2641565539,
+      "correlationId": 5489,
+      "name": "reduce_kernel",
+      "stream": 7
+    },
+    {
+      "start": 2641567043,
+      "end": 2641844161,
+      "correlationId": 5499,
+      "name": "elementwise_kernel",
+      "stream": 7
+    }
+  ],
+  "kernel_summary": [
+    {
+      "name": "elementwise_kernel",
+      "calls": 100,
+      "total_ns": 27826672
+    },
+    {
+      "name": "reduce_kernel",
+      "calls": 100,
+      "total_ns": 17180105
+    },
+    {
+      "name": "vectorized_elementwise_kernel",
+      "calls": 50,
+      "total_ns": 16693901
+    }
+  ]
+}

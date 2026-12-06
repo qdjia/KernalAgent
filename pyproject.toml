@@ -1,0 +1,30 @@
+[project]
+name = "kernalagent"
+version = "0.1.0"
+description = "Reproducible GPU inference operator benchmarks"
+readme = "README.md"
+authors = [
+    { name = "qdjia", email = "qidongja@gmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = []
+
+[project.optional-dependencies]
+cuda = ["torch==2.11.0+cu128; sys_platform == 'win32' and platform_machine == 'AMD64'"]
+model = ["torchvision==0.26.0+cu128; sys_platform == 'win32' and platform_machine == 'AMD64'"]
+
+[project.scripts]
+kernalagent = "kernalagent:main"
+
+[tool.uv.sources]
+torch = { index = "pytorch-cu128" }
+torchvision = { index = "pytorch-cu128" }
+
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://mirrors.nju.edu.cn/pytorch/whl/cu128"
+explicit = true
+
+[build-system]
+requires = ["uv_build>=0.13.10,<0.14.0"]
+build-backend = "uv_build"

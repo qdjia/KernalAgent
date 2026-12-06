@@ -1,0 +1,126 @@
+import os
+import shutil
+import sqlite3
+import subprocess
+import sys
+from collections import Counter, defaultdict
+from contextlib import closing
+from pathlib import Path
+from uuid import uuid4
+
+from .compare import read_run
+from .experiment import load_object, save_result
+
+
+def find_nsys() -> str:
+    executable = os.environ.get("KERNALAGENT_NSYS") or shutil.which("nsys")
+    if executable:
+        return executable
+    root = Path(os.environ.get("ProgramFiles", "C:/Program Files")) / "NVIDIA Corporation"
+    for path in sorted(root.glob("Nsight Systems*/target-windows-x64/nsys.exe"), reverse=True):
+        return str(path)
+    raise RuntimeError("Nsight Systems CLI was not found. Set KERNALAGENT_NSYS to the path of nsys.exe.")
+
+
+def collect(config: Path, implementation: str, output: Path) -> Path:
+    nsys = find_nsys()
+    output.mkdir(parents=True, exist_ok=False)
+    prefix = (output / "capture").resolve()
+    result = (output / "run.json").resolve()
+    trace_range = f"kernalagent.measure.{uuid4().hex}"
+    subprocess.run(
+        [
+            nsys, "profile", "--trace=cuda,nvtx", "--sample=none", "--cpuctxsw=none", "--discard-environment=true",
+            "--output", str(prefix), sys.executable, "-m", "kernalagent", "bench",
+            str(config.resolve()), "--implementation", implementation, "--output", str(result),
+        ],
+        check=True,
+        env={**os.environ, "KERNALAGENT_NVTX_RANGE": trace_range},
+    )
+    report = prefix.with_suffix(".nsys-rep")
+    if not report.is_file():
+        raise RuntimeError(f"Nsight Systems did not produce {report}")
+    return import_profile(result, report, output / "timeline.json")
+
+
+def import_profile(result_path: Path, trace: Path, output: Path) -> Path:
+    read_run(result_path)
+    result = load_object(result_path)
+    trace_range = result.get("trace_range")
+    if not isinstance(trace_range, str) or not trace_range.startswith("kernalagent.measure."):
+        raise ValueError(f"{result_path}: missing the NVTX range of a profiled run")
+    database = trace
+    if trace.suffix.lower() == ".nsys-rep":
+        database = output.with_suffix(".sqlite")
+        output.parent.mkdir(parents=True, exist_ok=True)
+        if database.exists():
+            raise ValueError(f"SQLite export already exists: {database}")
+        subprocess.run([find_nsys(), "export", "--type", "sqlite", "--output", str(database), str(trace)], check=True)
+    elif trace.suffix.lower() != ".sqlite":
+        raise ValueError("trace must be a Nsight Systems .nsys-rep or .sqlite file")
+    if output.resolve() in (trace.resolve(), result_path.resolve(), database.resolve()):
+        raise ValueError("timeline output must be a different file from the trace and run result")
+
+    with closing(sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True)) as connection:
+        connection.row_factory = sqlite3.Row
+        ranges = connection.execute(
+            """
+            SELECT e.start, e.end, e.globalTid FROM NVTX_EVENTS e
+            LEFT JOIN StringIds s ON s.id = e.textId
+            WHERE COALESCE(e.text, s.value) = ? AND e.end > e.start
+            """,
+            (trace_range,),
+        ).fetchall()
+        if len(ranges) != 1:
+            raise ValueError(f"{database}: expected one NVTX range matching {trace_range}, found {len(ranges)}")
+        start, end, tid = ranges[0]
+        tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        cpu = []
+        for table, api in (("CUPTI_ACTIVITY_KIND_RUNTIME", "runtime"), ("CUPTI_ACTIVITY_KIND_DRIVER", "driver")):
+            if table not in tables:
+                continue
+            cpu.extend(dict(row) for row in connection.execute(
+                f"""
+                SELECT r.start, r.end, r.correlationId, s.value AS name, ? AS api
+                FROM {table} r JOIN StringIds s ON s.id = r.nameId
+                WHERE r.globalTid = ? AND r.start >= ? AND r.end <= ?
+                """,
+                (api, tid, start, end),
+            ))
+        cpu.sort(key=lambda event: event["start"])
+        correlations = {event["correlationId"] for event in cpu if event["correlationId"] is not None}
+        gpu = [dict(row) for row in connection.execute(
+            """
+            SELECT k.start, k.end, k.correlationId, s.value AS name, k.streamId AS stream
+            FROM CUPTI_ACTIVITY_KIND_KERNEL k JOIN StringIds s ON s.id = k.shortName
+            WHERE k.start >= ? AND k.end <= ? AND (k.globalPid >> 24) = (? >> 24)
+            ORDER BY k.start
+            """,
+            (start, end, tid),
+        ) if row["correlationId"] in correlations]
+    if not gpu:
+        raise ValueError(f"{database}: no CUDA kernels matched the profiled run")
+
+    counts = Counter(event["name"] for event in gpu)
+    duration_by_name = defaultdict(int)
+    for event in gpu:
+        duration_by_name[event["name"]] += event["end"] - event["start"]
+    references = {}
+    for label, path in (("trace", trace), ("sqlite", database), ("run", result_path)):
+        try:
+            references[label] = Path(os.path.relpath(path.resolve(), output.parent.resolve())).as_posix()
+        except ValueError:
+            references[label] = str(path.resolve())
+    save_result(output, {
+        **references,
+        "trace_range": trace_range,
+        "time_unit": "ns",
+        "range": {"start": start, "end": end, "global_tid": tid},
+        "cpu_cuda_api": cpu,
+        "gpu_kernels": gpu,
+        "kernel_summary": [
+            {"name": name, "calls": counts[name], "total_ns": total}
+            for name, total in sorted(duration_by_name.items(), key=lambda item: item[1], reverse=True)
+        ],
+    })
+    return output

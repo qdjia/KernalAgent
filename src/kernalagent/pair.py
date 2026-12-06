@@ -116,6 +116,7 @@ def read_attempt(directory: Path, identity: dict, spec: PairSpec, config: dict) 
         runs.append({
             "slot": slot, "implementation": name, "file": path, "sha256": artifact["sha256"],
             "median_ms": median(run.latencies_ms), "correctness": raw["correctness"],
+            "timed_gpu_ms": sum(run.latencies_ms) * spec.block_size,
             "initialization": raw.get("implementation_details", {}),
         })
     return {

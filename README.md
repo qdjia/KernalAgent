@@ -2,6 +2,88 @@
 
 KernalAgent 在 Windows 上运行 GPU 推理算子的可复现实验。它支持 Softmax、Matmul 和 LayerNorm 的 CUDA 基准测试、离线比较、Nsight Systems 时间线和自然语言实验请求。
 
+## 双 Agent 作品集演示
+
+```mermaid
+flowchart LR
+    Plan[封存计划] --> Graph[LangGraph]
+    Graph <--> DB[(SQLite 检查点与模型调用记录)]
+    Graph -->|存在实际选择| Planner[主控]
+    Planner -->|达到触发条件| Review[独立审查]
+    Planner -->|直接提交| Gate[程序校验与裁决]
+    Graph -->|固定轮次或规则决策| Gate
+    Review --> Gate
+    Gate -->|补测| Pair[PairSpec 与 CUDA 配对工具]
+    Pair -->|原始样本和统计| Graph
+    Gate -->|停止| Report[报告与决策记录]
+```
+
+演示计划对比 `torch_builtin` 与 `nvrtc_fused`，同时运行合成 Softmax `[4096, 2048]` 和 ResNet-18 真实 logits `[1, 1000]`。预算 13 包含 12 个初始配对和最多 1 个补测。初始配对和唯一合法动作直接调度。补测和有依据的提前结束进入主控选择。准备建议替换、数据接近 A/A 噪声阈值或场景判定冲突时，双 Agent 模式还会独立审查。审查只能选择已列出的轮次、保留行动或降低结论置信度。计时、正确性和统计判定由程序计算。
+
+`rules`、`planner` 和 `planner+reviewer` 共用 `task start`。用 `--base-url`、`--planner-model` 和 `--reviewer-model` 指定同一 OpenAI 兼容接口上的两种模型。也可使用 `KERNALAGENT_BASE_URL`、`KERNALAGENT_PLANNER_MODEL` 和 `KERNALAGENT_REVIEWER_MODEL`。凭据读自 `KERNALAGENT_API_KEY` 或 `API_KEY`。`uv run --env-file .env` 可以载入本地配置，`BASE_URL` 和 `MODEL` 仍可作为主控配置来源。远程凭据通过 HTTPS 发送，回环地址可使用 HTTP。[Chat Completions 接口](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create)
+
+### 本机双模型演示
+
+在一个 PowerShell 窗口启动 Ollama。通过 CPU 推理隔离模型服务与 CUDA 测量。只在配置了自定义模型目录时设置 `OLLAMA_MODELS`。本次验收使用 `D:\model_local`。
+
+```powershell
+$env:OLLAMA_HOST = '127.0.0.1:11439'
+$env:CUDA_VISIBLE_DEVICES = '-1'
+$env:OLLAMA_VULKAN = 'false'
+$env:OLLAMA_CONTEXT_LENGTH = '4096'
+ollama serve
+```
+
+<details>
+<summary>加载验收使用的两个模型</summary>
+
+在第二个 PowerShell 窗口执行。已有模型可直接复用。导入的 Qwen2.5-Coder 使用 Qwen 官方的 Q4_K_M 权重，模型别名为 `kernalagent-reviewer:1.5b`，可分配给任一角色。[Qwen 模型文件](https://www.modelscope.cn/models/Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF) · [Ollama 兼容接口](https://docs.ollama.com/api/openai-compatibility)
+
+```powershell
+$env:OLLAMA_HOST = '127.0.0.1:11439'
+ollama pull qwen3.5:4b
+New-Item -ItemType Directory -Force results/portfolio-ollama | Out-Null
+$gguf = 'results/portfolio-ollama/qwen2.5-coder-1.5b-instruct-q4_k_m.gguf'
+curl.exe -fL -o $gguf 'https://www.modelscope.cn/api/v1/models/Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF/repo?Revision=master&FilePath=qwen2.5-coder-1.5b-instruct-q4_k_m.gguf'
+if ((Get-FileHash $gguf).Hash -ne 'CC324AF070C2ECBFD324A30884D2F951A7FF756ABA85CB811A6EC436933BB046') { throw 'Reviewer GGUF checksum mismatch' }
+@('FROM ./qwen2.5-coder-1.5b-instruct-q4_k_m.gguf', 'PARAMETER num_gpu 0', 'PARAMETER temperature 0') | Set-Content -Encoding Ascii results/portfolio-ollama/Modelfile
+ollama create kernalagent-reviewer:1.5b -f results/portfolio-ollama/Modelfile
+```
+
+</details>
+
+```powershell
+$id = [guid]::NewGuid().ToString('N')
+uv run --locked --extra graph --extra cuda kernalagent task start examples/softmax-portfolio.json --goal 'Deployment depends on the real ResNet-18 logits. Use the remaining pair for ResNet-18 if its A/B evidence is inconclusive.' --budget 13 --mode 'planner+reviewer' --run-id $id --root results/portfolio --base-url 'http://127.0.0.1:11439/v1' --planner-model 'kernalagent-reviewer:1.5b' --reviewer-model 'qwen3.5:4b' --model-timeout 100 --max-model-tokens 512 --max-planner-calls 1 --max-reviewer-calls 2 --reasoning-effort none --json-schema
+uv run --locked --extra graph --extra cuda kernalagent task status $id --root results/portfolio
+uv run --locked --extra graph --extra cuda kernalagent task resume $id --root results/portfolio
+```
+
+`--model-timeout`、`--max-planner-calls`、`--max-reviewer-calls` 和 `--max-model-tokens` 控制调用预算。`--reasoning-effort` 和 `--json-schema` 可用于支持这些参数的 API。SQLite 在每次模型请求前保留一次尝试，已验证响应可在恢复时复用。超时、非法输出、调用中断和配置不可用转回规则策略。图用同步检查点保存待执行动作，已提交的配对按同一 ID 读取。`decisions.json` 记录动作、证据、模型 ID、回退和 token 用量。报告保留统计判定与审查后的结论。
+
+离线评估使用同一组带预期集合的用例和固定样本。下面的命令会生成 JSON、Markdown 和各模式的任务产物。端到端耗时含进程恢复，回放事件时间来自测试证据。真实 CUDA 任务记录独立的事件时长和端到端耗时。
+
+```powershell
+uv run --locked --extra graph --extra cuda kernalagent evaluate --output-dir results/portfolio-eval
+```
+
+| 离线模式 | 合法且符合预期 | 误报加速 | 有证据结论 | 模型调用/任务 | 补测配对总数 | 重复配对/扣减 |
+|---|---:|---:|---:|---:|---:|---:|
+| `rules` | 6/8 | 0 | 16 | 0.00 | 5 | 0/0 |
+| `planner` | 7/8 | 0 | 16 | 0.62 | 5 | 0/0 |
+| `planner+reviewer` | 8/8 | 0 | 16 | 2.25 | 5 | 0/0 |
+
+表中模型为确定性的测试替身。审查在一个用例中纠正了主控选择，误报数和补测总数与规则组相同。Windows 验收保存了逐用例失败、回退、时长和预算。[离线对照报告](results/dual-agent-evaluation-portfolio/report.md)
+
+本机 RTX 4060 Laptop 的双模型演示完成 13 个 CUDA 配对，26 次独立测量均通过正确性校验。主控 Qwen2.5-Coder 1.5B 建议提前结束。审查 `qwen3.5:4b` 引用原始配对，要求补测 ResNet-18 第 3 轮，随后在预算耗尽时给出“证据不足”。三次请求共 4,379 token、37.28 秒，CUDA 事件累计 0.734 秒，端到端耗时 41.64 秒。审查理由对补测前比率的文字描述有误，报告使用程序计算的比率和 A/A 阈值。
+
+| CUDA 场景 | A/B 轮数 | 加速比中位数 | 基线减候选中位数 (µs) | A/A 阈值 (µs) | 结论 |
+|---|---:|---:|---:|---:|---|
+| 合成 Softmax `[4096, 2048]` | 2 | 1.0077× | +2.288 | 3.552 | 当前数据不足以确认收益 |
+| ResNet-18 logits `[1, 1000]` | 3 | 1.0824× | +0.768 | 6.053 | 当前数据不足以确认收益 |
+
+结果目录由命令在本机生成，`results/` 不入库。报告的逐轮表格链接到两次调用的原始样本。交换模型角色的另一次实测中，主控提出补测真实 logits，首次审查输出触发了规则回退。校园网关的 HTTPS 握手失败，规则回退完成 13 个配对。[双模型 CUDA 报告](results/dual-agent-local/40600000000000000000000000000010/report.md) · [SQLite 状态](results/dual-agent-local/checkpoints.sqlite3) · [决策记录](results/dual-agent-local/40600000000000000000000000000010/decisions.json) · [配对索引与原始路径](results/dual-agent-local/40600000000000000000000000000010/summary.json) · [角色互换与回退记录](results/dual-agent-local/40600000000000000000000000000008/decisions.json) · [校园网关回退记录](results/dual-agent-native/40600000000000000000000000000003/decisions.json)
+
 ## 可续跑的 Softmax Agent 任务
 
 `task` 使用 LangGraph 和 SQLite 在本机运行规则决策。下面的计划回放已保存的 ResNet-18 logits，以 `torch_builtin` 和 `nvrtc_fused` 对比。两组 A/A 和一组 A/B 各有两轮，共 6 个初始配对。预算按完成的唯一配对计数，包含初始计划。

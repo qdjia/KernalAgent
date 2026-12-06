@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from .compare import compare
 from .experiment import IMPLEMENTATIONS
+from .model_api import MODES, model_settings
 from .workflow import bench, run_suite, write_report
 
 
@@ -80,10 +81,23 @@ def main() -> int:
     start.add_argument("--goal", required=True)
     start.add_argument("--budget", type=int, required=True, help="total pair budget including the initial plan")
     start.add_argument("--run-id", help="optional known ID (32 lowercase hexadecimal characters)")
+    start.add_argument("--mode", choices=MODES, default="rules")
+    start.add_argument("--base-url")
+    start.add_argument("--planner-model")
+    start.add_argument("--reviewer-model")
+    start.add_argument("--model-timeout", type=float, default=20)
+    start.add_argument("--max-planner-calls", type=int, default=4)
+    start.add_argument("--max-reviewer-calls", type=int, default=4)
+    start.add_argument("--max-model-tokens", type=int, default=512)
+    start.add_argument("--reasoning-effort", help="optional reasoning effort for a compatible API")
+    start.add_argument("--json-schema", action="store_true", help="request constrained JSON from a compatible API")
     for name in ("status", "resume"):
         task_actions.add_parser(name).add_argument("run_id")
     for action in task_actions.choices.values():
         action.add_argument("--root", type=Path, default=Path("results/tasks"))
+
+    evaluation = commands.add_parser("evaluate", help="replay the three decision modes and export evaluation results")
+    evaluation.add_argument("--output-dir", type=Path, required=True)
 
     args = parser.parse_args()
     try:
@@ -147,12 +161,19 @@ def main() -> int:
                     if args.task_command == "start":
                         run_id = args.run_id or uuid4().hex
                         print(f"Task run_id: {run_id}", flush=True)
-                        status = runner.start(args.plan, args.goal, args.budget, run_id=run_id)
+                        settings = model_settings(args.mode, args.base_url, args.planner_model, args.reviewer_model,
+                                                  args.model_timeout, args.max_planner_calls, args.max_reviewer_calls,
+                                                  args.max_model_tokens, args.reasoning_effort, args.json_schema)
+                        status = runner.start(args.plan, args.goal, args.budget, run_id=run_id, settings=settings)
                     elif args.task_command == "resume":
                         status = runner.resume(args.run_id)
                     else:
                         status = runner.status(args.run_id)
                 print(json.dumps(status, ensure_ascii=True, indent=2, allow_nan=False))
+            case "evaluate":
+                from .evaluation import evaluate_modes
+
+                print(f"Saved evaluation to {evaluate_modes(args.output_dir)}")
         return 0
     except (ImportError, OSError, RuntimeError, ValueError, sqlite3.Error, subprocess.CalledProcessError) as error:
         print(f"kernalagent: {error}", file=sys.stderr)

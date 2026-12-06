@@ -2,44 +2,23 @@ import re
 import sqlite3
 from contextlib import closing, contextmanager
 from copy import deepcopy
-from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, TypedDict
+from time import time
+from typing import TypedDict
 from uuid import uuid4
 
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.graph import END, START, StateGraph
 
+from .decision import CallJournal, DecisionContext, INCONCLUSIVE, NextAction, decide, recommendations, rule_policy
 from .experiment import load_object, save_result
+from .model_api import ChatBackend, model_settings
 from .pair import PairSpec, execution_lock, measure_pair, read_completed_pair, spec_document
 from .rounds import (
     initial_pairs, load_plan, make_pair_spec, read_saved_plan, save_plan,
     summarize_scenario, validate_plan, write_experiment_outputs,
 )
-
-INCONCLUSIVE = "当前数据不足以确认收益"
-
-
-class NextAction(TypedDict):
-    action_id: str
-    kind: Literal["benchmark_pair", "finish"]
-    parameters: dict
-    rationale: str
-    evidence: list[str]
-
-
-@dataclass(frozen=True)
-class DecisionContext:
-    goal: str
-    remaining_budget: int
-    assessments: dict
-    eligible: tuple[NextAction, ...]
-
-
-def rule_policy(context: DecisionContext) -> NextAction:
-    return context.eligible[0]
-
 
 class TaskState(TypedDict):
     run_id: str
@@ -58,6 +37,10 @@ class TaskState(TypedDict):
     verdict: str | None
     stop_reason: str | None
     report: str | None
+    model_settings: dict
+    decision_audit: list[dict]
+    evidence: dict
+    started_at: float
 
 
 def benchmark_action(spec: PairSpec, output: Path, rationale: str, evidence: list[str]) -> NextAction:
@@ -78,12 +61,13 @@ def graph_config(run_id: str, budget: int = 0) -> dict:
 
 
 class TaskRunner:
-    def __init__(self, root: Path, *, pair_runner=measure_pair, policy=rule_policy, source="local_gpu", gpu_lock=None):
+    def __init__(self, root: Path, *, pair_runner=measure_pair, policy=rule_policy, source="local_gpu", gpu_lock=None, backend=None):
         self.root = root.resolve()
         self.database = self.root / "checkpoints.sqlite3"
         self.pair_runner = pair_runner
         self.policy = policy
         self.source = source
+        self.backend = backend if backend is not None else ChatBackend()
         # The lock is shared by this account's tasks even when their SQLite roots differ.
         self.gpu_lock = gpu_lock or Path.home() / ".kernalagent" / "gpu-benchmark.lock"
 
@@ -92,7 +76,7 @@ class TaskRunner:
         with closing(sqlite3.connect(self.database, check_same_thread=False, timeout=15)) as connection:
             yield SqliteSaver(connection, serde=JsonPlusSerializer(allowed_msgpack_modules=[]))
 
-    def start(self, path: Path, goal: str, budget: int, *, run_id: str | None = None) -> dict:
+    def start(self, path: Path, goal: str, budget: int, *, run_id: str | None = None, settings=None) -> dict:
         run_id = run_id or uuid4().hex
         output = task_path(self.root, run_id)
         if not goal.strip():
@@ -110,6 +94,8 @@ class TaskRunner:
                 "initial_actions": [], "decisions": [], "pending": None, "verified": {}, "conditions": {},
                 "budget": budget, "used_budget": 0, "assessments": {}, "verdict": None,
                 "stop_reason": None, "report": None,
+                "model_settings": settings if settings is not None else model_settings(),
+                "decision_audit": [], "evidence": {}, "started_at": time(),
             }
             graph = self.build(saver, plan, output)
             config = graph_config(run_id, budget)
@@ -162,6 +148,8 @@ class TaskRunner:
             "pending_action": state["pending"], "last_decision": state["decisions"][-1] if state["decisions"] else None,
             "verdict": state["verdict"], "stop_reason": state["stop_reason"], "report": state["report"],
             "plan": state["plan"], "database": str(self.database),
+            "mode": state.get("model_settings", {}).get("mode", "rules"),
+            "last_audit": state.get("decision_audit", [None])[-1] if state.get("decision_audit") else None,
         }
 
     def build(self, saver, plan=None, output=None):
@@ -204,16 +192,20 @@ class TaskRunner:
                     spec = make_pair_spec(plan, scenario, "ab", baseline, assessment["rounds"] + 1)
                     references = [ref for ref in evidence if ref.startswith(f"{scenario['name']}/")]
                     followups.append(benchmark_action(spec, output, "现有 A/B 结论不明确，追加一轮交替顺序的对照。", references))
-            if followups and remaining:
-                eligible = sorted(followups, key=lambda action: action["parameters"]["round_number"])
-            else:
-                reason = "budget_exhausted" if followups else "evidence_sufficient"
-                eligible = [{
-                    "action_id": f"{state['run_id']}/finish", "kind": "finish", "parameters": {"stop_reason": reason},
-                    "rationale": "配对预算已耗尽。" if followups else "各对照组已达到现有判定规则的证据要求。",
-                    "evidence": evidence,
-                }]
-        action = self.policy(DecisionContext(state["goal"], remaining, deepcopy(state["assessments"]), tuple(deepcopy(eligible))))
+            eligible = sorted(followups, key=lambda action: action["parameters"]["round_number"]) if remaining else []
+            reason = "early_uncertainty" if eligible else ("budget_exhausted" if followups else "evidence_sufficient")
+            eligible.append({
+                "action_id": f"{state['run_id']}/finish", "kind": "finish", "parameters": {"stop_reason": reason},
+                "rationale": {"early_uncertainty": "保留不确定结论并停止。", "budget_exhausted": "配对预算已耗尽。",
+                              "evidence_sufficient": "各对照组已达到现有判定规则的证据要求。"}[reason],
+                "evidence": evidence,
+            })
+        context = DecisionContext(state["goal"], remaining, deepcopy(state["assessments"]),
+                                  tuple(deepcopy(eligible)), deepcopy(state.get("evidence", {})))
+        turn = len(state["decisions"]) + 1
+        action, audit = decide(context, state.get("model_settings") or model_settings(), self.backend,
+                               CallJournal(self.database, state["run_id"]), turn,
+                               default=self.policy(context) if len(eligible) > 1 else eligible[0])
         valid = next((item for item in eligible if item["action_id"] == action["action_id"]), None)
         references = {item["completion"] for item in verified.values()}
         if (valid is None or (action["kind"], action["parameters"]) != (valid["kind"], valid["parameters"])
@@ -221,7 +213,9 @@ class TaskRunner:
             raise ValueError("decision returned an invalid action or evidence reference")
         if action["kind"] == "benchmark_pair" and remaining <= 0:
             raise ValueError("no remaining pair budget")
-        return {"pending": action, "decisions": [*state["decisions"], action]}
+        return {"pending": action, "decisions": [*state["decisions"], action], "decision_audit": [
+            *state.get("decision_audit", []), {"turn": turn, "action_id": action["action_id"], **audit},
+        ]}
 
     def spec(self, action: NextAction, plan: dict, output: Path) -> PairSpec:
         parameters = action["parameters"]
@@ -264,32 +258,78 @@ class TaskRunner:
     def evaluate(self, state: TaskState, plan: dict, output: Path) -> dict:
         if len(state["verified"]) < len(state["initial_actions"]):
             return {}
+        measurements = self.measurements(state, plan, output)
         assessments = {
             scene["name"]: {
                 name: {**comparison, "rounds": len(scene["ab"][name])}
                 for name, comparison in scene["comparisons"].items()
             }
-            for scene in self.measurements(state, plan, output)
+            for scene in measurements
         }
         verdicts = {item["verdict"] for scene in assessments.values() for item in scene.values()}
         verdict = INCONCLUSIVE if INCONCLUSIVE in verdicts else (
             next(iter(verdicts)) if len(verdicts) == 1 else "各场景或对照组的结论不同"
         )
-        return {"assessments": assessments, "verdict": verdict}
+        return {"assessments": assessments, "verdict": verdict, "evidence": self.evidence_index(measurements, output)}
+
+    @staticmethod
+    def evidence_index(measurements: list[dict], output: Path) -> dict:
+        evidence = {}
+        for scene in measurements:
+            for phase in ("aa", "ab"):
+                for comparison, pairs in scene[phase].items():
+                    for number, pair in enumerate(pairs, 1):
+                        ref = pair["completion"].relative_to(output).as_posix()
+                        evidence[ref] = {
+                            "scenario": scene["name"], "shape": scene["shape"], "phase": phase,
+                            "comparison": comparison, "round_number": number, "order": pair["order"],
+                            "medians_ms": [run["median_ms"] for run in pair["runs"]], "delta_ms": pair["delta_ms"],
+                            "timing_method": pair["timing_method"], "calls_per_sample": pair["calls_per_sample"],
+                            "correctness_passed": all(run["correctness"]["passed"] for run in pair["runs"]),
+                        }
+        return evidence
 
     def report(self, state: TaskState, plan: dict, output: Path) -> dict:
         reason = state["pending"]["parameters"]["stop_reason"]
-        label = "预算耗尽" if reason == "budget_exhausted" else "证据已足够"
+        label = {"budget_exhausted": "预算耗尽", "evidence_sufficient": "证据已足够",
+                 "early_uncertainty": "保留不确定结论"}[reason]
         source = "本机 GPU 实测" if state["source"] == "local_gpu" else "测试证据"
+        measures = self.measurements(state, plan, output)
+        audit = state.get("decision_audit", [])
+        withheld = audit[-1]["withheld"] if audit else []
+        verdict = INCONCLUSIVE if withheld else state["verdict"]
+        evidence = state.get("evidence") or self.evidence_index(measures, output)
+        conclusions = recommendations(state["assessments"], evidence, withheld)
+        for scene in measures:
+            for baseline, comparison in scene["comparisons"].items():
+                comparison["statistical_verdict"] = comparison["verdict"]
+                comparison["verdict"] = conclusions[scene["name"]][baseline]["verdict"]
+        calls = [call for decision in audit for call in decision["calls"]]
+        metrics = {
+            "model_calls": sum(call["attempted"] for call in calls),
+            "model_ms": sum(call["elapsed_ms"] or 0 for call in calls if call["attempted"]),
+            "model_durations_unknown": sum(call["attempted"] and call["elapsed_ms"] is None for call in calls),
+            "fallbacks": {reason: sum(call.get("reason") == reason for call in calls)
+                          for reason in sorted({call["reason"] for call in calls if "reason" in call})},
+            "tokens": {key: sum(call["usage"].get(key, 0) for call in calls)
+                       for key in sorted({key for call in calls for key in call["usage"]})},
+            "extra_pairs": state["used_budget"] - len(state["initial_actions"]),
+            "timed_gpu_ms": sum(run["timed_gpu_ms"] for scene in measures for phase in ("aa", "ab")
+                                for pairs in scene[phase].values() for pair in pairs for run in pair["runs"]),
+            "wall_ms": (time() - state["started_at"]) * 1000 if state.get("started_at") else None,
+        }
         save_result(output / "decisions.json", {
             "run_id": state["run_id"], "source": state["source"], "decisions": state["decisions"],
+            "audit": audit, "models": state.get("model_settings", {}), "recommendations": conclusions,
         })
-        write_experiment_outputs(plan, self.measurements(state, plan, output), output, intro=[
+        write_experiment_outputs(plan, measures, output, intro=[
             f"任务目标为 {state['goal']}。", f"数据来源为{source} (`{state['source']}`)。",
             f"已用配对预算 {state['used_budget']} / {state['budget']}，因{label}停止。",
-            f"**{state['verdict']}**。 [决策记录](decisions.json)", "",
+            f"模型调用 {metrics['model_calls']} 次，补测 {metrics['extra_pairs']} 对。",
+            f"**{verdict}**。 [决策记录](decisions.json)", "",
         ], extra={"task": {
             "goal": state["goal"], "source": state["source"], "budget": state["budget"],
-            "used_budget": state["used_budget"], "verdict": state["verdict"], "stop_reason": reason,
+            "mode": state.get("model_settings", {}).get("mode", "rules"), "recommendations": conclusions,
+            "used_budget": state["used_budget"], "verdict": verdict, "stop_reason": reason, "metrics": metrics,
         }})
-        return {"pending": None, "stop_reason": reason, "report": "report.md"}
+        return {"pending": None, "stop_reason": reason, "report": "report.md", "verdict": verdict}

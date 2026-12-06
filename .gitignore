@@ -16,3 +16,6 @@ wheels/
 
 # Local benchmark reruns
 /results/
+*.sqlite3-wal
+*.sqlite3-shm
+checkpoints.sqlite3

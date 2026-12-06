@@ -16,6 +16,9 @@ graph = [
     "langgraph>=1.0,<2",
     "langgraph-checkpoint-sqlite>=3,<4",
 ]
+llm = [
+    "transformers==4.57.6",
+]
 
 [project.scripts]
 kernalagent = "kernalagent:main"

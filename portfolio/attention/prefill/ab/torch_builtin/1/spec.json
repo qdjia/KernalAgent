@@ -1,0 +1,15 @@
+{
+  "run_id": "40600000000000000000000000000023",
+  "scenario": "prefill",
+  "phase": "ab",
+  "comparison": "torch_builtin",
+  "round_number": 1,
+  "config": "../../../../inputs/prefill/config.json",
+  "config_sha256": "ce60e0d69585ba2098342529c37c3f34c7bf76b74be939fcabdc622da8f04bbd",
+  "input_sha256": "f6ae47c89e8c88bfc49cd2c3f37d3a9649d72aebce16f94733060eda45c3d3be",
+  "order": [
+    "torch_builtin",
+    "sdpa_math"
+  ],
+  "block_size": 8
+}

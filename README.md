@@ -1,6 +1,58 @@
 # KernalAgent
 
-KernalAgent 在 Windows 上运行 GPU 推理算子的可复现实验。它支持 Softmax、Matmul 和 LayerNorm 的 CUDA 基准测试、离线比较、Nsight Systems 时间线和自然语言实验请求。
+KernalAgent 在 Windows 上运行 GPU 推理算子的可复现实验。它支持 Softmax、Attention、Matmul 和 LayerNorm 的 CUDA 基准测试、离线比较、Nsight Systems 时间线和自然语言实验请求。
+
+## SmolLM2 Prefill / Decode 后端实验
+
+同一次 greedy 生成采集 `HuggingFaceTB/SmolLM2-135M-Instruct` 第 6 层的 SDPA 输入和输出。`float16` 输入有 264 个 prompt 位置，其中 8 个是左 padding。Prefill 的 Q/KV 长度是 264/264，缓存 decode 是 1/265。模型有 9 个 Q 头和 3 个 KV 头。采集保存 Transformers 送入 PyTorch 的实际张量及显式 mask，包括模型在该 mask 下展开的 9 个 KV 头。重放恢复原始 stride。采集时两个 SDPA 输出的重放最大绝对误差均为 0。 [SmolLM2 模型卡](https://huggingface.co/HuggingFaceTB/SmolLM2-135M-Instruct) · [PyTorch SDPA 文档](https://docs.pytorch.org/docs/main/generated/torch.nn.functional.scaled_dot_product_attention.html)
+
+测量区间是预热后的单层 SDPA 调用。PyTorch ATen profiler 单独确认实际分派路径，显存峰值增量和计时前的 layout 准备成本单独记录。KV cache 构造、投影层和整模型生成不在该计时区间。报告中保留探测不支持、输出校验失败和收益不确定的情况。
+
+### 从固定权重采集并运行
+
+下面的 PowerShell 命令下载约 270 MB 的权重和 tokenizer。`capture` 会核对锁定版本的六个 SHA-256，权重留在本地 `results/`。模型加载使用 Transformers 4.57.6，复算已生成的包可直接用 `evidence verify`。 [ModelScope 权重镜像](https://www.modelscope.cn/models/HuggingFaceTB/SmolLM2-135M-Instruct)
+
+```powershell
+$revision = 'c134cb42e51e0d1f29041149173377c623c99b25'
+$model = 'results/model-assets/smol'
+New-Item -ItemType Directory -Force $model | Out-Null
+foreach ($name in @('config.json','tokenizer.json','tokenizer_config.json','special_tokens_map.json','generation_config.json','model.safetensors')) {
+    curl.exe -fL --retry 1 -o "$model/$name" "https://www.modelscope.cn/api/v1/models/HuggingFaceTB/SmolLM2-135M-Instruct/repo?Revision=$revision&FilePath=$name"
+    if ($LASTEXITCODE -ne 0) { throw "Download failed for $name" }
+}
+uv run --locked --extra cuda --extra graph --extra llm kernalagent attention capture $model --output-dir results/at2
+uv run --locked --extra cuda --extra graph kernalagent attention plan results/at2 --output results/at2/plan.json
+```
+
+`attention plan` 探测每个场景的默认 SDPA、Math、Efficient、Flash 与 cuDNN，优先选择通过数学参考及捕获输出校验的不同分派。`--prefill-candidate` 和 `--decode-candidate` 可指定强制后端。若探测失败，命令会保留诊断并拒绝把该后端加入计划。每个场景测量计划中各自选定的一个候选，Agent 的补测选择限定在这些经过校验的比较中。
+
+启动下节所述的 Ollama 服务后，在仓库根目录运行以下命令。换用 `portfolio/attention/rerun.json` 可以直接回放发布包中的 Q/K/V，无需重新下载权重。`task resume` 应沿用开始时使用的 `run_id` 和根目录。
+
+```powershell
+$id = [guid]::NewGuid().ToString('N')
+uv run --locked --extra cuda --extra graph kernalagent task start results/at2/plan.json --goal 'Prioritize cached single-token decode. Use the final pair for the verified decode candidate if its interval is near the measured noise.' --budget 13 --mode adaptive --run-id $id --root results/a --base-url 'http://127.0.0.1:11439/v1' --planner-model 'kernalagent-reviewer:1.5b' --reviewer-model 'qwen3.5:4b' --reasoning-effort none --json-schema --model-timeout 90 --max-model-tokens 384
+uv run --locked --extra cuda --extra graph kernalagent task resume $id --root results/a
+uv run --locked kernalagent evidence verify portfolio/attention --output results/attention-recomputed.json
+```
+
+冻结回放读取同一批 12 个已验证初始配对，分别评估 prefill 优先、decode 优先、Flash 探测失败和噪声内且无剩余预算的情况。真实模型只生成决策，回放没有发起新的 CUDA 配对。
+
+```powershell
+uv run --locked --extra graph kernalagent evaluate --frozen portfolio/attention --output-dir results/af --base-url 'http://127.0.0.1:11439/v1' --planner-model 'kernalagent-reviewer:1.5b' --reviewer-model 'qwen3.5:4b' --reasoning-effort none --json-schema --model-timeout 90 --max-model-tokens 384
+```
+
+### RTX 4060 Laptop 验收
+
+Windows，PyTorch `2.11.0+cu128`，CUDA `12.8`，cuDNN `9.19.0`，驱动 `617.71`。两种场景的默认请求实际均走 Efficient SDPA。当前 PyTorch 未编译 FlashAttention。强制 cuDNN 在 prefill 的输出校验失败，仅进入 decode 的性能比较。 [实测报告和探测证据](portfolio/attention/report.md)
+
+| 场景 | 对照 | A/B 轮数 | 默认／候选中位延迟 (µs) | 候选加速比中位数 | 配对差／A/A 阈值 (µs) | 部署结论 |
+|---|---|---:|---:|---:|---:|---|
+| Prefill 264/264 | Efficient／Math | 2 | 39.99／192.86 | 0.2075× | −152.865／37.496 | 保留默认 |
+| Decode 1/265 | Efficient／cuDNN | 3 | 81.11／55.44 | 1.4267× | +25.663／64.222 | 当前证据不足以替换 |
+
+`qwen3.5:4b` 引用 decode 的配对差和噪声阈值，请求第 3 轮补测。配对提交后主动结束进程，恢复从 12 个已记账配对、一轮待执行开始，最终计入 13 对。39 个原始结果及完成记录哈希一致，审查记录也保持一致。发布包从仓库外目录验证了 75 个文件，并重算了 13 个配对。 [恢复核对记录](portfolio/attention-studies/recovery.json)
+
+四个冻结用例中，规则与自适应均命中 3/4，均为零误报加速。自适应发起两次真实调用，共 1,676 token、17.09 秒。两种策略在 prefill 优先用例均选了 decode。自适应审查选择停止，但裁决与所引用的充分证据原因不一致，程序回退到了规则动作。 [冻结回放原始回复和成本](portfolio/attention-studies/frozen-models.json)
 
 ## 可复核的双 Agent 作品集
 

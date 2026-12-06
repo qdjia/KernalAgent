@@ -1,0 +1,18 @@
+{
+  "run_id": "40600000000000000000000000000023",
+  "intercepted_pair": "40600000000000000000000000000023/decode/ab/torch_builtin/3",
+  "before": {
+    "remaining_budget": 1,
+    "used_budget": 12,
+    "completed_pairs": 12,
+    "committed_pairs": 13
+  },
+  "after": {
+    "remaining_budget": 0,
+    "used_budget": 13,
+    "completed_pairs": 13,
+    "disposition": "reused"
+  },
+  "unchanged_measurement_files": 39,
+  "reviewed_turn_13_sha256": "3f72301b53720c63a6fb0e6b84032d95a06d9418fc912c94e7b3395d6e3656a0"
+}

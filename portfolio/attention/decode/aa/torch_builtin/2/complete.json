@@ -1,0 +1,17 @@
+{
+  "pair_id": "40600000000000000000000000000023/decode/aa/torch_builtin/2",
+  "spec_sha256": "28932ad49d25596cd144c2abf817003e91568ad0314bd6652ebe489fd4b52451",
+  "config_sha256": "67f7dba4ce0c00889b4b6ab514523e596950a52b3fdb21741434d1c5be65b718",
+  "input_sha256": "90d133d4759e372306c17b7f2a3802d8e7527fd6df5b4f2ff3471bdf2857d25e",
+  "attempt": 1,
+  "artifacts": [
+    {
+      "file": "attempts/000001/1-torch_builtin.json",
+      "sha256": "57017861c0fe93fb0f15dc9e736a5e6b315f7e060eb582607fa8e32b50c11c69"
+    },
+    {
+      "file": "attempts/000001/2-torch_builtin.json",
+      "sha256": "db1c057a91a7ae84dc4fde321049ae209c9d0e7968dbba26d3dc877183d68d2f"
+    }
+  ]
+}

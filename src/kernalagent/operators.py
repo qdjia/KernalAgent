@@ -2,6 +2,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from .attention_input import BACKENDS, DEFAULT
+
 if TYPE_CHECKING:
     from torch import Tensor
 
@@ -17,6 +19,7 @@ class Operator:
     aliases: str
     absolute_tolerances: dict[str, float]
     optimized: dict[str, Callable] = field(default_factory=dict)
+    builtin_ids: tuple[str, ...] = ("torch_builtin", "torch_eager")
 
 
 def prepare_nvrtc_softmax(torch, inputs):
@@ -67,7 +70,21 @@ def matmul_shapes(shape: tuple[int, ...]) -> tuple[tuple[int, ...], ...]:
     return (rows, inner), (inner, columns)
 
 
+def attention_shapes(shape):
+    if len(shape) != 4:
+        raise ValueError("attention query shape must be [batch, query heads, query length, head dimension]")
+    return (shape,)
+
+
+def sdpa_implementations(torch):
+    return (torch.nn.functional.scaled_dot_product_attention,) * 2
+
+
 REGISTRY = {
+    "attention": Operator(
+        sdpa_implementations, "PyTorch SDPA", attention_shapes, {"axis": None},
+        r"attention|sdpa|注意力", {}, builtin_ids=(DEFAULT, *BACKENDS),
+    ),
     "softmax": Operator(
         softmax_implementations,
         "torch.softmax",

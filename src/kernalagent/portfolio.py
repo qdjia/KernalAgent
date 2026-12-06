@@ -111,11 +111,14 @@ def pack_evidence(source: Path, destination: Path) -> Path:
     configs = {scene["name"]: scene["config"].relative_to(destination).as_posix() for scene in scenarios}
     rerun = {name: plan[name] for name in ("baseline", "candidate", "rounds", "also_compare")}
     save_result(destination / "rerun.json", {**rerun, "profile": False, "scenarios": [
-        {"name": scene["name"], "config": configs[scene["name"]], "block_size": scene["block_size"]} for scene in scenarios
+        {"name": scene["name"], "config": configs[scene["name"]], "block_size": scene["block_size"],
+         **{key: scene[key] for key in ("candidate", "backend_probe") if key in scene}} for scene in scenarios
     ]})
     save_result(destination / "decisions.json", public_record(decisions, configs))
+    statuses = {pair["pair_id"]: pair["disposition"] for scene in summary["scenarios"] for phase in ("aa", "ab")
+                for group in scene[phase].values() for pair in group if "disposition" in pair}
     save_result(destination / "origin.json", {"run_id": source_plan["run_id"], "source_plan_sha256": digest,
-                                              "raw_measurements": origins})
+                                              "completion_dispositions": statuses, "raw_measurements": origins})
     measures = measurements_at(destination, plan)
     statistics = comparison_rows(measures)
     task = public_record(summary["task"], configs)
@@ -129,7 +132,7 @@ def pack_evidence(source: Path, destination: Path) -> Path:
                 raise ValueError(f"{scene}/{baseline}: recomputed statistics differ from the source report")
             row.update(statistical_verdict=row["verdict"], verdict=final)
     report = write_experiment_outputs(plan, measures, destination, intro=[
-        "数据来自 Windows RTX 4060 Laptop 的可核验 CUDA 配对。",
+        "数据来自可核验的 CUDA 配对，GPU 和运行时版本见各场景。",
         "原始样本和计时条件保留，重新封存了相对路径和配对身份。",
         f"已执行 {task['used_budget']} 个配对，模式为 `{task['mode']}`。",
         f"**{task['verdict']}**。 [决策记录](decisions.json) · [复跑配置](rerun.json) · [原始 SHA-256](origin.json)", "",

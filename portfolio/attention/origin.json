@@ -1,0 +1,151 @@
+{
+  "run_id": "40600000000000000000000000000023",
+  "source_plan_sha256": "6cf728912e9ef919abe01261a8002023ea5d54b2450d0497fb5358a0bfaef214",
+  "completion_dispositions": {
+    "40600000000000000000000000000023/prefill/aa/torch_builtin/1": "measured",
+    "40600000000000000000000000000023/prefill/aa/torch_builtin/2": "measured",
+    "40600000000000000000000000000023/prefill/aa/sdpa_math/1": "measured",
+    "40600000000000000000000000000023/prefill/aa/sdpa_math/2": "measured",
+    "40600000000000000000000000000023/prefill/ab/torch_builtin/1": "measured",
+    "40600000000000000000000000000023/prefill/ab/torch_builtin/2": "measured",
+    "40600000000000000000000000000023/decode/aa/torch_builtin/1": "measured",
+    "40600000000000000000000000000023/decode/aa/torch_builtin/2": "measured",
+    "40600000000000000000000000000023/decode/aa/sdpa_cudnn/1": "measured",
+    "40600000000000000000000000000023/decode/aa/sdpa_cudnn/2": "measured",
+    "40600000000000000000000000000023/decode/ab/torch_builtin/1": "measured",
+    "40600000000000000000000000000023/decode/ab/torch_builtin/2": "measured",
+    "40600000000000000000000000000023/decode/ab/torch_builtin/3": "reused"
+  },
+  "raw_measurements": [
+    {
+      "source": "prefill/aa/torch_builtin/1/attempts/000001/1-torch_builtin.json",
+      "source_sha256": "a6ee4ba96b9560b0ccfe8118376a0bf678ae79d6d03847af3557fa92378974b6",
+      "packaged": "prefill/aa/torch_builtin/1/attempts/000001/1-torch_builtin.json"
+    },
+    {
+      "source": "prefill/aa/torch_builtin/1/attempts/000001/2-torch_builtin.json",
+      "source_sha256": "7072ad3e87fe656d591e5ab3eac40260bda3113e9e5513c29457024aa66c7cb5",
+      "packaged": "prefill/aa/torch_builtin/1/attempts/000001/2-torch_builtin.json"
+    },
+    {
+      "source": "prefill/aa/sdpa_math/1/attempts/000001/1-sdpa_math.json",
+      "source_sha256": "3dd311d2776f7b6168ba0a5edc82e2cb6165e8d00695a13810916b04fe1037db",
+      "packaged": "prefill/aa/sdpa_math/1/attempts/000001/1-sdpa_math.json"
+    },
+    {
+      "source": "prefill/aa/sdpa_math/1/attempts/000001/2-sdpa_math.json",
+      "source_sha256": "a5999c0f9ec68463b00656cb3920b79e36af81bf612460df4b85aae41f051b1b",
+      "packaged": "prefill/aa/sdpa_math/1/attempts/000001/2-sdpa_math.json"
+    },
+    {
+      "source": "prefill/aa/torch_builtin/2/attempts/000001/1-torch_builtin.json",
+      "source_sha256": "0b639a4492d2d3a018e0b80a2ff45c34b78972811b7e0ef68996a14996910acd",
+      "packaged": "prefill/aa/torch_builtin/2/attempts/000001/1-torch_builtin.json"
+    },
+    {
+      "source": "prefill/aa/torch_builtin/2/attempts/000001/2-torch_builtin.json",
+      "source_sha256": "4987bf393563a418df57fa68e2d469826cb9a4fbfc3c0054e79a427be3e633f6",
+      "packaged": "prefill/aa/torch_builtin/2/attempts/000001/2-torch_builtin.json"
+    },
+    {
+      "source": "prefill/aa/sdpa_math/2/attempts/000001/1-sdpa_math.json",
+      "source_sha256": "8bc46b84a8b5f35512bc9353056c1b3fe996296124096a7724dbd39ce16b3a81",
+      "packaged": "prefill/aa/sdpa_math/2/attempts/000001/1-sdpa_math.json"
+    },
+    {
+      "source": "prefill/aa/sdpa_math/2/attempts/000001/2-sdpa_math.json",
+      "source_sha256": "5eec37063b91fd46ec9c60410b5d7de47def79c9bf22e879ac0eb0b06e2b80c4",
+      "packaged": "prefill/aa/sdpa_math/2/attempts/000001/2-sdpa_math.json"
+    },
+    {
+      "source": "prefill/ab/torch_builtin/1/attempts/000001/1-torch_builtin.json",
+      "source_sha256": "21afbcaf007a796e966cc46f1464a859b19192ff0ba5043bfbbcfc8909196a2b",
+      "packaged": "prefill/ab/torch_builtin/1/attempts/000001/1-torch_builtin.json"
+    },
+    {
+      "source": "prefill/ab/torch_builtin/1/attempts/000001/2-sdpa_math.json",
+      "source_sha256": "582b87d8f5e0839e901f8be901ac403c0eba5cd27403e8787a4aa99fb872f670",
+      "packaged": "prefill/ab/torch_builtin/1/attempts/000001/2-sdpa_math.json"
+    },
+    {
+      "source": "prefill/ab/torch_builtin/2/attempts/000001/1-sdpa_math.json",
+      "source_sha256": "6d4fbf8289258b845d436798b0eb6feda897ea15638217a0534d4ce699d6d5f5",
+      "packaged": "prefill/ab/torch_builtin/2/attempts/000001/1-sdpa_math.json"
+    },
+    {
+      "source": "prefill/ab/torch_builtin/2/attempts/000001/2-torch_builtin.json",
+      "source_sha256": "94c51b404a6dcdb182f1d67c60e6711498adef20001accf2bcaf0481494293e7",
+      "packaged": "prefill/ab/torch_builtin/2/attempts/000001/2-torch_builtin.json"
+    },
+    {
+      "source": "decode/aa/torch_builtin/1/attempts/000001/1-torch_builtin.json",
+      "source_sha256": "d72f7746df8acd2ac288c48f0aed23595e1691a7373114dffcc885282ce79a50",
+      "packaged": "decode/aa/torch_builtin/1/attempts/000001/1-torch_builtin.json"
+    },
+    {
+      "source": "decode/aa/torch_builtin/1/attempts/000001/2-torch_builtin.json",
+      "source_sha256": "895c70ed86a37cb7bcd60ad17bffb618c1910a8e5809991eb04fab35dcfdc1dc",
+      "packaged": "decode/aa/torch_builtin/1/attempts/000001/2-torch_builtin.json"
+    },
+    {
+      "source": "decode/aa/sdpa_cudnn/1/attempts/000001/1-sdpa_cudnn.json",
+      "source_sha256": "4945e64936a303f0826eeb720337d820c4c87f22e61c15ec86f8666f573f3dd2",
+      "packaged": "decode/aa/sdpa_cudnn/1/attempts/000001/1-sdpa_cudnn.json"
+    },
+    {
+      "source": "decode/aa/sdpa_cudnn/1/attempts/000001/2-sdpa_cudnn.json",
+      "source_sha256": "6a4600bda1ad15134ca0bc9ea7399fa8a59b289c3fbf22483474568e4ab7d53e",
+      "packaged": "decode/aa/sdpa_cudnn/1/attempts/000001/2-sdpa_cudnn.json"
+    },
+    {
+      "source": "decode/aa/torch_builtin/2/attempts/000001/1-torch_builtin.json",
+      "source_sha256": "d6f7b20ee82ea028d3749502f753b466f97ad267c734943d48cc4744c489b876",
+      "packaged": "decode/aa/torch_builtin/2/attempts/000001/1-torch_builtin.json"
+    },
+    {
+      "source": "decode/aa/torch_builtin/2/attempts/000001/2-torch_builtin.json",
+      "source_sha256": "0bae6402d4716afab56125f27ad94cda745d800a310ac100c21dee7f37e47e63",
+      "packaged": "decode/aa/torch_builtin/2/attempts/000001/2-torch_builtin.json"
+    },
+    {
+      "source": "decode/aa/sdpa_cudnn/2/attempts/000001/1-sdpa_cudnn.json",
+      "source_sha256": "0359a69ae75e6fc4f3f29a968ffc77880c7c3c6970ac4ea5989a7dadc0e17717",
+      "packaged": "decode/aa/sdpa_cudnn/2/attempts/000001/1-sdpa_cudnn.json"
+    },
+    {
+      "source": "decode/aa/sdpa_cudnn/2/attempts/000001/2-sdpa_cudnn.json",
+      "source_sha256": "2e14a467a43af2344edee5ea4eefd1420897a220a2d5933e2a2ec5bf25cc86dd",
+      "packaged": "decode/aa/sdpa_cudnn/2/attempts/000001/2-sdpa_cudnn.json"
+    },
+    {
+      "source": "decode/ab/torch_builtin/1/attempts/000001/1-torch_builtin.json",
+      "source_sha256": "cc170a4368730b9ad1f86b90a28568af8169c1593c0f9304c4eee974e86e1853",
+      "packaged": "decode/ab/torch_builtin/1/attempts/000001/1-torch_builtin.json"
+    },
+    {
+      "source": "decode/ab/torch_builtin/1/attempts/000001/2-sdpa_cudnn.json",
+      "source_sha256": "ffa1c1527744c7f19a5d6de9f47a3f74a4487199485053479b6ab5f0d8c72143",
+      "packaged": "decode/ab/torch_builtin/1/attempts/000001/2-sdpa_cudnn.json"
+    },
+    {
+      "source": "decode/ab/torch_builtin/2/attempts/000001/1-sdpa_cudnn.json",
+      "source_sha256": "79f62c1cfebebcbba0e055b5cad921cd81d3d938dd3d010028f9ec51ce8a6af3",
+      "packaged": "decode/ab/torch_builtin/2/attempts/000001/1-sdpa_cudnn.json"
+    },
+    {
+      "source": "decode/ab/torch_builtin/2/attempts/000001/2-torch_builtin.json",
+      "source_sha256": "cb81949a6ff17e54905326cfbff18085f82dd929be032b9008941c0ebc6f7ccb",
+      "packaged": "decode/ab/torch_builtin/2/attempts/000001/2-torch_builtin.json"
+    },
+    {
+      "source": "decode/ab/torch_builtin/3/attempts/000001/1-torch_builtin.json",
+      "source_sha256": "0f7a78a01593feb28ae7912badb83b9a675eb71c5bfb8b5d5ac0dc92d6258def",
+      "packaged": "decode/ab/torch_builtin/3/attempts/000001/1-torch_builtin.json"
+    },
+    {
+      "source": "decode/ab/torch_builtin/3/attempts/000001/2-sdpa_cudnn.json",
+      "source_sha256": "3cdd1d2eaea33548f99f05f0b071dab8b175060a96af4712cc813e2fa54d21ec",
+      "packaged": "decode/ab/torch_builtin/3/attempts/000001/2-sdpa_cudnn.json"
+    }
+  ]
+}

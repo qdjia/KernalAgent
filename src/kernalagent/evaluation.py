@@ -14,7 +14,7 @@ from .experiment import BLOCK_TIMING_METHOD, TIMING_METHOD, load_object, save_re
 from .model_api import MODES, ModelReply, model_settings
 from .pair import check_output_path, measure_pair, read_completed_pair
 from .rounds import evaluate, initial_pairs, read_saved_plan, summarize_scenario
-from .task import TaskRunner, decision_actions, summarize_assessments
+from .task import TaskRunner, backend_context, decision_actions, summarize_assessments
 
 BASELINE = "torch_builtin"
 RUN_ID = "e" * 32
@@ -203,33 +203,46 @@ def frozen_cases(output: Path, source: Path, settings: dict) -> Path:
                     for scenario in plan["scenarios"]]
     evidence = TaskRunner.evidence_index(measurements, source)
     assessments = summarize_assessments(measurements, plan["candidate"])
-    corpus = load_cases()
+    backends = backend_context(plan)
+    corpus = load_object(EXAMPLES / "attention-decisions.json") if backends else load_cases()
+    modes = ("rules", "adaptive") if backends else MODES
     check_output_path(output / "evaluation.sqlite3")
     output.mkdir(parents=True, exist_ok=False)
     results = []
-    for mode in MODES:
+    for mode in modes:
         for case, label in corpus["frozen"].items():
             start = perf_counter()
             remaining = label["remaining"]
             allowed = decision_actions(plan, source, assessments, list(evidence), remaining)
-            context = DecisionContext(corpus["goal"], remaining, assessments, tuple(allowed), evidence)
+            requested = label.get("requested_backend")
+            expected = label["expected"]
+            if requested:
+                if not all(requested in item["unavailable"] for item in backends.values()):
+                    raise ValueError(f"{case}: the frozen probe must show {requested} unavailable in both stages")
+                allowed = [{**allowed[-1], "parameters": {"stop_reason": "unsupported_candidate"},
+                            "rationale": f"{requested} did not pass the input-specific backend probe."}]
+            if case == "decode_priority" and not any(item["parameters"].get("scenario") == "decode" for item in allowed):
+                expected = ["finish"]
+            goal = label.get("goal", corpus["goal"])
+            context = DecisionContext(goal, remaining, assessments, tuple(allowed), evidence, backends)
             journal = CallJournal(output / "evaluation.sqlite3", f"{mode}:{case}")
             action, audit = decide(context, {**settings, "mode": mode}, ChatBackend(), journal, 1)
             selected = action["parameters"].get("scenario", "finish")
-            conclusions = recommendations(assessments, evidence, audit["withheld"])
+            conclusions = recommendations(assessments, evidence, list(assessments) if requested else audit["withheld"], backends)
             false_speedups = sum(row["verdict"] == "候选更快" and assessments[scene][baseline]["verdict"] != "候选更快"
                                  for scene, group in conclusions.items() for baseline, row in group.items())
             cited = sum(bool(row["evidence"]) and set(row["evidence"]) <= set(evidence)
                         for group in conclusions.values() for row in group.values())
-            row = {"case": case, "mode": mode, "expected": label["expected"], "label": label["label"],
-                   "selected": selected, "action_matches": int(selected in label["expected"]), "legal_action": 1,
+            row = {"case": case, "mode": mode, "expected": expected, "label": label["label"], "goal": goal,
+                   "selected": selected, "action_matches": int(selected in expected), "legal_action": 1,
                    "false_speedups": false_speedups, "cited_conclusions": cited,
                    "extra_pairs": 0, "proposed_pairs": int(action["kind"] == "benchmark_pair"),
                    "timed_gpu_ms": 0, "duplicate_benchmarks": 0, "duplicate_pairs": 0, "duplicate_budget": 0,
                    "remaining_budget": remaining, **call_metrics(audit["calls"]),
                    "roles": {role: call_metrics([c for c in audit["calls"] if c["role"] == role])
                              for role in ("planner", "reviewer")}, "wall_ms": (perf_counter() - start) * 1000,
-                   "action": action, "audit": audit, "conclusions": conclusions}
+                   "action": action, "audit": audit, "conclusions": conclusions,
+                   **({"backends": backends, "legal_actions": [item["action_id"] for item in allowed]} if backends else {})}
             results.append(row)
     return export_comparison(output, results, {"model": "real_api", "measurements": "frozen_cuda",
                                                "run_id": plan["run_id"], "plan_sha256": digest,
@@ -239,12 +252,14 @@ def frozen_cases(output: Path, source: Path, settings: dict) -> Path:
 
 
 def export_comparison(output, results, sources, corpus, description):
-    lines = ["# 四种决策策略评估", "", description, "",
+    lines = ["# 决策策略评估", "", description, "",
              "| 模式 | 合法／任务 | 命中／任务 | 误报加速 | 有证据结论 | 无效引用 | 调用 | token | 额外配对（建议） | 模型 ms | 端到端 ms/任务 | 重复配对／扣减 |",
              "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
     totals = {}
     for mode in MODES:
         group = [row for row in results if row["mode"] == mode]
+        if not group:
+            continue
         total = {key: sum(row[key] for row in group) for key in (
             "legal_action", "action_matches", "false_speedups", "cited_conclusions", "model_calls", "extra_pairs",
             "model_ms", "timed_gpu_ms", "duplicate_benchmarks", "duplicate_pairs", "duplicate_budget",

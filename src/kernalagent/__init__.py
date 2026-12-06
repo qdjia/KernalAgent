@@ -7,6 +7,7 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from uuid import uuid4
 
+from .attention_input import BACKENDS
 from .compare import compare
 from .experiment import IMPLEMENTATIONS
 from .model_api import MODES, model_settings
@@ -78,7 +79,7 @@ def main() -> int:
     agent.add_argument("--candidate", choices=IMPLEMENTATIONS)
     agent.add_argument("--profile", action=argparse.BooleanOptionalAction, default=None)
 
-    experiment = commands.add_parser("experiment", help="run interleaved A/A and A/B Softmax measurements")
+    experiment = commands.add_parser("experiment", help="run interleaved A/A and A/B operator measurements")
     experiment.add_argument("plan", type=Path, nargs="?")
     target = experiment.add_mutually_exclusive_group(required=True)
     target.add_argument("--output-dir", type=Path)
@@ -92,7 +93,7 @@ def main() -> int:
     pair.add_argument("spec", type=Path)
     pair.add_argument("--run-dir", type=Path, required=True)
 
-    task = commands.add_parser("task", help="start, inspect or resume a checkpointed Softmax agent task")
+    task = commands.add_parser("task", help="start, inspect or resume a checkpointed operator task")
     task_actions = task.add_subparsers(dest="task_command", required=True)
     start = task_actions.add_parser("start")
     start.add_argument("plan", type=Path)
@@ -110,6 +111,22 @@ def main() -> int:
     evaluation.add_argument("--output-dir", type=Path, required=True)
     evaluation.add_argument("--frozen", type=Path, metavar="RUN_DIR", help="call real models on saved CUDA evidence")
     add_model_options(evaluation)
+
+    attention = commands.add_parser("attention", help="capture and probe decoder attention calls")
+    attention_actions = attention.add_subparsers(dest="attention_command", required=True)
+    capture = attention_actions.add_parser("capture")
+    capture.add_argument("model_dir", type=Path)
+    capture.add_argument("--output-dir", type=Path, required=True)
+    capture.add_argument("--revision", default=None, help="ModelScope revision of the local model and tokenizer")
+    capture.add_argument("--layer", type=int, default=6)
+    capture.add_argument("--tokens", type=int, default=264)
+    capture.add_argument("--left-padding", type=int, default=8)
+    capture.add_argument("--dtype", choices=("float16", "bfloat16", "float32"), default="float16")
+    attention_plan = attention_actions.add_parser("plan")
+    attention_plan.add_argument("capture_dir", type=Path)
+    attention_plan.add_argument("--output", type=Path, required=True)
+    for stage in ("prefill", "decode"):
+        attention_plan.add_argument(f"--{stage}-candidate", choices=("auto", *BACKENDS), default="auto")
 
     evidence = commands.add_parser("evidence", help="package or verify a portable benchmark evidence directory")
     evidence_actions = evidence.add_subparsers(dest="evidence_command", required=True)
@@ -195,6 +212,18 @@ def main() -> int:
                 path = (frozen_cases(args.output_dir, args.frozen, settings_from(args, "adaptive")) if args.frozen
                         else evaluate_modes(args.output_dir))
                 print(f"Saved evaluation to {path}")
+            case "attention":
+                if args.attention_command == "capture":
+                    from .attention_capture import REVISION, capture
+
+                    result = capture(args.model_dir, args.output_dir, args.revision or REVISION, layer=args.layer,
+                                     tokens=args.tokens, padding=args.left_padding, dtype=args.dtype)
+                    print(json.dumps(result, ensure_ascii=True, indent=2))
+                else:
+                    from .attention import make_plan
+
+                    path = make_plan(args.capture_dir, args.output, args.prefill_candidate, args.decode_candidate)
+                    print(f"Saved plan to {path}")
             case "evidence":
                 from .portfolio import pack_evidence, verify_evidence
 

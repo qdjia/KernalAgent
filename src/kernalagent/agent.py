@@ -38,6 +38,8 @@ def parse_request(
     matches = [name for name, operator in REGISTRY.items() if re.search(operator.aliases, text)]
     if len(matches) > 1 or (model and matches and matches != ["softmax"]):
         raise ValueError("specify one operator per request. ResNet-18 supplies logits for Softmax")
+    if matches == ["attention"]:
+        raise ValueError("Attention requires captured Q/K/V. Use `attention capture`, `attention plan` and `task start`.")
     if not matches and not model:
         raise ValueError("name an operator (Softmax, Matmul or LayerNorm) or request the ResNet-18 workload")
 

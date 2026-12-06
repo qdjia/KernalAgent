@@ -1,0 +1,17 @@
+{
+  "pair_id": "40600000000000000000000000000023/prefill/ab/torch_builtin/1",
+  "spec_sha256": "c5c7a88ded5cafc5d6dda23126e4e9542435e0eddd6d6fbe3678bc9583a423ba",
+  "config_sha256": "ce60e0d69585ba2098342529c37c3f34c7bf76b74be939fcabdc622da8f04bbd",
+  "input_sha256": "f6ae47c89e8c88bfc49cd2c3f37d3a9649d72aebce16f94733060eda45c3d3be",
+  "attempt": 1,
+  "artifacts": [
+    {
+      "file": "attempts/000001/1-torch_builtin.json",
+      "sha256": "b011afabc79279b3b3a99f587a8300604083dae96a7cb299ea0f588d588c269f"
+    },
+    {
+      "file": "attempts/000001/2-sdpa_math.json",
+      "sha256": "c884048676e29300253ed89d39a0125a34f217cf781fdbf9968bffcbf6ee49e5"
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "pair_id": "40600000000000000000000000000023/prefill/aa/sdpa_math/1",
+  "spec_sha256": "795fb2133a89d229dea6139012e7cf5b494c17ad6055710b706ba7927bac7d87",
+  "config_sha256": "ce60e0d69585ba2098342529c37c3f34c7bf76b74be939fcabdc622da8f04bbd",
+  "input_sha256": "f6ae47c89e8c88bfc49cd2c3f37d3a9649d72aebce16f94733060eda45c3d3be",
+  "attempt": 1,
+  "artifacts": [
+    {
+      "file": "attempts/000001/1-sdpa_math.json",
+      "sha256": "bfacffb6e62d77e7ee8d4b34256bf1098e92fcaa99f1f1a5538d80a3c6033a0a"
+    },
+    {
+      "file": "attempts/000001/2-sdpa_math.json",
+      "sha256": "feeb3f93e132779b1ad6d33b46ad2c9cbe100d3604a503ab5870d193674a017a"
+    }
+  ]
+}

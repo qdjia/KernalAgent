@@ -38,6 +38,8 @@ def run_suite(path: Path, output: Path) -> None:
     suite = load_object(path)
     if set(suite) != {"operator", "baseline", "candidate", "cases"}:
         raise ValueError("suite requires operator, baseline, candidate and cases")
+    if suite["operator"] == "attention":
+        raise ValueError("Attention suites require captured Q/K/V. Use `attention plan` and `experiment` or `task start`.")
     baseline, candidate = suite["baseline"], suite["candidate"]
     if baseline not in IMPLEMENTATIONS or candidate not in IMPLEMENTATIONS:
         raise ValueError("suite baseline and candidate must name supported implementations")
@@ -134,9 +136,12 @@ def write_report(
         "", f"候选加速比（基线 / 候选）为 **{base / cand:.4f}×**。两份结果均通过正确性检查。",
     ]
     if workload := conditions.get("workload"):
-        lines += [
-            "", f"输入来自 `{workload['model']}` 对实际图像的推理，记录文件的 SHA-256 为 `{conditions['input_sha256']}`。",
-        ]
+        if conditions["operator"] == "attention":
+            lines += ["", f"输入为 `{workload['model']}` 第 {workload['layer']} 层的 `{workload['stage']}` SDPA 调用。"
+                           "延迟只覆盖该算子。"]
+        else:
+            lines += ["", f"输入来自 `{workload['model']}` 对实际图像的推理。"]
+        lines.append(f"记录文件的 SHA-256 为 `{conditions['input_sha256']}`。")
         if "top1" in workload and "model_input_shape" in workload:
             lines.append(f"模型输入形状为 `{workload['model_input_shape']}`，首选类别为 `{workload['top1']}`。")
     if config:
@@ -169,6 +174,8 @@ def write_report(
             next_run = "下一轮固定输入、dtype 和采样参数，只更换候选实现，测试合并 GPU kernel 后调用次数和中位延迟的变化。"
         else:
             next_run = "下一轮固定实现、dtype 和采样参数，只改变输入形状最后一维，观察延迟和主要 kernel 耗时的变化。"
+    elif conditions["operator"] == "attention":
+        next_run = "使用已探测成功的后端和同一套 Q/K/V 做 A/A 与交替 A/B，检查差值是否超过复测波动。"
     else:
         next_run = "下一轮固定输入、dtype 和采样参数，补采两种实现的 CUDA kernel 和 CPU 提交时间线，定位延迟差距。"
     lines += ["", next_run]

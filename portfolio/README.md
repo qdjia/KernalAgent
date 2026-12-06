@@ -1,5 +1,15 @@
 # KernalAgent 作品集证据
 
+## 真实 LLM Attention
+
+- [SmolLM2 Prefill / Decode 实测报告与原始样本](attention/report.md)
+- [模型决策与事实](attention/decisions.json) · [最小复跑计划](attention/rerun.json) · [SHA-256 清单](attention/SHA256SUMS)
+- [冻结规则和自适应对照](attention-studies/frozen-models.json) · [真实 CUDA 中断恢复核对](attention-studies/recovery.json)
+
+Attention 包只保存一次真实生成的两组 SDPA 输入、捕获输出和实验产物。`uv run --locked kernalagent evidence verify portfolio/attention` 可离线核验。报告的 CUDA Events 延迟覆盖单层 SDPA 调用。 [固定权重下载、采集与运行命令](../README.md#smollm2-prefill--decode-后端实验)
+
+## Softmax
+
 三个来源分别记录，便于核对每个数字的含义。
 
 | 来源 | 内容 | 入口 |

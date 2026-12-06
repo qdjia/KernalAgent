@@ -1,0 +1,14 @@
+{
+  "operator": "attention",
+  "shape": [
+    1,
+    9,
+    264,
+    64
+  ],
+  "dtype": "float16",
+  "warmup": 30,
+  "samples": 50,
+  "seed": 0,
+  "input_file": "prefill-sdpa.json"
+}

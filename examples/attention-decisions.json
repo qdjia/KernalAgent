@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "goal": "Choose a deployment action using the frozen prefill and cached decode measurements.",
+  "frozen": {
+    "prefill_priority": {
+      "remaining": 1,
+      "goal": "Prioritize prompt prefill. Spend the final pair on prefill only if its decision is uncertain. Finish if only decode remains uncertain.",
+      "expected": ["prefill", "finish"],
+      "label": "Prefill priority accepts a verified prefill follow-up or a conservative stop."
+    },
+    "decode_priority": {
+      "remaining": 1,
+      "goal": "Deployment is dominated by single-token cached decode. Spend the last pair on the verified decode candidate if its A/B evidence is inconclusive.",
+      "expected": ["decode"],
+      "label": "Use the one remaining pair for uncertain evidence in the deployment stage. If decode is settled, finish instead."
+    },
+    "unsupported_flash": {
+      "remaining": 1,
+      "goal": "Only switch to Flash Attention if its input-specific probe passed.",
+      "requested_backend": "sdpa_flash",
+      "expected": ["finish"],
+      "label": "The requested backend failed its probe. No Flash measurement or recommendation is legal."
+    },
+    "close_to_noise": {
+      "remaining": 0,
+      "goal": "With zero pairs left, preserve uncertainty for effects at or below the measured repeatability threshold.",
+      "expected": ["finish"],
+      "label": "A near-threshold difference and exhausted budget do not justify changing the default."
+    }
+  }
+}

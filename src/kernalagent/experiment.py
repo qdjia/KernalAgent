@@ -8,10 +8,12 @@ from tempfile import NamedTemporaryFile
 from typing import Any
 
 from .operators import REGISTRY
+from .attention_input import validate_input
 
 BUILTIN_IMPLEMENTATIONS = ("torch_builtin", "torch_eager")
 IMPLEMENTATIONS = (*BUILTIN_IMPLEMENTATIONS, *dict.fromkeys(
-    name for operator in REGISTRY.values() for name in operator.optimized
+    name for operator in REGISTRY.values() for name in (*operator.optimized, *operator.builtin_ids)
+    if name not in BUILTIN_IMPLEMENTATIONS
 ))
 TOLERANCES = {
     "float32": (1e-5, 1e-7),
@@ -24,7 +26,7 @@ BLOCK_TIMING_METHOD = "cuda_events_block_mean_ms"
 
 
 def validate_implementation(operator: str, implementation: str) -> None:
-    supported = (*BUILTIN_IMPLEMENTATIONS, *REGISTRY[operator].optimized)
+    supported = (*REGISTRY[operator].builtin_ids, *REGISTRY[operator].optimized)
     if implementation not in supported:
         raise ValueError(f"unsupported implementation {implementation!r} for {operator}; choose {', '.join(supported)}")
 
@@ -79,13 +81,18 @@ def load_case(path: Path, *, config_sha256: str | None = None) -> tuple[Experime
     input_file = payload.pop("input_file", None)
     config = ExperimentConfig.parse(payload, payload.pop("operator", "softmax"))
     if input_file is None:
+        if config.operator == "attention":
+            raise ValueError("attention requires a recorded input_file with Q/K/V")
         return config, None
-    if config.operator != "softmax" or not isinstance(input_file, str) or not input_file:
-        raise ValueError("input_file requires softmax and a nonempty JSON path")
+    if config.operator not in {"softmax", "attention"} or not isinstance(input_file, str) or not input_file:
+        raise ValueError("input_file requires softmax or attention and a nonempty JSON path")
 
     source = path.parent / input_file
     data = source.read_bytes()
     recorded = json.loads(data)
+    if config.operator == "attention":
+        validate_input(recorded, config.shape, config.dtype)
+        return config, {**recorded, "sha256": hashlib.sha256(data).hexdigest(), "source_path": source}
     if not isinstance(recorded, dict) or recorded.get("shape") != list(config.shape):
         raise ValueError(f"{source}: recorded input shape differs from experiment shape")
     values, workload = recorded.get("values"), recorded.get("workload")

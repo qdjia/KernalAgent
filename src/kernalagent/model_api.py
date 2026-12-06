@@ -55,8 +55,11 @@ def decision_schema(role: str, payload: dict) -> dict:
                      "minItems": 1, "maxItems": 5},
     }
     if role == "reviewer":
+        verdicts = ["accept", "request_more_evidence", "insufficient_evidence"]
+        if "sdpa_backends" in payload:
+            verdicts.append("finish_with_evidence")
         fields = {
-            "verdict": {"type": "string", "enum": ["accept", "request_more_evidence", "insufficient_evidence"]},
+            "verdict": {"type": "string", "enum": verdicts},
             **fields,
         }
     return {"type": "json_schema", "json_schema": {"name": f"{role}_decision", "strict": True, "schema": {

@@ -8,6 +8,7 @@ from threading import Thread
 from time import perf_counter
 from typing import Literal, NotRequired, TypedDict
 
+from .attention_input import deployment_choice
 from .facts import INCONCLUSIVE, explain, fact_table, reason_options
 from .model_api import ModelFailure
 
@@ -44,6 +45,7 @@ class DecisionContext:
     assessments: dict
     eligible: tuple[NextAction, ...]
     evidence: dict = field(default_factory=dict)
+    backend_context: dict = field(default_factory=dict)
 
 
 def rule_policy(context: DecisionContext) -> NextAction:
@@ -151,6 +153,8 @@ def payload_for(context: DecisionContext, facts: dict) -> tuple[dict, dict, dict
             **{name: parameters[name] for name in ("scenario", "comparison", "round_number", "stop_reason")
                if name in parameters},
             "claims": [{**claim, "fact_ids": [aliases[key] for key in claim["fact_ids"]]} for claim in claims],
+            **({"candidate": next(name for name in parameters["order"] if name != parameters["comparison"])}
+               if context.backend_context and item["kind"] == "benchmark_pair" else {}),
         })
     payload = {
         "goal": context.goal, "remaining_pair_budget": context.remaining_budget,
@@ -158,6 +162,7 @@ def payload_for(context: DecisionContext, facts: dict) -> tuple[dict, dict, dict
         "facts": {aliases[key]: [item[field] for field in ("scenario", "comparison", "metric", "value", "unit")]
                   for key, item in facts.items() if key in used},
         "legal_actions": legal_actions,
+        **({"sdpa_backends": context.backend_context} if context.backend_context else {}),
     }
     return payload, action_ids, {alias: key for key, alias in aliases.items() if key in used}
 
@@ -196,6 +201,9 @@ def validate_choice(context, facts, action_ids, fact_ids, content, proposed=None
     if verdict == "accept" and action_id == proposed["action_id"]:
         return {"verdict": verdict, "selected": selected, "withheld": []}
     if verdict == "request_more_evidence" and action["kind"] == "benchmark_pair":
+        return {"verdict": verdict, "selected": selected, "withheld": []}
+    if (context.backend_context and verdict == "finish_with_evidence" and action["kind"] == "finish"
+        and reason in ("evidence_sufficient", "replacement_supported")):
         return {"verdict": verdict, "selected": selected, "withheld": []}
     if (verdict == "insufficient_evidence" and action["kind"] == "finish"
         and reason in ("uncertain_evidence", "below_noise", "budget_exhausted")):
@@ -248,7 +256,9 @@ def decide(context: DecisionContext, settings: dict, backend, journal: CallJourn
 
     triggers = review_triggers(context, selected)
     audit["review_triggers"] = triggers
-    if mode == "planner":
+    if selected["parameters"].get("stop_reason") == "unsupported_candidate":
+        why = "unsupported_candidate"
+    elif mode == "planner":
         why = "strategy_disabled"
     elif mode == "adaptive" and pairs == 0 and "replacement" not in triggers:
         why = "budget_exhausted" if context.remaining_budget == 0 else "no_actionable_review"
@@ -262,7 +272,14 @@ def decide(context: DecisionContext, settings: dict, backend, journal: CallJourn
         proposed = next(alias for alias, action_id in action_ids.items() if action_id == selected["action_id"])
         review_payload = {**payload, "proposed_action": proposed, "triggers": triggers,
                           "legal_actions": sorted(payload["legal_actions"], key=lambda item: item["action_id"] != proposed)}
-        call = journal.call(turn, "reviewer", settings, backend, REVIEW_PROMPT,
+        prompt = REVIEW_PROMPT
+        if context.backend_context:
+            prompt += (" For a settled deployment stage, you may select the finish action with verdict "
+                       "finish_with_evidence and copy its evidence_sufficient or replacement_supported claim. "
+                       "Never request more evidence with a finish ID. Check the allowed review_verdicts per action first.")
+            review_payload["legal_actions"] = [attention_review_options(item, proposed)
+                                               for item in review_payload["legal_actions"]]
+        call = journal.call(turn, "reviewer", settings, backend, prompt,
                             review_payload,
                             lambda content: validate_choice(context, facts, action_ids, fact_ids, content, selected))
         if call["status"] == "validated" and "selected" not in call["output"]:
@@ -286,6 +303,18 @@ def decide(context: DecisionContext, settings: dict, backend, journal: CallJourn
     return selected, audit
 
 
+def attention_review_options(item, proposed):
+    reasons = {claim["reason_code"] for claim in item["claims"]}
+    verdicts = ["accept"] if item["action_id"] == proposed else []
+    if item["kind"] == "benchmark_pair":
+        verdicts.append("request_more_evidence")
+    if reasons & {"uncertain_evidence", "below_noise", "budget_exhausted"} and item["kind"] == "finish":
+        verdicts.append("insufficient_evidence")
+    if reasons & {"evidence_sufficient", "replacement_supported"} and item["kind"] == "finish":
+        verdicts.append("finish_with_evidence")
+    return {**item, "review_verdicts": verdicts}
+
+
 def call_metrics(calls):
     attempted = [call for call in calls if call["attempted"]]
     return {
@@ -302,7 +331,7 @@ def call_metrics(calls):
     }
 
 
-def recommendations(assessments, evidence, withheld):
+def recommendations(assessments, evidence, withheld, backend_context=None):
     results = {}
     for scenario, comparisons in assessments.items():
         results[scenario] = {}
@@ -310,5 +339,9 @@ def recommendations(assessments, evidence, withheld):
             verdict = INCONCLUSIVE if scenario in withheld else row["verdict"]
             citations = [ref for ref, item in evidence.items() if item["scenario"] == scenario
                          and item["phase"] == "ab" and item["comparison"] == baseline]
-            results[scenario][baseline] = {"verdict": verdict, "evidence": citations}
+            result = {"verdict": verdict, "evidence": citations}
+            if backend_context and scenario in backend_context:
+                backend = backend_context[scenario]
+                result.update(deployment_choice(baseline, backend["candidate"], backend["supported"], verdict))
+            results[scenario][baseline] = result
     return results

@@ -4,6 +4,7 @@ from pathlib import Path
 from statistics import median
 from typing import Any
 
+from .attention_input import BACKENDS, DEFAULT
 from .experiment import BLOCK_TIMING_METHOD, SCHEMA_VERSION, TIMING_METHOD, ExperimentConfig, load_object, validate_implementation
 
 CONDITION_FIELDS = {
@@ -62,6 +63,15 @@ def read_run(path: Path, *, result: dict[str, Any] | None = None) -> Run:
     except ValueError as error:
         raise ValueError(f"{path}: invalid conditions.config: {error}") from error
     validate_implementation(conditions["operator"], implementation)
+    if conditions["operator"] == "attention":
+        details = result.get("implementation_details", {})
+        backend = details.get("actual_backend") if isinstance(details, dict) else None
+        capture = correctness.get("capture_check")
+        if (backend not in BACKENDS or details.get("requested_backend") != implementation or
+            not details.get("aten_dispatch_ops") or (implementation != DEFAULT and backend != implementation) or
+            conditions["verification"]["reference"] != "sdpa_math" or
+            not isinstance(capture, dict) or capture.get("passed") is not True):
+            raise ValueError(f"{path}: SDPA backend dispatch or captured output is unverified")
 
     latencies = result.get("latencies_ms")
     if not isinstance(latencies, list) or len(latencies) != sample_count:

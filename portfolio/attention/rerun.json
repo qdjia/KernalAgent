@@ -1,0 +1,214 @@
+{
+  "baseline": "torch_builtin",
+  "candidate": "sdpa_math",
+  "rounds": 2,
+  "also_compare": [],
+  "profile": false,
+  "scenarios": [
+    {
+      "name": "prefill",
+      "config": "inputs/prefill/config.json",
+      "block_size": 8,
+      "candidate": "sdpa_math",
+      "backend_probe": {
+        "device": "NVIDIA GeForce RTX 4060 Laptop GPU",
+        "driver": "617.71",
+        "pytorch": "2.11.0+cu128",
+        "cuda": "12.8",
+        "cudnn": 91900,
+        "input_sha256": "f6ae47c89e8c88bfc49cd2c3f37d3a9649d72aebce16f94733060eda45c3d3be",
+        "backends": {
+          "torch_builtin": {
+            "actual_backend": "sdpa_efficient",
+            "aten_dispatch_ops": [
+              "aten::_scaled_dot_product_efficient_attention"
+            ],
+            "evidence": "PyTorch CPU profiler ATen dispatch",
+            "supported": true,
+            "math_check": {
+              "passed": true,
+              "max_abs_error": 0.0009765625
+            },
+            "capture_check": {
+              "passed": true,
+              "max_abs_error": 0.0
+            },
+            "capability_api": true,
+            "warnings": []
+          },
+          "sdpa_flash": {
+            "supported": false,
+            "reason": "No available kernel. Aborting execution.",
+            "capability_api": false,
+            "warnings": [
+              "Memory efficient kernel not used because:",
+              "Memory Efficient attention has been runtime disabled.",
+              "Flash attention kernel not used because:",
+              "Torch was not compiled with flash attention.",
+              "cuDNN attention kernel not used because:",
+              "cuDNN attention has been runtime disabled."
+            ]
+          },
+          "sdpa_efficient": {
+            "actual_backend": "sdpa_efficient",
+            "aten_dispatch_ops": [
+              "aten::_scaled_dot_product_efficient_attention"
+            ],
+            "evidence": "PyTorch CPU profiler ATen dispatch",
+            "supported": true,
+            "math_check": {
+              "passed": true,
+              "max_abs_error": 0.0009765625
+            },
+            "capture_check": {
+              "passed": true,
+              "max_abs_error": 0.0
+            },
+            "capability_api": true,
+            "warnings": []
+          },
+          "sdpa_cudnn": {
+            "actual_backend": "sdpa_cudnn",
+            "aten_dispatch_ops": [
+              "aten::_scaled_dot_product_cudnn_attention"
+            ],
+            "evidence": "PyTorch CPU profiler ATen dispatch",
+            "supported": false,
+            "math_check": {
+              "passed": false,
+              "max_abs_error": 2.31640625,
+              "error": "Tensor-likes are not close!\n\nMismatched elements: 4576 / 152064 (3.0%)\nGreatest absolute difference: 2.31640625 at index (0, 8, 0, 29) (up to 0.002 allowed)\nGreatest relative difference: inf at index (0, 0, 0, 0) (up to 0.01 allowed)"
+            },
+            "capture_check": {
+              "passed": false,
+              "max_abs_error": 2.31640625,
+              "error": "Tensor-likes are not close!\n\nMismatched elements: 4576 / 152064 (3.0%)\nGreatest absolute difference: 2.31640625 at index (0, 8, 0, 29) (up to 0.002 allowed)\nGreatest relative difference: inf at index (0, 0, 0, 0) (up to 0.01 allowed)"
+            },
+            "reason": "dispatch identity or output validation failed",
+            "capability_api": true,
+            "warnings": []
+          },
+          "sdpa_math": {
+            "actual_backend": "sdpa_math",
+            "aten_dispatch_ops": [
+              "aten::_scaled_dot_product_attention_math"
+            ],
+            "evidence": "PyTorch CPU profiler ATen dispatch",
+            "supported": true,
+            "math_check": {
+              "passed": true,
+              "max_abs_error": 0.0
+            },
+            "capture_check": {
+              "passed": true,
+              "max_abs_error": 0.0009765625
+            },
+            "capability_api": true,
+            "warnings": []
+          }
+        }
+      }
+    },
+    {
+      "name": "decode",
+      "config": "inputs/decode/config.json",
+      "block_size": 32,
+      "candidate": "sdpa_cudnn",
+      "backend_probe": {
+        "device": "NVIDIA GeForce RTX 4060 Laptop GPU",
+        "driver": "617.71",
+        "pytorch": "2.11.0+cu128",
+        "cuda": "12.8",
+        "cudnn": 91900,
+        "input_sha256": "90d133d4759e372306c17b7f2a3802d8e7527fd6df5b4f2ff3471bdf2857d25e",
+        "backends": {
+          "torch_builtin": {
+            "actual_backend": "sdpa_efficient",
+            "aten_dispatch_ops": [
+              "aten::_scaled_dot_product_efficient_attention"
+            ],
+            "evidence": "PyTorch CPU profiler ATen dispatch",
+            "supported": true,
+            "math_check": {
+              "passed": true,
+              "max_abs_error": 0.000244140625
+            },
+            "capture_check": {
+              "passed": true,
+              "max_abs_error": 0.0
+            },
+            "capability_api": true,
+            "warnings": []
+          },
+          "sdpa_flash": {
+            "supported": false,
+            "reason": "No available kernel. Aborting execution.",
+            "capability_api": false,
+            "warnings": [
+              "Memory efficient kernel not used because:",
+              "Memory Efficient attention has been runtime disabled.",
+              "Flash attention kernel not used because:",
+              "Torch was not compiled with flash attention.",
+              "cuDNN attention kernel not used because:",
+              "cuDNN attention has been runtime disabled."
+            ]
+          },
+          "sdpa_efficient": {
+            "actual_backend": "sdpa_efficient",
+            "aten_dispatch_ops": [
+              "aten::_scaled_dot_product_efficient_attention"
+            ],
+            "evidence": "PyTorch CPU profiler ATen dispatch",
+            "supported": true,
+            "math_check": {
+              "passed": true,
+              "max_abs_error": 0.000244140625
+            },
+            "capture_check": {
+              "passed": true,
+              "max_abs_error": 0.0
+            },
+            "capability_api": true,
+            "warnings": []
+          },
+          "sdpa_cudnn": {
+            "actual_backend": "sdpa_cudnn",
+            "aten_dispatch_ops": [
+              "aten::_scaled_dot_product_cudnn_attention"
+            ],
+            "evidence": "PyTorch CPU profiler ATen dispatch",
+            "supported": true,
+            "math_check": {
+              "passed": true,
+              "max_abs_error": 0.000244140625
+            },
+            "capture_check": {
+              "passed": true,
+              "max_abs_error": 4.76837158203125e-07
+            },
+            "capability_api": true,
+            "warnings": []
+          },
+          "sdpa_math": {
+            "actual_backend": "sdpa_math",
+            "aten_dispatch_ops": [
+              "aten::_scaled_dot_product_attention_math"
+            ],
+            "evidence": "PyTorch CPU profiler ATen dispatch",
+            "supported": true,
+            "math_check": {
+              "passed": true,
+              "max_abs_error": 0.0
+            },
+            "capture_check": {
+              "passed": true,
+              "max_abs_error": 0.000244140625
+            },
+            "capability_api": true,
+            "warnings": []
+          }
+        }
+      }
+    }
+  ]
+}

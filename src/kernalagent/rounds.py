@@ -7,6 +7,7 @@ from statistics import median
 from uuid import uuid4
 
 from .compare import check_conditions
+from .attention_input import BACKENDS, DEFAULT, deployment_choice
 from .experiment import load_case, load_object, save_result, save_text, validate_block_size, validate_implementation
 from .pair import PairSpec, execution_lock, fingerprint, measure_pair
 from .workflow import bench, link, read_profile
@@ -19,6 +20,9 @@ def load_plan(path: Path, **overrides) -> dict:
     plan.pop("run_id", None)
     plan.pop("plan_sha256", None)
     plan.update({key: value for key, value in overrides.items() if value is not None})
+    if overrides.get("candidate") is not None and isinstance(plan.get("scenarios"), list):
+        plan["scenarios"] = [{key: value for key, value in scene.items() if key != "candidate"}
+                             if isinstance(scene, dict) else scene for scene in plan["scenarios"]]
     additional = plan.get("also_compare")
     if overrides.get("also_compare") is None and isinstance(additional, list):
         chosen = tuple(overrides[key] for key in ("baseline", "candidate") if overrides.get(key) is not None)
@@ -33,11 +37,6 @@ def validate_plan(plan: dict, origin: Path) -> dict:
     additional = plan.get("also_compare", [])
     if not isinstance(additional, list):
         raise ValueError("also_compare must be an array of baseline IDs")
-    implementations = [plan["baseline"], *additional, plan["candidate"]]
-    for implementation in implementations:
-        validate_implementation("softmax", implementation)
-    if len(set(implementations)) != len(implementations):
-        raise ValueError("baseline, candidate and also_compare must contain distinct implementation IDs")
     rounds = plan.get("rounds", 4)
     if type(rounds) is not int or rounds < 2:
         raise ValueError("rounds must be an integer >= 2")
@@ -50,7 +49,7 @@ def validate_plan(plan: dict, origin: Path) -> dict:
     scenarios = []
     for scenario in plan["scenarios"]:
         if not isinstance(scenario, dict) or scenario.keys() - {
-            "name", "config", "block_size", "profile", "config_sha256", "input_sha256",
+            "name", "config", "block_size", "profile", "config_sha256", "input_sha256", "candidate", "backend_probe",
         }:
             raise ValueError("invalid scenario in the experiment plan")
         name, config_path = scenario.get("name"), scenario.get("config")
@@ -65,8 +64,12 @@ def validate_plan(plan: dict, origin: Path) -> dict:
                 f"{name}: config_sha256 differs for {path}. Saved {scenario['config_sha256']}, current {config_sha}"
             )
         config, recorded = load_case(path, config_sha256=config_sha)
-        if config.operator != "softmax":
-            raise ValueError(f"{name}: experiment requires a Softmax configuration")
+        candidate = candidate_for(plan, scenario)
+        implementations = [plan["baseline"], *additional, candidate]
+        for implementation in implementations:
+            validate_implementation(config.operator, implementation)
+        if len(set(implementations)) != len(implementations):
+            raise ValueError(f"{name}: baseline, candidate and also_compare must contain distinct implementation IDs")
         input_sha = recorded["sha256"] if recorded else None
         if "input_sha256" in scenario and scenario["input_sha256"] != input_sha:
             source = recorded["source_path"] if recorded else path
@@ -78,12 +81,33 @@ def validate_plan(plan: dict, origin: Path) -> dict:
         profile = scenario.get("profile", True)
         if type(profile) is not bool:
             raise ValueError(f"{name}: scenario profile must be true or false")
+        probe = scenario.get("backend_probe")
+        if config.operator == "attention":
+            validate_attention_probe(name, probe, input_sha, implementations)
+        elif probe is not None:
+            raise ValueError(f"{name}: backend_probe is specific to attention")
         scenarios.append({
             "name": name, "config": path, "block_size": block_size, "profile": profile,
             "config_sha256": config_sha, "input_sha256": input_sha,
+            **{key: scenario[key] for key in ("candidate", "backend_probe") if key in scenario},
         })
         names.add(name)
     return {**plan, "rounds": rounds, "also_compare": additional, "scenarios": scenarios}
+
+
+def candidate_for(plan, scenario):
+    return scenario.get("candidate", plan["candidate"])
+
+
+def validate_attention_probe(scene, probe, input_sha, implementations):
+    if not isinstance(probe, dict) or probe.get("input_sha256") != input_sha or not isinstance(probe.get("backends"), dict):
+        raise ValueError(f"{scene}: Attention requires a backend probe for its current input; run `kernalagent attention plan`")
+    for name in implementations:
+        item = probe["backends"].get(name)
+        if (not isinstance(item, dict) or item.get("supported") is not True or item.get("actual_backend") not in BACKENDS
+            or (name != DEFAULT and item["actual_backend"] != name)):
+            reason = item.get("reason", "dispatch is unverified") if isinstance(item, dict) else "backend was not probed"
+            raise ValueError(f"{scene}: {name} is unavailable: {reason}")
 
 
 def evaluate(deltas: list[float], noise: float) -> str:
@@ -96,7 +120,7 @@ def evaluate(deltas: list[float], noise: float) -> str:
 
 
 def make_pair_spec(plan: dict, scenario: dict, phase: str, comparison: str, number: int) -> PairSpec:
-    order = (comparison, comparison) if phase == "aa" else (comparison, plan["candidate"])
+    order = (comparison, comparison) if phase == "aa" else (comparison, candidate_for(plan, scenario))
     if phase == "ab" and number % 2 == 0:
         order = (order[1], order[0])
     return PairSpec(
@@ -107,7 +131,7 @@ def make_pair_spec(plan: dict, scenario: dict, phase: str, comparison: str, numb
 
 def initial_pairs(plan: dict, scenario: dict):
     baselines = (plan["baseline"], *plan["also_compare"])
-    for phase, comparisons in (("aa", (*baselines, plan["candidate"])), ("ab", baselines)):
+    for phase, comparisons in (("aa", (*baselines, candidate_for(plan, scenario))), ("ab", baselines)):
         for number in range(1, plan["rounds"] + 1):
             for comparison in comparisons:
                 yield make_pair_spec(plan, scenario, phase, comparison, number)
@@ -126,13 +150,24 @@ def run_scenario(plan: dict, scenario: dict, output: Path) -> dict:
 def summarize_scenario(plan: dict, scenario: dict, pairs: list[tuple[PairSpec, dict]]) -> dict:
     config, _ = load_case(scenario["config"], config_sha256=scenario["config_sha256"])
     baselines = (plan["baseline"], *plan["also_compare"])
-    candidate = plan["candidate"]
+    candidate = candidate_for(plan, scenario)
     aa = {name: [] for name in (*baselines, candidate)}
     ab = {name: [] for name in baselines}
     conditions = pairs[0][1]["conditions"]
+    probe = scenario.get("backend_probe")
+    if probe:
+        device = {"device": conditions["device"]["name"], "driver": conditions["device"]["driver_version"],
+                  **{key: conditions["runtime"][key] for key in ("pytorch", "cuda", "cudnn")}}
+        if any(probe.get(key) != value for key, value in device.items()):
+            raise ValueError(f"{scenario['name']}: SDPA probe and measurements used different runtime conditions; rerun the probe")
     for spec, measured in pairs:
         check_conditions(conditions, measured["conditions"])
         pair = {**measured}
+        if probe:
+            for run in pair["runs"]:
+                observed = run["initialization"]["actual_backend"]
+                if observed != probe["backends"][run["implementation"]]["actual_backend"]:
+                    raise ValueError(f"{scenario['name']}: {run['implementation']} now uses {observed}; rerun the SDPA probe")
         if spec.phase == "aa":
             pair["delta_ms"] = pair["runs"][0]["median_ms"] - pair["runs"][1]["median_ms"]
             aa[spec.comparison].append(pair)
@@ -162,13 +197,14 @@ def summarize_scenario(plan: dict, scenario: dict, pairs: list[tuple[PairSpec, d
         "name": scenario["name"], "shape": list(config.shape), "dtype": config.dtype, "samples": config.samples,
         "config": scenario["config"], "aa": aa, "ab": ab, "noise_ms": noise, "comparisons": comparisons,
         "profile": {}, "conditions": conditions,
+        **({"candidate": candidate, "backend_probe": scenario["backend_probe"]} if "backend_probe" in scenario else {}),
     }
 
 
 def capture_scenario(plan: dict, scenario: dict, measured: dict, output: Path) -> None:
     from .profiler import collect
 
-    baseline, candidate = plan["baseline"], plan["candidate"]
+    baseline, candidate = plan["baseline"], candidate_for(plan, scenario)
     pair = measured["ab"][baseline][0]
     for name, run in zip(pair["order"], pair["runs"]):
         profiles = output / "profiles"
@@ -219,16 +255,19 @@ def read_capture(directory: Path, scenario: dict, name: str, raw_result: Path) -
 
 
 def write_experiment_report(plan: dict, scenarios: list[dict], destination: Path, *, intro: Sequence[str] = ()) -> None:
+    operators = {item["conditions"]["operator"] for item in scenarios}
+    title = "Softmax 多轮实验" if operators == {"softmax"} else "SDPA Attention 配对实验" if operators == {"attention"} else "算子配对实验"
     lines = [
-        "# Softmax 多轮实验", "", "[执行计划](plan.json) · [结构化汇总](summary.json)", "",
+        f"# {title}", "", "[执行计划](plan.json) · [结构化汇总](summary.json)", "",
         *intro,
-        f"主基线 `{plan['baseline']}`，候选 `{plan['candidate']}`，初始每组 {plan['rounds']} 轮。",
+        f"主基线 `{plan['baseline']}`，默认候选 `{plan['candidate']}`，初始每组 {plan['rounds']} 轮。",
         f"计划中的 Nsight 开关为 `{'true' if plan['profile'] else 'false'}`。延迟判断使用独立的无追踪运行。",
         f"阈值取基线和候选各自 A/A 轮内中位延迟差绝对值最大值的 {NOISE_MULTIPLIER} 倍。",
         "只有 A/B 各轮方向一致，且配对差值的中位数绝对值超过阈值时，才判断更快或更慢。",
     ]
     for scene in scenarios:
         sample = next(iter(scene["aa"].values()))[0]
+        candidate = candidate_for(plan, scene)
         source = link(scene["config"], destination)
         conditions = scene["conditions"]
         runtime = conditions["runtime"]
@@ -244,7 +283,7 @@ def write_experiment_report(plan: dict, scenarios: list[dict], destination: Path
         ]
         for name, result in scene["comparisons"].items():
             lines.append(
-                f"| `{name}` / `{plan['candidate']}` | {result['median_speedup']:.4f}× | "
+                f"| `{name}` / `{candidate}` | {result['median_speedup']:.4f}× | "
                 f"{result['median_delta_ms'] * 1000:+.3f} | [{result['min_delta_ms'] * 1000:+.3f}, "
                 f"{result['max_delta_ms'] * 1000:+.3f}] | {result['threshold_ms'] * 1000:.3f} | {result['verdict']} |"
             )
@@ -270,13 +309,15 @@ def write_experiment_report(plan: dict, scenarios: list[dict], destination: Path
                         f"{pair['delta_ms'] * 1000:+.3f} |"
                     )
             lines.append("")
-        first = scene["aa"][plan["candidate"]][0]["runs"][0]["initialization"]
+        first = scene["aa"][candidate][0]["runs"][0]["initialization"]
         if "nvrtc_version" in first:
             lines += [
                 f"候选初始化使用 NVRTC `{first['nvrtc_version']}`，目标 `{first['architecture']}`。"
                 f"编译 {first['compile_ms']:.3f} ms，加载模块 {first['module_init_ms']:.3f} ms，"
                 f"首调及同步 {first['first_call_ms']:.3f} ms。稳态采样前执行正确性检查和预热。", "",
             ]
+        if "backend_probe" in scene:
+            lines.extend(attention_report_lines(scene, plan["baseline"], candidate))
         if scene["profile"]:
             lines.extend(["### Nsight Systems", ""])
             for name, profile in scene["profile"].items():
@@ -296,7 +337,7 @@ def write_experiment_report(plan: dict, scenarios: list[dict], destination: Path
                     details = f" [失败命令和日志信息](<{link(profile['details'], destination)}>)" if "details" in profile else ""
                     lines.append(f"- `{name}` 原生采集待验收。{error}。{details}")
             if all(profile["status"] == "captured" for profile in scene["profile"].values()):
-                left, right = (scene["profile"][name]["kernels"] for name in (plan["baseline"], plan["candidate"]))
+                left, right = (scene["profile"][name]["kernels"] for name in (plan["baseline"], candidate))
                 call_delta = sum(row["calls"] for row in right) - sum(row["calls"] for row in left)
                 device_delta = (sum(row["total_ns"] for row in right) - sum(row["total_ns"] for row in left)) / 1e6
                 calls_measured = scene["samples"] * sample["calls_per_sample"]
@@ -308,6 +349,50 @@ def write_experiment_report(plan: dict, scenarios: list[dict], destination: Path
         else:
             lines.append("该场景未采集 Nsight。")
     save_text(destination, "\n".join(lines) + "\n")
+
+
+def attention_report_lines(scene, baseline, candidate):
+    conditions = scene["conditions"]
+    workload, layouts = conditions["workload"], conditions["tensor_layout"]
+    probe = scene["backend_probe"]["backends"]
+    lines = ["### SDPA 后端证据", "",
+             f"`{workload['model']}`，revision `{workload['revision']}`，第 {workload['layer']} 层。"
+             f"模型 Q/KV 头数 {workload['model_query_heads']}/{workload['model_kv_heads']}，"
+             f"实际 SDPA 头数 {layouts['q']['shape'][1]}/{layouts['k']['shape'][1]}。",
+             f"Q/KV 长度 {layouts['q']['shape'][-2]}/{layouts['k']['shape'][-2]}，"
+             f"左 padding {workload['attention_mask'].count(0)}，参数 `{conditions['sdpa']}`。",
+             f"GPU 显存 {conditions['device']['total_memory_bytes']} B，cuDNN `{conditions['runtime']['cudnn']}`，"
+             f"每次运行预热 {conditions['config']['warmup']} 次。原始输入 SHA-256 `{conditions['input_sha256']}`。",
+             "计时范围为稳态 SDPA 算子调用。KV cache 构造、模型前向其他算子和恢复输入 layout 在计时区间之外。", "",
+             "| 请求后端 | 探测与实际 ATen 路径 |", "|---|---|"]
+    for name, row in probe.items():
+        operators = ", ".join(row.get("aten_dispatch_ops", []))
+        if row["supported"]:
+            detail = f"`{row['actual_backend']}` · `{operators}`"
+        else:
+            errors = [row["reason"], *row["warnings"]]
+            for check in ("math_check", "capture_check"):
+                if check in row and not row[check]["passed"]:
+                    errors.append(f"{check} 最大绝对误差 {row[check]['max_abs_error']}")
+            detail = "；".join(errors).replace("\n", " ").replace("|", "\\|")
+        lines.append(f"| `{name}` | {detail} |")
+    lines.append("")
+    for name in (baseline, candidate):
+        details = scene["aa"][name][0]["runs"][0]["initialization"]
+        lines.append(f"`{name}` 首轮算子峰值显存增量为 {details['peak_increment_bytes']} B，"
+                     f"计时前输入恢复和 layout 准备耗时 {details['input_layout_setup_ms']:.3f} ms。")
+    verdict = scene["comparisons"][baseline]["verdict"]
+    choice = deployment_choice(baseline, candidate, {name: row["actual_backend"] for name, row in probe.items()
+                                                     if row["supported"]}, verdict)["deployment_reason"]
+    if choice == "same_dispatch":
+        recommendation = f"保留 `{baseline}`，两种请求实际使用同一后端。"
+    elif choice == "supported_speedup":
+        recommendation = f"当前输入和环境下，推荐 `{candidate}`。"
+    elif choice == "candidate_slower":
+        recommendation = f"保留 `{baseline}`，候选在配对实测中更慢。"
+    else:
+        recommendation = "继续使用默认策略，当前配对证据不足以确认替换收益。"
+    return [*lines, "", recommendation, ""]
 
 
 def run_experiment(raw: dict, origin: Path, output: Path) -> Path:

@@ -1,0 +1,17 @@
+{
+  "pair_id": "40600000000000000000000000000023/decode/aa/sdpa_cudnn/2",
+  "spec_sha256": "b3a6256797aea576a2a59548447bca724e6e80abd481392e6d80983de6ca769a",
+  "config_sha256": "67f7dba4ce0c00889b4b6ab514523e596950a52b3fdb21741434d1c5be65b718",
+  "input_sha256": "90d133d4759e372306c17b7f2a3802d8e7527fd6df5b4f2ff3471bdf2857d25e",
+  "attempt": 1,
+  "artifacts": [
+    {
+      "file": "attempts/000001/1-sdpa_cudnn.json",
+      "sha256": "c42ef4a26461bd486602e15513c7663fe15c8b1a3d96ec37f6265203722e40d8"
+    },
+    {
+      "file": "attempts/000001/2-sdpa_cudnn.json",
+      "sha256": "f0bf6bafce39c3b5f370dcb2ca0e641c24f1137d147cd018c7873d22f599efd1"
+    }
+  ]
+}

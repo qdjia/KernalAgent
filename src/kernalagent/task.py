@@ -17,7 +17,7 @@ from .facts import fact_table
 from .model_api import ChatBackend, model_settings
 from .pair import PairSpec, execution_lock, measure_pair, read_completed_pair, spec_document
 from .rounds import (
-    initial_pairs, load_plan, make_pair_spec, read_saved_plan, save_plan,
+    candidate_for, initial_pairs, load_plan, make_pair_spec, read_saved_plan, save_plan,
     summarize_scenario, validate_plan, write_experiment_outputs,
 )
 
@@ -72,8 +72,17 @@ def decision_actions(plan, output, assessments, evidence, remaining):
 
 
 def summarize_assessments(measurements, candidate):
-    return {scene["name"]: {name: {**row, "candidate": candidate, "rounds": len(scene["ab"][name])}
+    return {scene["name"]: {name: {**row, "candidate": scene.get("candidate", candidate), "rounds": len(scene["ab"][name])}
                             for name, row in scene["comparisons"].items()} for scene in measurements}
+
+
+def backend_context(plan):
+    return {scene["name"]: {"candidate": candidate_for(plan, scene),
+                            "supported": {name: row["actual_backend"] for name, row in scene["backend_probe"]["backends"].items()
+                                          if row["supported"]},
+                            "unavailable": [name for name, row in scene["backend_probe"]["backends"].items()
+                                            if not row["supported"]]}
+            for scene in plan["scenarios"] if "backend_probe" in scene}
 
 
 def task_path(root: Path, run_id: str) -> Path:
@@ -217,7 +226,7 @@ class TaskRunner:
         evidence_index = state.get("evidence") or (self.evidence_index(self.measurements(state, plan, output), output)
                                                   if assessments else {})
         context = DecisionContext(state["goal"], remaining, assessments,
-                                  tuple(deepcopy(eligible)), deepcopy(evidence_index))
+                                  tuple(deepcopy(eligible)), deepcopy(evidence_index), backend_context(plan))
         turn = len(state["decisions"]) + 1
         action, audit = decide(context, state.get("model_settings") or model_settings(), self.backend,
                                CallJournal(self.database, state["run_id"]), turn,
@@ -310,7 +319,7 @@ class TaskRunner:
         verdict = INCONCLUSIVE if withheld else state["verdict"]
         evidence = state.get("evidence") or self.evidence_index(measures, output)
         final_facts = fact_table(summarize_assessments(measures, plan["candidate"]), evidence, state["budget"] - state["used_budget"])
-        conclusions = recommendations(state["assessments"], evidence, withheld)
+        conclusions = recommendations(state["assessments"], evidence, withheld, backend_context(plan))
         for scene in measures:
             for baseline, comparison in scene["comparisons"].items():
                 comparison["statistical_verdict"] = comparison["verdict"]

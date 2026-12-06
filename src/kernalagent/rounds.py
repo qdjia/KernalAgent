@@ -1,10 +1,12 @@
 import hashlib
 import os
 import re
+from collections.abc import Sequence
 from pathlib import Path
 from statistics import median
 from uuid import uuid4
 
+from .compare import check_conditions
 from .experiment import load_case, load_object, save_result, save_text, validate_block_size, validate_implementation
 from .pair import PairSpec, execution_lock, fingerprint, measure_pair
 from .workflow import bench, link, read_profile
@@ -93,37 +95,55 @@ def evaluate(deltas: list[float], noise: float) -> str:
     return "当前数据不足以确认收益"
 
 
+def make_pair_spec(plan: dict, scenario: dict, phase: str, comparison: str, number: int) -> PairSpec:
+    order = (comparison, comparison) if phase == "aa" else (comparison, plan["candidate"])
+    if phase == "ab" and number % 2 == 0:
+        order = (order[1], order[0])
+    return PairSpec(
+        plan["run_id"], scenario["name"], phase, comparison, number, scenario["config"],
+        scenario["config_sha256"], scenario["input_sha256"], order, scenario["block_size"],
+    )
+
+
+def initial_pairs(plan: dict, scenario: dict):
+    baselines = (plan["baseline"], *plan["also_compare"])
+    for phase, comparisons in (("aa", (*baselines, plan["candidate"])), ("ab", baselines)):
+        for number in range(1, plan["rounds"] + 1):
+            for comparison in comparisons:
+                yield make_pair_spec(plan, scenario, phase, comparison, number)
+
+
 def run_scenario(plan: dict, scenario: dict, output: Path) -> dict:
+    conditions = None
+    pairs = []
+    for spec in initial_pairs(plan, scenario):
+        pair = measure_pair(spec, output.parent, benchmark=bench, expected_conditions=conditions)
+        conditions = pair["conditions"]
+        pairs.append((spec, pair))
+    return summarize_scenario(plan, scenario, pairs)
+
+
+def summarize_scenario(plan: dict, scenario: dict, pairs: list[tuple[PairSpec, dict]]) -> dict:
     config, _ = load_case(scenario["config"], config_sha256=scenario["config_sha256"])
     baselines = (plan["baseline"], *plan["also_compare"])
     candidate = plan["candidate"]
     aa = {name: [] for name in (*baselines, candidate)}
     ab = {name: [] for name in baselines}
-    conditions = None
-
-    def execute(phase: str, name: str, number: int, order: tuple[str, str]) -> dict:
-        nonlocal conditions
-        spec = PairSpec(
-            plan["run_id"], scenario["name"], phase, name, number, scenario["config"],
-            scenario["config_sha256"], scenario["input_sha256"], order, scenario["block_size"],
-        )
-        pair = measure_pair(spec, output.parent, benchmark=bench, expected_conditions=conditions)
-        conditions = pair["conditions"]
-        return pair
-
-    for index in range(1, plan["rounds"] + 1):
-        for name, pairs in aa.items():
-            pair = execute("aa", name, index, (name, name))
+    conditions = pairs[0][1]["conditions"]
+    for spec, measured in pairs:
+        check_conditions(conditions, measured["conditions"])
+        pair = {**measured}
+        if spec.phase == "aa":
             pair["delta_ms"] = pair["runs"][0]["median_ms"] - pair["runs"][1]["median_ms"]
-            pairs.append(pair)
-    for index in range(1, plan["rounds"] + 1):
-        for name, pairs in ab.items():
-            order = (name, candidate) if index % 2 else (candidate, name)
-            pair = execute("ab", name, index, order)
-            base, cand = (pair["runs"][order.index(implementation)]["median_ms"] for implementation in (name, candidate))
+            aa[spec.comparison].append(pair)
+        else:
+            base, cand = (
+                pair["runs"][spec.order.index(implementation)]["median_ms"]
+                for implementation in (spec.comparison, candidate)
+            )
             pair["delta_ms"] = base - cand
             pair["speedup"] = base / cand
-            pairs.append(pair)
+            ab[spec.comparison].append(pair)
 
     noise = {name: max(abs(pair["delta_ms"]) for pair in pairs) for name, pairs in aa.items()}
     comparisons = {}
@@ -198,10 +218,11 @@ def read_capture(directory: Path, scenario: dict, name: str, raw_result: Path) -
     }
 
 
-def write_experiment_report(plan: dict, scenarios: list[dict], destination: Path) -> None:
+def write_experiment_report(plan: dict, scenarios: list[dict], destination: Path, *, intro: Sequence[str] = ()) -> None:
     lines = [
         "# Softmax 多轮实验", "", "[执行计划](plan.json) · [结构化汇总](summary.json)", "",
-        f"主基线 `{plan['baseline']}`，候选 `{plan['candidate']}`，每组 {plan['rounds']} 轮。",
+        *intro,
+        f"主基线 `{plan['baseline']}`，候选 `{plan['candidate']}`，初始每组 {plan['rounds']} 轮。",
         f"计划中的 Nsight 开关为 `{'true' if plan['profile'] else 'false'}`。延迟判断使用独立的无追踪运行。",
         f"阈值取基线和候选各自 A/A 轮内中位延迟差绝对值最大值的 {NOISE_MULTIPLIER} 倍。",
         "只有 A/B 各轮方向一致，且配对差值的中位数绝对值超过阈值时，才判断更快或更慢。",
@@ -317,27 +338,32 @@ def resume_experiment(output: Path) -> Path:
     if not plan_path.is_file():
         raise ValueError(f"{output}: no saved plan.json. Start a new experiment")
     with execution_lock(output / "experiment.lock"):
-        try:
-            saved = load_object(plan_path)
-            sealed = "run_id" in saved or "plan_sha256" in saved
-            run_id = saved.pop("run_id", None)
-            digest = saved.pop("plan_sha256", None)
-            if sealed and (
-                not isinstance(run_id, str) or not re.fullmatch(r"[0-9a-f]{32}", run_id)
-                or digest != fingerprint({**saved, "run_id": run_id})
-            ):
-                raise ValueError(f"{plan_path}: saved plan fingerprint differs")
-            plan = validate_plan(saved, output)
-            for scenario in saved["scenarios"]:
-                if "config_sha256" not in scenario or "input_sha256" not in scenario:
-                    raise ValueError(f"{scenario['name']}: saved plan is missing config or input fingerprints")
-        except (OSError, ValueError) as error:
-            raise ValueError(f"{error}. Start in a new run directory") from error
-        plan["run_id"] = run_id or uuid4().hex
-        if run_id is None:
+        plan, _ = read_saved_plan(plan_path)
+        if plan["run_id"] is None:
             # Older plans can be resumed, but their flat result files have no attempt identity.
+            plan["run_id"] = uuid4().hex
             save_plan(plan, output)
         return execute_experiment(plan, output)
+
+
+def read_saved_plan(path: Path) -> tuple[dict, str | None]:
+    try:
+        saved = load_object(path)
+        sealed = "run_id" in saved or "plan_sha256" in saved
+        run_id = saved.pop("run_id", None)
+        digest = saved.pop("plan_sha256", None)
+        if sealed and (
+            not isinstance(run_id, str) or not re.fullmatch(r"[0-9a-f]{32}", run_id)
+            or digest != fingerprint({**saved, "run_id": run_id})
+        ):
+            raise ValueError(f"{path}: saved plan fingerprint differs")
+        plan = validate_plan(saved, path.parent)
+        for scenario in saved["scenarios"]:
+            if "config_sha256" not in scenario or "input_sha256" not in scenario:
+                raise ValueError(f"{scenario['name']}: saved plan is missing config or input fingerprints")
+    except (OSError, ValueError) as error:
+        raise ValueError(f"{error}. Start in a new run directory") from error
+    return {**plan, "run_id": run_id}, digest
 
 
 def execute_experiment(plan: dict, output: Path) -> Path:
@@ -346,6 +372,12 @@ def execute_experiment(plan: dict, output: Path) -> Path:
         if plan["profile"] and scenario["profile"]:
             capture_scenario(plan, scenario, measured, output / scenario["name"])
 
+    return write_experiment_outputs(plan, measurements, output)
+
+
+def write_experiment_outputs(
+    plan: dict, measurements: list[dict], output: Path, *, intro: Sequence[str] = (), extra: dict | None = None
+) -> Path:
     # Keep result references portable relative to the summary next to the saved plan.
     def portable(value):
         if isinstance(value, Path):
@@ -356,7 +388,9 @@ def execute_experiment(plan: dict, output: Path) -> Path:
             return [portable(item) for item in value]
         return value
 
-    save_result(output / "summary.json", {"run_id": plan["run_id"], "plan": "plan.json", "scenarios": portable(measurements)})
+    save_result(output / "summary.json", {
+        "run_id": plan["run_id"], "plan": "plan.json", "scenarios": portable(measurements), **(extra or {}),
+    })
     report = output / "report.md"
-    write_experiment_report(plan, measurements, report)
+    write_experiment_report(plan, measurements, report, intro=intro)
     return report

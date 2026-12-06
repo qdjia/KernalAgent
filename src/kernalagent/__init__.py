@@ -5,6 +5,7 @@ import subprocess
 import sys
 from contextlib import redirect_stdout
 from pathlib import Path
+from uuid import uuid4
 
 from .compare import compare
 from .experiment import IMPLEMENTATIONS
@@ -72,6 +73,18 @@ def main() -> int:
     pair.add_argument("spec", type=Path)
     pair.add_argument("--run-dir", type=Path, required=True)
 
+    task = commands.add_parser("task", help="start, inspect or resume a checkpointed Softmax agent task")
+    task_actions = task.add_subparsers(dest="task_command", required=True)
+    start = task_actions.add_parser("start")
+    start.add_argument("plan", type=Path)
+    start.add_argument("--goal", required=True)
+    start.add_argument("--budget", type=int, required=True, help="total pair budget including the initial plan")
+    start.add_argument("--run-id", help="optional known ID (32 lowercase hexadecimal characters)")
+    for name in ("status", "resume"):
+        task_actions.add_parser(name).add_argument("run_id")
+    for action in task_actions.choices.values():
+        action.add_argument("--root", type=Path, default=Path("results/tasks"))
+
     args = parser.parse_args()
     try:
         match args.command:
@@ -121,6 +134,25 @@ def main() -> int:
                 with redirect_stdout(sys.stderr):
                     result = measure_pair(PairSpec.from_file(args.spec), args.run_dir)
                 print(json.dumps(result, default=str, allow_nan=False))
+            case "task":
+                try:
+                    from .task import TaskRunner
+                except ModuleNotFoundError as error:
+                    if (error.name or "").startswith("langgraph"):
+                        raise RuntimeError("task requires the graph extra. Use `uv run --extra graph`.") from error
+                    raise
+
+                runner = TaskRunner(args.root)
+                with redirect_stdout(sys.stderr):
+                    if args.task_command == "start":
+                        run_id = args.run_id or uuid4().hex
+                        print(f"Task run_id: {run_id}", flush=True)
+                        status = runner.start(args.plan, args.goal, args.budget, run_id=run_id)
+                    elif args.task_command == "resume":
+                        status = runner.resume(args.run_id)
+                    else:
+                        status = runner.status(args.run_id)
+                print(json.dumps(status, ensure_ascii=True, indent=2, allow_nan=False))
         return 0
     except (ImportError, OSError, RuntimeError, ValueError, sqlite3.Error, subprocess.CalledProcessError) as error:
         print(f"kernalagent: {error}", file=sys.stderr)

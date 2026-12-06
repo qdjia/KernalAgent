@@ -2,6 +2,32 @@
 
 KernalAgent 在 Windows 上运行 GPU 推理算子的可复现实验。它支持 Softmax、Matmul 和 LayerNorm 的 CUDA 基准测试、离线比较、Nsight Systems 时间线和自然语言实验请求。
 
+## 可续跑的 Softmax Agent 任务
+
+`task` 使用 LangGraph 和 SQLite 在本机运行规则决策。下面的计划回放已保存的 ResNet-18 logits，以 `torch_builtin` 和 `nvrtc_fused` 对比。两组 A/A 和一组 A/B 各有两轮，共 6 个初始配对。预算按完成的唯一配对计数，包含初始计划。
+
+```powershell
+$run = [guid]::NewGuid().ToString('N')
+uv run --locked --extra graph --extra cuda kernalagent task start examples/softmax-task.json --goal '复核 ResNet-18 logits 的 Softmax 优化收益' --budget 8 --run-id $run
+uv run --locked --extra graph --extra cuda kernalagent task status $run
+uv run --locked --extra graph --extra cuda kernalagent task resume $run
+```
+
+`--root` 默认是 `results/tasks`，三个命令使用同一个根目录。`--run-id` 可省略，启动时会输出生成的 ID。状态 JSON 显示已完成轮数、剩余预算、待执行动作和最后一次决策。另开 PowerShell 时可用同一个 `run_id` 查看或续跑。
+
+| 位置 | 用途 |
+|---|---|
+| `<root>/checkpoints.sqlite3` | LangGraph 检查点，`thread_id` 等于 `run_id`，保存目标、待执行动作、已验证轮次引用、预算和判定。 |
+| `<root>/<run_id>/plan.json` | 已封存的初始计划和配置、输入指纹。 |
+| `<root>/<run_id>/<场景>/aa` 和 `ab` | 配对规格、原始计时样本和 `complete.json`。 |
+| `<root>/<run_id>/decisions.json`、`summary.json` 和 `report.md` | 完成后导出的动作、依据、证据和报告。`local_gpu` 为实测，`test_fixture` 为测试夹具。 |
+
+图以同步持久化先提交 `NextAction`，随后才调用配对工具。进程在配对产物提交后退出时，续跑会重用同一轮次 ID 和已验证结果，按动作 ID 计数。补测只追加一个 A/B 动作，沿用下一轮编号和交替顺序。证据达到原有判定规则就结束，预算用完仍不明确时报告“当前数据不足以确认收益”。规则接受 `DecisionContext` 并返回 `NextAction`，任务入口校验动作参数及证据引用。每次调用配对工具都持有同一 Windows 用户共享的 GPU 锁，跨不同 `--root` 生效。争用时命令会提示重试，待执行动作保留在 SQLite。该命令的有效计划只执行配对测量，Nsight 采集仍可通过实验入口运行。[LangGraph SQLite 检查点](https://reference.langchain.com/python/langgraph.checkpoint.sqlite/SqliteSaver)
+
+```powershell
+uv run --locked --extra graph --extra cuda python -m unittest discover -s tests -v
+```
+
 ## Softmax 多轮实验
 
 [演示计划](examples/softmax-experiment.json)在同一次运行中测量合成 `[4096, 2048]` 输入和已保存的 ResNet-18 `[1, 1000]` logits。两者使用 `float32`，分别把 `nvrtc_fused` 和 `torch_builtin`、`torch_eager` 比较。Windows 原生 Nsight 采集只针对合成场景的主基线和候选。

@@ -129,32 +129,64 @@ def commit_pair(path: Path, identity: dict, artifacts: list[dict]) -> None:
     save_result(path, {**identity, "artifacts": artifacts})
 
 
+def pair_directory(spec: PairSpec, run_directory: Path) -> Path:
+    return run_directory.resolve() / spec.scenario / spec.phase / spec.comparison / str(spec.round_number)
+
+
+def spec_document(spec: PairSpec, directory: Path) -> dict:
+    try:
+        config_path = os.path.relpath(spec.config, directory)
+    except ValueError:
+        config_path = str(spec.config)
+    return {**asdict(spec), "config": config_path, "order": list(spec.order)}
+
+
+def pair_identity(spec: PairSpec, document: dict) -> dict:
+    return {
+        "pair_id": spec.pair_id, "spec_sha256": fingerprint(document),
+        "config_sha256": spec.config_sha256, "input_sha256": spec.input_sha256,
+    }
+
+
+def read_commit(path: Path, spec: PairSpec, config: dict, identity: dict, record: dict) -> dict:
+    attempt = record.get("attempt")
+    if type(attempt) is not int or attempt < 1:
+        raise ValueError("invalid committed attempt number")
+    execution = {**identity, "attempt": attempt}
+    pair, artifacts = read_attempt(path.parent / "attempts" / f"{attempt:06d}", execution, spec, config)
+    if record != {**execution, "artifacts": artifacts}:
+        raise ValueError("completion references differ from the verified artifacts")
+    return {**pair, "completion": path}
+
+
+def read_completed_pair(spec: PairSpec, run_directory: Path) -> dict:
+    """Verify existing evidence without executing a benchmark or repairing an attempt."""
+    config = spec.validate()
+    directory = pair_directory(spec, run_directory)
+    document = spec_document(spec, directory)
+    if load_object(directory / "spec.json") != document:
+        raise ValueError(f"{directory}: saved pair spec differs")
+    completion = directory / "complete.json"
+    return read_commit(completion, spec, config, pair_identity(spec, document), load_object(completion))
+
+
 def measure_pair(spec: PairSpec, run_directory: Path, *, benchmark=bench, expected_conditions: dict | None = None) -> dict:
     """Execute one pair or recover its verified artifacts. The result is independent of the experiment report."""
     config = spec.validate()
     run_directory = run_directory.resolve()
-    directory = run_directory / spec.scenario / spec.phase / spec.comparison / str(spec.round_number)
+    directory = pair_directory(spec, run_directory)
     with execution_lock(directory / "pair.lock"):
         plan_path = run_directory / "plan.json"
         if plan_path.is_file() and load_object(plan_path).get("run_id") != spec.run_id:
             raise ValueError(f"{plan_path}: run_id differs from the pair spec")
-        # Store a portable, directly executable copy of the explicit specification.
-        try:
-            config_path = os.path.relpath(spec.config, directory)
-        except ValueError:
-            config_path = str(spec.config)
-        document = {**asdict(spec), "config": config_path, "order": list(spec.order)}
+        document = spec_document(spec, directory)
         spec_path = directory / "spec.json"
         if spec_path.exists():
             if load_object(spec_path) != document:
                 raise ValueError(f"{spec_path}: saved pair spec differs. Start in a new run directory")
         else:
             save_result(spec_path, document)
-        identity = {
-            "pair_id": spec.pair_id, "spec_sha256": fingerprint(document),
-            "config_sha256": spec.config_sha256, "input_sha256": spec.input_sha256,
-        }
-        return _execute_pair(spec, config, directory, identity, benchmark, expected_conditions)
+        return _execute_pair(spec, config, directory, pair_identity(spec, document), benchmark, expected_conditions)
 
 
 def _execute_pair(spec, config, directory, identity, benchmark, expected_conditions):
@@ -182,9 +214,7 @@ def _execute_pair(spec, config, directory, identity, benchmark, expected_conditi
             if type(attempt) is not int or attempt < 1:
                 raise ValueError("invalid committed attempt number")
             committed = attempt
-            pair, artifacts = read(committed)
-            if record != {**identity, "attempt": committed, "artifacts": artifacts}:
-                raise ValueError("completion references differ from the verified artifacts")
+            pair = read_commit(completion, spec, config, identity, record)
         except (OSError, ValueError):
             pass
         else:

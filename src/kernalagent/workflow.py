@@ -7,7 +7,7 @@ from .compare import comparable_runs
 from .experiment import IMPLEMENTATIONS, ExperimentConfig, load_case, load_object, save_result
 
 
-def bench(config: Path, implementation: str, output: Path) -> None:
+def bench(config: Path, implementation: str, output: Path, *, block_size: int = 1) -> dict:
     experiment, recorded = load_case(config)
     inputs = [config]
     if recorded:
@@ -20,11 +20,12 @@ def bench(config: Path, implementation: str, output: Path) -> None:
         if error.name == "torch":
             raise RuntimeError("PyTorch is required for bench. Use `uv run --extra cuda kernalagent bench`.") from error
         raise
-    result = run_benchmark(experiment, implementation, recorded)
+    result = run_benchmark(experiment, implementation, recorded, block_size=block_size)
     save_result(output, result)
     if not result["correctness"]["passed"]:
         raise RuntimeError(f"correctness check failed. See {output} for details.")
     print(f"Saved {len(result['latencies_ms'])} CUDA latency samples to {output}")
+    return result
 
 
 def run_suite(path: Path, output: Path) -> None:
@@ -153,7 +154,7 @@ def write_report(
             )
         difference = metrics[1][1] - metrics[0][1]
         call_difference = metrics[1][0] - metrics[0][0]
-        samples = inputs["samples"]
+        samples = inputs["samples"] * conditions.get("calls_per_sample", 1)
         lines += [
             "", f"按每次算子调用折算，候选的 GPU kernel 时间比基线相差 {difference / samples:+.6f} ms，"
             f"kernel 调用数相差 {call_difference / samples:+g} 次。以上差值来自追踪运行。",

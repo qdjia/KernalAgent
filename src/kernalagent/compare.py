@@ -4,7 +4,7 @@ from pathlib import Path
 from statistics import median
 from typing import Any
 
-from .experiment import IMPLEMENTATIONS, SCHEMA_VERSION, TIMING_METHOD, ExperimentConfig, load_object
+from .experiment import BLOCK_TIMING_METHOD, SCHEMA_VERSION, TIMING_METHOD, ExperimentConfig, load_object, validate_implementation
 
 CONDITION_FIELDS = {
     "operator",
@@ -31,8 +31,6 @@ def read_run(path: Path) -> Run:
     if type(result.get("schema_version")) is not int or result["schema_version"] != SCHEMA_VERSION:
         raise ValueError(f"{path}: unsupported result schema_version")
     implementation = result.get("implementation")
-    if implementation not in IMPLEMENTATIONS:
-        raise ValueError(f"{path}: unknown implementation")
     correctness = result.get("correctness")
     if not isinstance(correctness, dict) or correctness.get("passed") is not True:
         raise ValueError(f"{path}: correctness check did not pass")
@@ -40,8 +38,12 @@ def read_run(path: Path) -> Run:
     conditions = result.get("conditions")
     if not isinstance(conditions, dict) or CONDITION_FIELDS - conditions.keys():
         raise ValueError(f"{path}: missing experimental conditions")
-    if conditions["timing_method"] != TIMING_METHOD:
+    timing = conditions["timing_method"]
+    if timing not in (TIMING_METHOD, BLOCK_TIMING_METHOD):
         raise ValueError(f"{path}: unsupported timing method")
+    block_size = conditions.get("calls_per_sample", 1)
+    if type(block_size) is not int or (block_size < 2 if timing == BLOCK_TIMING_METHOD else block_size != 1):
+        raise ValueError(f"{path}: calls_per_sample does not match the timing method")
     for field, required in (
         ("device", {"name", "compute_capability", "total_memory_bytes", "driver_version"}),
         ("runtime", {"pytorch", "cuda", "python", "os"}),
@@ -58,6 +60,7 @@ def read_run(path: Path) -> Run:
         sample_count = ExperimentConfig.parse(config, conditions["operator"]).samples
     except ValueError as error:
         raise ValueError(f"{path}: invalid conditions.config: {error}") from error
+    validate_implementation(conditions["operator"], implementation)
 
     latencies = result.get("latencies_ms")
     if not isinstance(latencies, list) or len(latencies) != sample_count:
@@ -68,6 +71,17 @@ def read_run(path: Path) -> Run:
         valid = False
     if not valid:
         raise ValueError(f"{path}: latency samples must be positive finite numbers")
+    if timing == BLOCK_TIMING_METHOD:
+        elapsed = result.get("block_elapsed_ms")
+        try:
+            valid = isinstance(elapsed, list) and len(elapsed) == sample_count and all(
+                type(total) in (int, float) and total / block_size == per_call
+                for total, per_call in zip(elapsed, latencies)
+            )
+        except OverflowError:
+            valid = False
+        if not valid:
+            raise ValueError(f"{path}: block_elapsed_ms does not match the per-call latency samples")
     return Run(implementation, conditions, latencies)
 
 

@@ -5,14 +5,20 @@ import subprocess
 from collections.abc import Callable
 from contextlib import nullcontext
 from dataclasses import asdict
+from functools import cache
+from time import perf_counter
 from typing import Any
 
 import torch
 
-from .experiment import SCHEMA_VERSION, TIMING_METHOD, TOLERANCES, ExperimentConfig
+from .experiment import (
+    BLOCK_TIMING_METHOD, SCHEMA_VERSION, TIMING_METHOD, TOLERANCES, ExperimentConfig,
+    validate_block_size, validate_implementation,
+)
 from .operators import REGISTRY
 
 
+@cache
 def driver_version() -> str | None:
     try:
         result = subprocess.run(
@@ -32,7 +38,7 @@ def verify(actual: torch.Tensor, expected: torch.Tensor, rtol: float, atol: floa
     if actual.shape == expected.shape:
         max_abs_error = (actual.float() - expected.float()).abs().max().item()
         if not math.isfinite(max_abs_error):
-            return {**result, "error": "Softmax produced a non-finite output or difference"}
+            return {**result, "error": "The operator produced a non-finite output or difference"}
         result["max_abs_error"] = max_abs_error
 
     try:
@@ -43,7 +49,8 @@ def verify(actual: torch.Tensor, expected: torch.Tensor, rtol: float, atol: floa
 
 
 def measure(
-    operation: Callable[..., torch.Tensor], inputs: tuple[torch.Tensor, ...], config: ExperimentConfig
+    operation: Callable[..., torch.Tensor], inputs: tuple[torch.Tensor, ...], config: ExperimentConfig,
+    block_size: int,
 ) -> list[float]:
     stream = torch.cuda.current_stream(inputs[0].device)
     start = torch.cuda.Event(enable_timing=True)
@@ -55,10 +62,13 @@ def measure(
     stream.synchronize()
 
     latencies = []
+    repeats = range(block_size - 1)
     trace_range = os.environ.get("KERNALAGENT_NVTX_RANGE")
     with torch.cuda.nvtx.range(trace_range) if trace_range else nullcontext():
         for _ in range(config.samples):
             start.record(stream)
+            for _ in repeats:
+                operation(*inputs)
             output = operation(*inputs)
             stop.record(stream)
             stop.synchronize()
@@ -69,8 +79,11 @@ def measure(
 
 @torch.inference_mode()
 def run_benchmark(
-    config: ExperimentConfig, implementation: str, recorded_input: dict[str, Any] | None = None
+    config: ExperimentConfig, implementation: str, recorded_input: dict[str, Any] | None = None,
+    *, block_size: int = 1,
 ) -> dict[str, Any]:
+    validate_implementation(config.operator, implementation)
+    validate_block_size(block_size)
     if not torch.cuda.is_available():
         raise RuntimeError("CUDA is unavailable. Check the NVIDIA driver and run with `uv run --extra cuda`.")
     if config.dtype == "bfloat16" and not torch.cuda.is_bf16_supported(including_emulation=False):
@@ -99,25 +112,43 @@ def run_benchmark(
         }
 
     reference, candidate = operator.implementations(torch)
-    operation = {"torch_builtin": reference, "torch_eager": candidate}[implementation]
     rtol, atol = TOLERANCES[config.dtype]
     atol = operator.absolute_tolerances.get(config.dtype, atol)
-    correctness = verify(operation(*inputs), reference(*inputs), rtol, atol)
-    latencies = measure(operation, inputs, config) if correctness["passed"] else []
+    known = {"torch_builtin": reference, "torch_eager": candidate}
+    if implementation in known:
+        prepared = nullcontext((known[implementation], {}))
+    else:
+        prepared = operator.optimized[implementation](torch, inputs)
+    with prepared as (operation, details):
+        # Run the reference first so its startup does not enter candidate initialization time.
+        expected = reference(*inputs)
+        stream = torch.cuda.current_stream(device)
+        stream.synchronize()
+        first_call = perf_counter()
+        actual = operation(*inputs)
+        stream.synchronize()
+        first_call_ms = (perf_counter() - first_call) * 1000
+        correctness = verify(actual, expected, rtol, atol)
+        del actual, expected
+        samples = measure(operation, inputs, config, block_size) if correctness["passed"] else []
     config_fields = asdict(config)
     del config_fields["operator"]
 
     return {
         "schema_version": SCHEMA_VERSION,
         "implementation": implementation,
-        "source": operator.source if implementation == "torch_builtin" else "KernalAgent PyTorch eager",
+        "source": {"torch_builtin": operator.source, "torch_eager": "KernalAgent PyTorch eager"}.get(
+            implementation, "KernalAgent NVRTC CUDA C++"
+        ),
+        "implementation_details": {**details, "first_call_ms": first_call_ms},
         "conditions": {
             "operator": config.operator,
             **operator.parameters,
             "config": config_fields,
             **input_conditions,
             "accumulation_dtype": "float32",
-            "timing_method": TIMING_METHOD,
+            "timing_method": TIMING_METHOD if block_size == 1 else BLOCK_TIMING_METHOD,
+            **({"calls_per_sample": block_size} if block_size > 1 else {}),
             "device": {
                 "name": gpu.name,
                 "compute_capability": [gpu.major, gpu.minor],
@@ -133,6 +164,7 @@ def run_benchmark(
             "verification": {"reference": "torch_builtin", "rtol": rtol, "atol": atol},
         },
         "correctness": correctness,
-        "latencies_ms": latencies,
+        "latencies_ms": [sample / block_size for sample in samples],
+        **({"block_elapsed_ms": samples} if block_size > 1 else {}),
         **({"trace_range": trace_range} if (trace_range := os.environ.get("KERNALAGENT_NVTX_RANGE")) else {}),
     }

@@ -1,5 +1,5 @@
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -16,6 +16,13 @@ class Operator:
     parameters: dict[str, Any]
     aliases: str
     absolute_tolerances: dict[str, float]
+    optimized: dict[str, Callable] = field(default_factory=dict)
+
+
+def prepare_nvrtc_softmax(torch, inputs):
+    from .nvrtc_softmax import prepare
+
+    return prepare(torch, inputs)
 
 
 def softmax_implementations(torch):
@@ -68,6 +75,7 @@ REGISTRY = {
         {"axis": -1},
         r"softmax",
         {},
+        {"nvrtc_fused": prepare_nvrtc_softmax},
     ),
     "matmul": Operator(
         matmul_implementations,

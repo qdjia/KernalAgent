@@ -17,6 +17,7 @@ def main() -> int:
     benchmark.add_argument("config", type=Path, help="experiment configuration JSON")
     benchmark.add_argument("--implementation", required=True, choices=IMPLEMENTATIONS)
     benchmark.add_argument("--output", type=Path, required=True, help="result JSON path")
+    benchmark.add_argument("--block-size", type=int, default=1, help="CUDA calls per timing sample")
 
     comparison = commands.add_parser("compare", help="compare two result files offline")
     comparison.add_argument("baseline", type=Path)
@@ -30,6 +31,7 @@ def main() -> int:
     profile.add_argument("config", type=Path)
     profile.add_argument("--implementation", required=True, choices=IMPLEMENTATIONS)
     profile.add_argument("--output-dir", type=Path, required=True)
+    profile.add_argument("--block-size", type=int, default=1)
 
     importer = commands.add_parser("import-profile", help="link an existing Nsight trace to a result")
     importer.add_argument("result", type=Path)
@@ -50,12 +52,23 @@ def main() -> int:
     agent.add_argument("--profiles", type=Path, nargs=2, metavar=("BASELINE", "CANDIDATE"))
     agent.add_argument("--image", type=Path)
     agent.add_argument("--asset-cache", type=Path, default=Path("results/model-assets"))
+    agent.add_argument("--baseline", choices=IMPLEMENTATIONS)
+    agent.add_argument("--candidate", choices=IMPLEMENTATIONS)
+    agent.add_argument("--profile", action=argparse.BooleanOptionalAction, default=None)
+
+    experiment = commands.add_parser("experiment", help="run interleaved A/A and A/B Softmax measurements")
+    experiment.add_argument("plan", type=Path)
+    experiment.add_argument("--output-dir", type=Path, required=True)
+    experiment.add_argument("--baseline", choices=IMPLEMENTATIONS)
+    experiment.add_argument("--candidate", choices=IMPLEMENTATIONS)
+    experiment.add_argument("--also-compare", choices=IMPLEMENTATIONS, action="append")
+    experiment.add_argument("--profile", action=argparse.BooleanOptionalAction, default=None)
 
     args = parser.parse_args()
     try:
         match args.command:
             case "bench":
-                bench(args.config, args.implementation, args.output)
+                bench(args.config, args.implementation, args.output, block_size=args.block_size)
             case "compare":
                 print(compare(args.baseline, args.candidate))
             case "suite":
@@ -64,7 +77,8 @@ def main() -> int:
             case "profile":
                 from .profiler import collect
 
-                print(f"Saved timeline to {collect(args.config, args.implementation, args.output_dir)}")
+                path = collect(args.config, args.implementation, args.output_dir, block_size=args.block_size)
+                print(f"Saved timeline to {path}")
             case "import-profile":
                 from .profiler import import_profile
 
@@ -75,7 +89,19 @@ def main() -> int:
             case "agent":
                 from .agent import run_agent
 
-                path = run_agent(args.request, args.output_dir, args.results, args.profiles, args.image, args.asset_cache)
+                path = run_agent(
+                    args.request, args.output_dir, args.results, args.profiles, args.image, args.asset_cache,
+                    baseline=args.baseline, candidate=args.candidate, profile=args.profile,
+                )
+                print(f"Saved report to {path}")
+            case "experiment":
+                from .rounds import load_plan, run_experiment
+
+                plan = load_plan(
+                    args.plan, baseline=args.baseline, candidate=args.candidate,
+                    also_compare=args.also_compare, profile=args.profile,
+                )
+                path = run_experiment(plan, args.plan.parent, args.output_dir)
                 print(f"Saved report to {path}")
         return 0
     except (ImportError, OSError, RuntimeError, ValueError, sqlite3.Error, subprocess.CalledProcessError) as error:

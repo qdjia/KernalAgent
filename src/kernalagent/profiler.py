@@ -1,3 +1,5 @@
+import hashlib
+import locale
 import os
 import shutil
 import sqlite3
@@ -9,7 +11,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from .compare import read_run
-from .experiment import load_object, save_result
+from .experiment import load_case, load_object, save_result, validate_block_size, validate_implementation
 
 
 def find_nsys() -> str:
@@ -22,25 +24,70 @@ def find_nsys() -> str:
     raise RuntimeError("Nsight Systems CLI was not found. Set KERNALAGENT_NSYS to the path of nsys.exe.")
 
 
-def collect(config: Path, implementation: str, output: Path) -> Path:
-    nsys = find_nsys()
+def collect(config: Path, implementation: str, output: Path, *, block_size: int = 1) -> Path:
+    benchmark, _ = load_case(config)
+    validate_implementation(benchmark.operator, implementation)
+    validate_block_size(block_size)
     output.mkdir(parents=True, exist_ok=False)
     prefix = (output / "capture").resolve()
     result = (output / "run.json").resolve()
     trace_range = f"kernalagent.measure.{uuid4().hex}"
-    subprocess.run(
-        [
-            nsys, "profile", "--trace=cuda,nvtx", "--sample=none", "--cpuctxsw=none", "--discard-environment=true",
-            "--output", str(prefix), sys.executable, "-m", "kernalagent", "bench",
-            str(config.resolve()), "--implementation", implementation, "--output", str(result),
-        ],
-        check=True,
-        env={**os.environ, "KERNALAGENT_NVTX_RANGE": trace_range},
-    )
     report = prefix.with_suffix(".nsys-rep")
-    if not report.is_file():
-        raise RuntimeError(f"Nsight Systems did not produce {report}")
-    return import_profile(result, report, output / "timeline.json")
+    timeline = output / "timeline.json"
+    console = output / "nsys-console.log"
+    agent_log = output / "nsys-agent.log"
+    command = [
+        "nsys", "profile", "--trace=cuda,nvtx", "--sample=none", "--cpuctxsw=none", "--discard-environment=true",
+        f"--log=agent:{agent_log.resolve()}", "--output", str(prefix), sys.executable, "-m", "kernalagent", "bench",
+        str(config.resolve()), "--implementation", implementation, "--output", str(result),
+        "--block-size", str(block_size),
+    ]
+    metadata = {
+        "command": command,
+        "implementation": implementation,
+        "config_sha256": hashlib.sha256(config.read_bytes()).hexdigest(),
+        "trace_range": trace_range,
+        "platform": sys.platform,
+    }
+    try:
+        command[0] = find_nsys()
+        version = subprocess.run([command[0], "--version"], check=True, capture_output=True, text=True, timeout=15)
+        metadata["nsight_version"] = version.stdout.strip()
+        with console.open("wb") as log:
+            subprocess.run(
+                command, check=True, stdout=log, stderr=subprocess.STDOUT, timeout=150,
+                env={**os.environ, "KERNALAGENT_NVTX_RANGE": trace_range},
+            )
+        if not report.is_file():
+            raise RuntimeError(f"Nsight Systems did not produce {report}")
+        import_profile(result, report, timeline)
+    except (OSError, RuntimeError, ValueError, sqlite3.Error, subprocess.SubprocessError) as error:
+        diagnostics = []
+        for path in (console, agent_log):
+            if path.is_file():
+                data = path.read_bytes()
+                try:
+                    lines = data.decode("utf-8").splitlines()
+                except UnicodeDecodeError:
+                    lines = data.decode(locale.getencoding(), errors="replace").splitlines()
+                diagnostics += [
+                    line.strip() for line in lines
+                    if any(term in line.lower() for term in (
+                        "timeout", "failed to open", "access is denied", "拒绝访问", "error:",
+                    ))
+                ][:8]
+        summary = "; ".join(diagnostics[:4]) or str(error)
+        save_result(output / "capture.json", {
+            **metadata, "status": "pending_acceptance", "error": str(error), "diagnostics": diagnostics,
+        })
+        raise RuntimeError(f"Nsight capture for {implementation} failed: {summary}") from error
+
+    save_result(output / "capture.json", {
+        **metadata, "status": "captured", "trace": report.name,
+        "sqlite": timeline.with_suffix(".sqlite").name, "timeline": timeline.name,
+        "implementation_details": load_object(result).get("implementation_details", {}),
+    })
+    return timeline
 
 
 def import_profile(result_path: Path, trace: Path, output: Path) -> Path:

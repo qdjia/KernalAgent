@@ -2,6 +2,28 @@
 
 KernalAgent 在 Windows 上运行 GPU 推理算子的可复现实验。它支持 Softmax、Matmul 和 LayerNorm 的 CUDA 基准测试、离线比较、Nsight Systems 时间线和自然语言实验请求。
 
+## Softmax 多轮实验
+
+[演示计划](examples/softmax-experiment.json)在同一次运行中测量合成 `[4096, 2048]` 输入和已保存的 ResNet-18 `[1, 1000]` logits。两者使用 `float32`，分别把 `nvrtc_fused` 和 `torch_builtin`、`torch_eager` 比较。Windows 原生 Nsight 采集只针对合成场景的主基线和候选。
+
+```powershell
+uv run --locked --extra cuda kernalagent experiment examples/softmax-experiment.json --output-dir results/softmax-demo
+```
+
+如果 `nsys.exe` 位于自定义安装目录，可以先把其完整路径赋给 `$env:KERNALAGENT_NSYS`。计划的 `baseline`、`candidate`、`also_compare` 和 `profile` 可通过 `--baseline`、`--candidate`、`--also-compare` 和 `--profile` 或 `--no-profile` 覆盖。每个场景的 `config` 相对于计划文件解析，场景的 `profile` 可关闭全局开启的采集。输出目录须为新目录。
+
+结果目录含可直接复跑的 `plan.json`、`summary.json`、`report.md`、每轮结果和 Nsight 产物。保存的计划记录配置和实际输入的 SHA-256。可用它在新目录复跑，例如只采集独立性能数据。
+
+```powershell
+uv run --locked --extra cuda kernalagent experiment results/softmax-demo/plan.json --output-dir results/softmax-repeat --no-profile
+```
+
+每个场景先测各实现的 A/A 复测，再按 `A→B`、`B→A` 交替执行 A/B。报告用两种实现各自 A/A 的最大绝对差的两倍作为该对照组的阈值，并展示 A/B 的逐轮配对差。各轮方向一致且配对差中位数的绝对值超过阈值时，才判定候选更快或更慢。延迟结论取自无追踪运行。原生 Nsight 失败时报告标记待验收，`capture.json` 保存命令、版本和错误诊断。
+
+合成场景每次放入一个调用，短算子场景每个样本放入 64 个调用。分块样本的 `block_elapsed_ms` 保存整块事件时长，`latencies_ms` 保存除以 `block_size` 后的每调用平均时长。两种方法都可以包含主机提交间隙。`bench` 和 `profile` 也支持通过 `--block-size` 选择分块大小。
+
+`nvrtc_fused` 使用 PyTorch CUDA wheel 随附的 NVRTC，把末维 Softmax 的归约与归一化融合为每行一个 CUDA block。它支持 Windows 上连续、末维宽度不超过 8192 的 `float32` 输入。结果记录架构、编译参数、源码摘要、编译和模块加载时间，以及正确性检查之前的首调及同步时间。CUDA C++ 和运行时编译接口见 [NVIDIA NVRTC 文档](https://docs.nvidia.com/cuda/archive/12.8.0/nvrtc/index.html)。
+
 ## 运行 Softmax 实验
 
 在装有 NVIDIA 驱动的 Windows x64 上，进入仓库根目录。项目使用 Python 3.12，`cuda` 可选依赖从[南京大学 PyTorch 镜像](https://mirrors.nju.edu.cn/pytorch/whl/cu128/torch/)安装锁定的 `torch==2.11.0+cu128`。
@@ -62,8 +84,8 @@ uv run --locked --extra cuda --extra model kernalagent agent '用 ResNet-18 对�
 
 实验使用 [TorchVision ResNet-18](https://docs.pytorch.org/vision/main/models/generated/torchvision.models.resnet18.html) 的 `IMAGENET1K_V1` 权重和 PyTorch Hub 的示例图像。首次运行下载并校验文件，也可用 `--image` 指定本地图像。模型实际运行 CUDA 推理，将 logits 和 workload 来源保存到 `logits.json`。Softmax 在这份实际输入上调用两种实现。报告中的性能数字描述 Softmax 后处理。
 
-`agent` 在本地用规则解析中英文请求并按意图执行。合成实验可写成 `测试 LayerNorm 512x1024，float32，预热 20，采样 50`。写明 `采集 Nsight` 可同时生成两份 Profiler 记录。用 `agent '比较已有实验' --results <baseline.json> <candidate.json>` 可离线分析历史结果，附加 `--profiles <baseline-timeline.json> <candidate-timeline.json>` 会在报告中引用时间线。
+`agent` 在本地用规则解析中英文请求并按意图执行。可写成 `测试 Softmax 4096x2048，基线 torch_builtin，候选 nvrtc_fused，不要采集 Nsight`。`--baseline`、`--candidate`、`--profile` 和 `--no-profile` 也可直接指定。`do not profile` 和 `不要采集 Nsight` 均会把采集开关设为关闭。用 `agent '比较已有实验' --results <baseline.json> <candidate.json>` 可离线分析历史结果，附加 `--profiles <baseline-timeline.json> <candidate-timeline.json>` 会在报告中引用时间线。
 
-模型实验会留下 `plan.json`、`config.json`、`logits.json`、两份结果和 `report.md`。用保存的 `config.json` 分别执行 `bench` 即可复跑算子，配置里的 `input_file` 相对于配置本身解析。批量实验、Profiler 和 Agent 输出目录需是新目录，每次运行可保留完整结果。
+模型实验会留下 `config.json`、`logits.json` 和 `experiment/` 下的执行计划、逐轮样本及报告。用保存的 `config.json` 执行 `bench` 可复跑单个实现，或者用 `experiment/plan.json` 复跑多轮实验。配置里的 `input_file` 相对于配置本身解析。批量实验、Profiler 和 Agent 输出目录需是新目录，每次运行可保留完整结果。
 
 仓库附带一次 RTX 4060 Laptop GPU 上的 [ResNet-18 实测报告](examples/resnet18/report.md)，同目录包含可直接使用的配置和真实 logits。

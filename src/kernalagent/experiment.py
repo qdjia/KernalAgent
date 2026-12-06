@@ -9,7 +9,10 @@ from typing import Any
 
 from .operators import REGISTRY
 
-IMPLEMENTATIONS = ("torch_builtin", "torch_eager")
+BUILTIN_IMPLEMENTATIONS = ("torch_builtin", "torch_eager")
+IMPLEMENTATIONS = (*BUILTIN_IMPLEMENTATIONS, *dict.fromkeys(
+    name for operator in REGISTRY.values() for name in operator.optimized
+))
 TOLERANCES = {
     "float32": (1e-5, 1e-7),
     "float16": (1e-3, 1e-7),
@@ -17,6 +20,18 @@ TOLERANCES = {
 }
 SCHEMA_VERSION = 1
 TIMING_METHOD = "cuda_events_single_call_ms"
+BLOCK_TIMING_METHOD = "cuda_events_block_mean_ms"
+
+
+def validate_implementation(operator: str, implementation: str) -> None:
+    supported = (*BUILTIN_IMPLEMENTATIONS, *REGISTRY[operator].optimized)
+    if implementation not in supported:
+        raise ValueError(f"unsupported implementation {implementation!r} for {operator}; choose {', '.join(supported)}")
+
+
+def validate_block_size(block_size: int) -> None:
+    if type(block_size) is not int or block_size < 1:
+        raise ValueError("block_size must be a positive integer")
 
 
 @dataclass(frozen=True)

@@ -1,0 +1,3 @@
+# Preserve the exact bytes referenced by the portable evidence manifests.
+portfolio/live/** -text
+portfolio/frozen/** -text

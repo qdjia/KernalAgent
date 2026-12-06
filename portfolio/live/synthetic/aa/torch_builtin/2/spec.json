@@ -1,0 +1,15 @@
+{
+  "run_id": "40600000000000000000000000000012",
+  "scenario": "synthetic",
+  "phase": "aa",
+  "comparison": "torch_builtin",
+  "round_number": 2,
+  "config": "../../../../inputs/synthetic/config.json",
+  "config_sha256": "3c7a2da4117aa4e7f8c773faa297674177bc5b95f3136237bc182e47602a12e1",
+  "input_sha256": null,
+  "order": [
+    "torch_builtin",
+    "torch_builtin"
+  ],
+  "block_size": 1
+}

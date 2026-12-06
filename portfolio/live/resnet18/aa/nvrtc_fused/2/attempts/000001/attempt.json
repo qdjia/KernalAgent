@@ -1,0 +1,7 @@
+{
+  "pair_id": "40600000000000000000000000000012/resnet18/aa/nvrtc_fused/2",
+  "spec_sha256": "688332bd4ef978ea18670683099910034f37a1f3fb2033fa5db17e58aa3e956a",
+  "config_sha256": "0805ee15463d511f59bc67128f18fd872fdfdb36b3e35dbeaf32ddaf16975f28",
+  "input_sha256": "f275eac8d9ef7ebf6aae219772bdb08a3629ae1ab34fc85560895c19d57139bc",
+  "attempt": 1
+}

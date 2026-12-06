@@ -1,0 +1,17 @@
+{
+  "pair_id": "40600000000000000000000000000010/resnet18/aa/nvrtc_fused/1",
+  "spec_sha256": "67d2416b73d970f8a2b266dfb70e828ab98b1f61f641303aa5e95249c6f48639",
+  "config_sha256": "0805ee15463d511f59bc67128f18fd872fdfdb36b3e35dbeaf32ddaf16975f28",
+  "input_sha256": "f275eac8d9ef7ebf6aae219772bdb08a3629ae1ab34fc85560895c19d57139bc",
+  "attempt": 1,
+  "artifacts": [
+    {
+      "file": "attempts/000001/1-nvrtc_fused.json",
+      "sha256": "c3fb7279a17f2afee12f0fd5a2b8c540f2b20e6f370dbed6ebdfda8ae801ac4d"
+    },
+    {
+      "file": "attempts/000001/2-nvrtc_fused.json",
+      "sha256": "562a1c500d92b0eb788b6e5d203075af0e5fc4a70b21c597d3d395228e1cebd7"
+    }
+  ]
+}

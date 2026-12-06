@@ -1,0 +1,12 @@
+{
+  "operator": "softmax",
+  "shape": [
+    1,
+    1000
+  ],
+  "dtype": "float32",
+  "warmup": 20,
+  "samples": 50,
+  "seed": 42,
+  "input_file": "logits.json"
+}

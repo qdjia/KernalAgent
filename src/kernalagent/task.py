@@ -11,8 +11,9 @@ from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.graph import END, START, StateGraph
 
-from .decision import CallJournal, DecisionContext, INCONCLUSIVE, NextAction, decide, recommendations, rule_policy
+from .decision import CallJournal, DecisionContext, INCONCLUSIVE, NextAction, call_metrics, decide, recommendations, rule_policy
 from .experiment import load_object, save_result
+from .facts import fact_table
 from .model_api import ChatBackend, model_settings
 from .pair import PairSpec, execution_lock, measure_pair, read_completed_pair, spec_document
 from .rounds import (
@@ -48,6 +49,31 @@ def benchmark_action(spec: PairSpec, output: Path, rationale: str, evidence: lis
         "action_id": spec.pair_id, "kind": "benchmark_pair", "parameters": spec_document(spec, output),
         "rationale": rationale, "evidence": evidence,
     }
+
+
+def decision_actions(plan, output, assessments, evidence, remaining):
+    followups = []
+    for scenario in plan["scenarios"]:
+        for baseline, assessment in assessments[scenario["name"]].items():
+            if assessment["verdict"] != INCONCLUSIVE:
+                continue
+            spec = make_pair_spec(plan, scenario, "ab", baseline, assessment["rounds"] + 1)
+            references = [ref for ref in evidence if ref.startswith(f"{scenario['name']}/")]
+            followups.append(benchmark_action(spec, output, "现有 A/B 结论不明确，追加一轮交替顺序的对照。", references))
+    eligible = sorted(followups, key=lambda action: action["parameters"]["round_number"]) if remaining else []
+    reason = "early_uncertainty" if eligible else ("budget_exhausted" if followups else "evidence_sufficient")
+    eligible.append({
+        "action_id": f"{plan['run_id']}/finish", "kind": "finish", "parameters": {"stop_reason": reason},
+        "rationale": {"early_uncertainty": "保留不确定结论并停止。", "budget_exhausted": "配对预算已耗尽。",
+                      "evidence_sufficient": "各对照组已达到现有判定规则的证据要求。"}[reason],
+        "evidence": evidence,
+    })
+    return eligible
+
+
+def summarize_assessments(measurements, candidate):
+    return {scene["name"]: {name: {**row, "candidate": candidate, "rounds": len(scene["ab"][name])}
+                            for name, row in scene["comparisons"].items()} for scene in measurements}
 
 
 def task_path(root: Path, run_id: str) -> Path:
@@ -183,25 +209,15 @@ class TaskRunner:
             eligible = [initial]
         else:
             evidence = [reference["completion"] for reference in verified.values()]
-            followups = []
-            for scenario in plan["scenarios"]:
-                comparisons = state["assessments"][scenario["name"]]
-                for baseline, assessment in comparisons.items():
-                    if assessment["verdict"] != INCONCLUSIVE:
-                        continue
-                    spec = make_pair_spec(plan, scenario, "ab", baseline, assessment["rounds"] + 1)
-                    references = [ref for ref in evidence if ref.startswith(f"{scenario['name']}/")]
-                    followups.append(benchmark_action(spec, output, "现有 A/B 结论不明确，追加一轮交替顺序的对照。", references))
-            eligible = sorted(followups, key=lambda action: action["parameters"]["round_number"]) if remaining else []
-            reason = "early_uncertainty" if eligible else ("budget_exhausted" if followups else "evidence_sufficient")
-            eligible.append({
-                "action_id": f"{state['run_id']}/finish", "kind": "finish", "parameters": {"stop_reason": reason},
-                "rationale": {"early_uncertainty": "保留不确定结论并停止。", "budget_exhausted": "配对预算已耗尽。",
-                              "evidence_sufficient": "各对照组已达到现有判定规则的证据要求。"}[reason],
-                "evidence": evidence,
-            })
-        context = DecisionContext(state["goal"], remaining, deepcopy(state["assessments"]),
-                                  tuple(deepcopy(eligible)), deepcopy(state.get("evidence", {})))
+            eligible = decision_actions(plan, output, state["assessments"], evidence, remaining)
+        assessments = deepcopy(state["assessments"])
+        for group in assessments.values():
+            for row in group.values():
+                row.setdefault("candidate", plan["candidate"])
+        evidence_index = state.get("evidence") or (self.evidence_index(self.measurements(state, plan, output), output)
+                                                  if assessments else {})
+        context = DecisionContext(state["goal"], remaining, assessments,
+                                  tuple(deepcopy(eligible)), deepcopy(evidence_index))
         turn = len(state["decisions"]) + 1
         action, audit = decide(context, state.get("model_settings") or model_settings(), self.backend,
                                CallJournal(self.database, state["run_id"]), turn,
@@ -259,13 +275,7 @@ class TaskRunner:
         if len(state["verified"]) < len(state["initial_actions"]):
             return {}
         measurements = self.measurements(state, plan, output)
-        assessments = {
-            scene["name"]: {
-                name: {**comparison, "rounds": len(scene["ab"][name])}
-                for name, comparison in scene["comparisons"].items()
-            }
-            for scene in measurements
-        }
+        assessments = summarize_assessments(measurements, plan["candidate"])
         verdicts = {item["verdict"] for scene in assessments.values() for item in scene.values()}
         verdict = INCONCLUSIVE if INCONCLUSIVE in verdicts else (
             next(iter(verdicts)) if len(verdicts) == 1 else "各场景或对照组的结论不同"
@@ -299,6 +309,7 @@ class TaskRunner:
         withheld = audit[-1]["withheld"] if audit else []
         verdict = INCONCLUSIVE if withheld else state["verdict"]
         evidence = state.get("evidence") or self.evidence_index(measures, output)
+        final_facts = fact_table(summarize_assessments(measures, plan["candidate"]), evidence, state["budget"] - state["used_budget"])
         conclusions = recommendations(state["assessments"], evidence, withheld)
         for scene in measures:
             for baseline, comparison in scene["comparisons"].items():
@@ -306,13 +317,8 @@ class TaskRunner:
                 comparison["verdict"] = conclusions[scene["name"]][baseline]["verdict"]
         calls = [call for decision in audit for call in decision["calls"]]
         metrics = {
-            "model_calls": sum(call["attempted"] for call in calls),
-            "model_ms": sum(call["elapsed_ms"] or 0 for call in calls if call["attempted"]),
-            "model_durations_unknown": sum(call["attempted"] and call["elapsed_ms"] is None for call in calls),
-            "fallbacks": {reason: sum(call.get("reason") == reason for call in calls)
-                          for reason in sorted({call["reason"] for call in calls if "reason" in call})},
-            "tokens": {key: sum(call["usage"].get(key, 0) for call in calls)
-                       for key in sorted({key for call in calls for key in call["usage"]})},
+            **call_metrics(calls),
+            "roles": {role: call_metrics([call for call in calls if call["role"] == role]) for role in ("planner", "reviewer")},
             "extra_pairs": state["used_budget"] - len(state["initial_actions"]),
             "timed_gpu_ms": sum(run["timed_gpu_ms"] for scene in measures for phase in ("aa", "ab")
                                 for pairs in scene[phase].values() for pair in pairs for run in pair["runs"]),
@@ -320,7 +326,7 @@ class TaskRunner:
         }
         save_result(output / "decisions.json", {
             "run_id": state["run_id"], "source": state["source"], "decisions": state["decisions"],
-            "audit": audit, "models": state.get("model_settings", {}), "recommendations": conclusions,
+            "audit": audit, "models": state.get("model_settings", {}), "recommendations": conclusions, "facts": final_facts,
         })
         write_experiment_outputs(plan, measures, output, intro=[
             f"任务目标为 {state['goal']}。", f"数据来源为{source} (`{state['source']}`)。",

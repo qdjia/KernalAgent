@@ -5,7 +5,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-MODES = ("rules", "planner", "planner+reviewer")
+MODES = ("rules", "planner", "planner+reviewer", "adaptive")
 
 
 class ModelFailure(RuntimeError):
@@ -47,19 +47,16 @@ class NoRedirect(HTTPRedirectHandler):
 
 
 def decision_schema(role: str, payload: dict) -> dict:
-    allowed = [item["action_id"] for item in payload["legal_actions"]
-               if role == "planner" or item["kind"] == "benchmark_pair"]
+    allowed = [item for item in payload["legal_actions"] if item["claims"]]
     fields = {
-        "action_id": {"type": "string", "enum": allowed},
-        "evidence": {"type": "array", "items": {"type": "string", "enum": list(payload["evidence"])},
-                     "minItems": 1, "maxItems": 4},
-        "rationale": {"type": "string", "maxLength": 320},
+        "action_id": {"type": "string", "enum": [item["action_id"] for item in allowed]},
+        "reason_code": {"type": "string", "enum": sorted({claim["reason_code"] for item in allowed for claim in item["claims"]})},
+        "fact_ids": {"type": "array", "items": {"type": "string", "enum": list(payload["facts"])},
+                     "minItems": 1, "maxItems": 5},
     }
     if role == "reviewer":
-        fields["action_id"] = {"type": ["string", "null"], "enum": [*allowed, None]}
         fields = {
             "verdict": {"type": "string", "enum": ["accept", "request_more_evidence", "insufficient_evidence"]},
-            "scenario": {"type": "string", "enum": list(payload["assessments"])},
             **fields,
         }
     return {"type": "json_schema", "json_schema": {"name": f"{role}_decision", "strict": True, "schema": {

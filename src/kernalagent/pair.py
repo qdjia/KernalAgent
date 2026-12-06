@@ -64,7 +64,7 @@ class PairSpec:
         config, order = document["config"], document["order"]
         if not isinstance(config, str) or not config or not isinstance(order, list):
             raise ValueError(f"{path}: pair spec requires a config path and an implementation order array")
-        return cls(**{**document, "config": (path.parent / config).resolve(), "order": tuple(order)})
+        return cls(**{**document, "config": (path.parent / config.replace("\\", "/")).resolve(), "order": tuple(order)})
 
     def validate(self) -> dict:
         for name in (self.run_id, self.scenario, self.comparison):
@@ -134,6 +134,12 @@ def pair_directory(spec: PairSpec, run_directory: Path) -> Path:
     return run_directory.resolve() / spec.scenario / spec.phase / spec.comparison / str(spec.round_number)
 
 
+def check_output_path(path: Path) -> None:
+    # Leave room for atomic temporary filenames on Windows hosts using the classic path limit.
+    if os.name == "nt" and len(os.path.abspath(path).encode("utf-16-le")) // 2 > 235:
+        raise ValueError(f"Windows output path is too long: {path}. Use a short root such as D:\\ka or results/k.")
+
+
 def spec_document(spec: PairSpec, directory: Path) -> dict:
     try:
         config_path = os.path.relpath(spec.config, directory)
@@ -147,6 +153,16 @@ def pair_identity(spec: PairSpec, document: dict) -> dict:
         "pair_id": spec.pair_id, "spec_sha256": fingerprint(document),
         "config_sha256": spec.config_sha256, "input_sha256": spec.input_sha256,
     }
+
+
+def saved_spec(path: Path, expected: dict) -> dict:
+    document = load_object(path)
+    config = document.get("config")
+    if not isinstance(config, str) or {**document, "config": config.replace("\\", "/")} != {
+        **expected, "config": expected["config"].replace("\\", "/"),
+    }:
+        raise ValueError(f"{path}: saved pair spec differs. Start in a new run directory")
+    return document
 
 
 def read_commit(path: Path, spec: PairSpec, config: dict, identity: dict, record: dict) -> dict:
@@ -164,9 +180,7 @@ def read_completed_pair(spec: PairSpec, run_directory: Path) -> dict:
     """Verify existing evidence without executing a benchmark or repairing an attempt."""
     config = spec.validate()
     directory = pair_directory(spec, run_directory)
-    document = spec_document(spec, directory)
-    if load_object(directory / "spec.json") != document:
-        raise ValueError(f"{directory}: saved pair spec differs")
+    document = saved_spec(directory / "spec.json", spec_document(spec, directory))
     completion = directory / "complete.json"
     return read_commit(completion, spec, config, pair_identity(spec, document), load_object(completion))
 
@@ -176,6 +190,7 @@ def measure_pair(spec: PairSpec, run_directory: Path, *, benchmark=bench, expect
     config = spec.validate()
     run_directory = run_directory.resolve()
     directory = pair_directory(spec, run_directory)
+    check_output_path(directory / "attempts" / "000001" / f"2-{max(spec.order, key=len)}.json")
     with execution_lock(directory / "pair.lock"):
         plan_path = run_directory / "plan.json"
         if plan_path.is_file() and load_object(plan_path).get("run_id") != spec.run_id:
@@ -183,8 +198,7 @@ def measure_pair(spec: PairSpec, run_directory: Path, *, benchmark=bench, expect
         document = spec_document(spec, directory)
         spec_path = directory / "spec.json"
         if spec_path.exists():
-            if load_object(spec_path) != document:
-                raise ValueError(f"{spec_path}: saved pair spec differs. Start in a new run directory")
+            document = saved_spec(spec_path, document)
         else:
             save_result(spec_path, document)
         return _execute_pair(spec, config, directory, pair_identity(spec, document), benchmark, expected_conditions)

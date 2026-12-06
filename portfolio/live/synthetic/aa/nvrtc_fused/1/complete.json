@@ -1,0 +1,17 @@
+{
+  "pair_id": "40600000000000000000000000000012/synthetic/aa/nvrtc_fused/1",
+  "spec_sha256": "169cb19f004347101375e2c9393692f495a9fbddcff6c283b51cebe7985ff482",
+  "config_sha256": "3c7a2da4117aa4e7f8c773faa297674177bc5b95f3136237bc182e47602a12e1",
+  "input_sha256": null,
+  "attempt": 1,
+  "artifacts": [
+    {
+      "file": "attempts/000001/1-nvrtc_fused.json",
+      "sha256": "336bdf5cc56025e2c58a9fd40184aea982e0157a2c06d80d1dba53cfdcb03381"
+    },
+    {
+      "file": "attempts/000001/2-nvrtc_fused.json",
+      "sha256": "12349ad0e9374e04b7be7722acb576a9bbaea220c866c0f52be6dc423a3fcaf9"
+    }
+  ]
+}

@@ -327,7 +327,7 @@ def save_plan(plan: dict, output: Path) -> None:
             path = os.path.relpath(scenario["config"], output)
         except ValueError:
             path = str(scenario["config"])
-        scenarios.append({**scenario, "config": path})
+        scenarios.append({**scenario, "config": Path(path).as_posix()})
     document = {**plan, "scenarios": scenarios}
     save_result(output / "plan.json", {**document, "plan_sha256": fingerprint(document)})
 

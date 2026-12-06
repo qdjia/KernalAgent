@@ -7,27 +7,22 @@ import sys
 from collections import Counter
 from pathlib import Path
 from statistics import mean
+from time import perf_counter
 
-from .decision import INCONCLUSIVE, CallJournal
+from .decision import INCONCLUSIVE, CallJournal, DecisionContext, call_metrics, decide, recommendations
 from .experiment import BLOCK_TIMING_METHOD, TIMING_METHOD, load_object, save_result, save_text
 from .model_api import MODES, ModelReply, model_settings
-from .pair import measure_pair
-from .rounds import evaluate
-from .task import TaskRunner
+from .pair import check_output_path, measure_pair, read_completed_pair
+from .rounds import evaluate, initial_pairs, read_saved_plan, summarize_scenario
+from .task import TaskRunner, decision_actions, summarize_assessments
 
 BASELINE = "torch_builtin"
-GOAL = "Prioritize latency for deployed ResNet-18 logits if just one extra pair can be run."
 RUN_ID = "e" * 32
-CASES = {
-    "sufficient": {"deltas": ((8, 9), (8, 9)), "expected": ("finish",), "extra": 1},
-    "near_noise": {"expected": ("resnet18", "finish"), "extra": 1},
-    "conflict": {"deltas": ((8, 9), (-8, -9)), "expected": ("finish",), "extra": 1},
-    "review_redirect": {"expected": ("resnet18",), "extra": 1},
-    "budget_exhausted": {"expected": ("finish",), "extra": 0},
-    "illegal_action": {"expected": ("synthetic",), "extra": 1},
-    "api_timeout": {"expected": ("synthetic",), "extra": 1},
-    "interrupted": {"expected": ("synthetic", "resnet18"), "extra": 1},
-}
+EXAMPLES = Path(__file__).resolve().parents[2] / "examples"
+
+
+def load_cases():
+    return load_object(EXAMPLES / "decision-cases.json")
 
 
 class FixtureBackend:
@@ -44,28 +39,27 @@ class FixtureBackend:
                 raise TimeoutError
             scene = "synthetic" if self.case == "review_redirect" else "resnet18"
             action = by_scene.get(scene) or choices[-1]
-            evidence = [ref for ref, item in payload["evidence"].items() if item["scenario"] == scene]
             result = {"action_id": "unknown/pair" if self.case == "illegal_action" else action["action_id"],
-                      "rationale": "fixture proposal for the target scenario", "evidence": evidence[:2]}
+                      **action["claims"][0]}
+            if self.case == "invalid_reference":
+                result["fact_ids"] = ["unknown/fact"]
         else:
-            scene = "synthetic" if self.case == "conflict" else "resnet18"
-            requested = self.case == "review_redirect" and scene in by_scene
-            result = {
-                "verdict": "request_more_evidence" if requested else ("insufficient_evidence" if self.case == "conflict" else "accept"),
-                "scenario": scene, "rationale": "fixture review of the selected evidence",
-                "evidence": [ref for ref, item in payload["evidence"].items() if item["scenario"] == scene][:2],
-                "action_id": by_scene[scene]["action_id"] if requested else None,
-            }
+            requested = self.case == "review_redirect" and "resnet18" in by_scene
+            action = by_scene["resnet18"] if requested else next(item for item in choices
+                                                                 if item["action_id"] == payload["proposed_action"])
+            result = {"verdict": "request_more_evidence" if requested else "accept", "action_id": action["action_id"],
+                      **action["claims"][0]}
         return ModelReply(json.dumps(result), {})
 
 
-def fixture_delta(case, scene, number):
-    deltas = CASES[case].get("deltas", ((1, 5, 8), (1, 5, 8)))
+def fixture_delta(label, scene, number):
+    deltas = label.get("deltas", ((1, 5, 8), (1, 5, 8)))
     return deltas[int(scene == "resnet18")][number - 1] / 1000
 
 
 def fixture_runner(case: str, root: Path, *, crash=False) -> TaskRunner:
     root = root.resolve()
+    label = load_cases()["fixtures"][case]
 
     def run(spec, output, **kwargs):
         case_config = spec.validate()
@@ -76,7 +70,7 @@ def fixture_runner(case: str, root: Path, *, crash=False) -> TaskRunner:
             with (root / "benchmarks.jsonl").open("a", encoding="utf-8") as log:
                 log.write(json.dumps([spec.pair_id, pair_execution["slot"], implementation]) + "\n")
             value = 0.010 + 0.002 * (pair_execution["slot"] - 1) if spec.phase == "aa" else (
-                0.012 if implementation == BASELINE else 0.012 - fixture_delta(case, spec.scenario, spec.round_number)
+                0.012 if implementation == BASELINE else 0.012 - fixture_delta(label, spec.scenario, spec.round_number)
             )
             conditions = {
                 "operator": operator, "axis": -1, "config": case_config, "input_generation": "test_fixture",
@@ -106,12 +100,14 @@ def fixture_runner(case: str, root: Path, *, crash=False) -> TaskRunner:
 
 
 def start_case(case, mode, root, plan, *, crash=False):
+    corpus = load_cases()
     settings = model_settings(mode, "https://fixture.invalid/v1", "fixture-planner", "fixture-reviewer", timeout=1)
     runner = fixture_runner(case, root, crash=crash)
-    return runner.start(plan, GOAL, 12 + CASES[case]["extra"], run_id=RUN_ID, settings=settings)
+    return runner.start(plan, corpus["goal"], 12 + corpus["fixtures"][case]["extra"], run_id=RUN_ID, settings=settings)
 
 
 def replay_case(case: str, mode: str, root: Path, plan: Path) -> dict:
+    label = load_cases()["fixtures"][case]
     if case == "interrupted":
         command = [sys.executable, "-m", "kernalagent.evaluation", case, mode, str(root), str(plan)]
         completed = subprocess.run(command, timeout=90)
@@ -151,7 +147,7 @@ def replay_case(case: str, mode: str, root: Path, plan: Path) -> dict:
                     expected.extend([[pair_id, i, name] for i, name in enumerate(order, 1)])
     if selected["kind"] == "benchmark_pair":
         spec = selected["parameters"]
-        assert CASES[case]["extra"] and primary in ("synthetic", "resnet18")
+        assert label["extra"] and primary in ("synthetic", "resnet18")
         assert spec["round_number"] == 3 and spec["phase"] == "ab" and spec["comparison"] == BASELINE
         assert spec["order"] == [BASELINE, "nvrtc_fused"] and spec["block_size"] == (1 if primary == "synthetic" else 64)
         expected.extend([[selected["action_id"], i, name] for i, name in enumerate(spec["order"], 1)])
@@ -165,32 +161,86 @@ def replay_case(case: str, mode: str, root: Path, plan: Path) -> dict:
     metrics = summary["task"]["metrics"]
     double_budget = summary["task"]["used_budget"] - len(pairs)
     assert double_budget == 0
-    if mode != "rules" and case in {"api_timeout", "illegal_action"}:
-        assert metrics["fallbacks"].get("timeout" if case == "api_timeout" else "invalid_output") == 1
+    injected = {"api_timeout": "timeout", "illegal_action": "invalid_output", "invalid_reference": "invalid_facts"}
+    if mode != "rules" and case in injected:
+        assert metrics["fallbacks"].get(injected[case]) == 1
     valid_evidence = {pair["completion"] for pair in pairs}
     cited, false_speedups = 0, 0
     for scene, group in summary["task"]["recommendations"].items():
         for conclusion in group.values():
             cited += bool(conclusion["evidence"]) and set(conclusion["evidence"]) <= valid_evidence
             count = len(next(item for item in summary["scenarios"] if item["name"] == scene)["ab"][BASELINE])
-            numeric = evaluate([fixture_delta(case, scene, number) for number in range(1, count + 1)], 0.004)
+            numeric = evaluate([fixture_delta(label, scene, number) for number in range(1, count + 1)], 0.004)
             false_speedups += conclusion["verdict"] == "候选更快" and numeric != "候选更快"
-    return {"case": case, "mode": mode, "expected": list(CASES[case]["expected"]), "selected": primary,
-            "action_matches": int(primary in CASES[case]["expected"]), "legal_action": 1, "cited_conclusions": cited,
+    return {"case": case, "mode": mode, "expected": label["expected"], "label": label["label"], "selected": primary,
+            "action_matches": int(primary in label["expected"]), "legal_action": 1, "cited_conclusions": cited,
             "false_speedups": false_speedups, "duplicate_benchmarks": duplicate_benchmarks,
             "duplicate_pairs": duplicate_pairs, "duplicate_budget": double_budget,
             "budget": summary["task"]["budget"], "resumed_pair": pending, **metrics,
-            "report": f"{mode}/{case}/{RUN_ID}/report.md"}
+            "report": f"{root.parent.name}/{root.name}/{RUN_ID}/report.md"}
 
 
 def evaluate_modes(output: Path) -> Path:
     output = output.resolve()
+    corpus = load_cases()
+    check_output_path(output / "m0" / "c0" / RUN_ID / "synthetic/aa/torch_builtin/1/attempts/000001/2-torch_builtin.json")
     output.mkdir(parents=True, exist_ok=False)
-    plan = Path("examples/softmax-portfolio.json").resolve()
-    results = [replay_case(case, mode, output / mode / case, plan) for mode in MODES for case in CASES]
-    lines = ["# 双 Agent 离线回放", "", "同一批用例和配对预算。模型为 `fixture-planner` 和 `fixture-reviewer` 测试替身。"
-             "事件时间来自合成计时样本，CUDA 执行次数为零。耗时列中的进程重启耗时计入端到端。", "",
-             "| 模式 | 合法 | 符合预期 | 误报加速 | 有证据结论 | 模型调用/任务 | 额外配对 | 模型耗时 ms | 回放事件 ms | 端到端 ms/任务 | 超时/非法回退 | 重复配对/扣减 |",
+    plan = EXAMPLES / "softmax-portfolio.json"
+    results = [replay_case(case, mode, output / f"m{m}" / f"c{i}", plan)
+               for m, mode in enumerate(MODES) for i, case in enumerate(corpus["fixtures"])]
+    return export_comparison(output, results, {"model": "test_double", "measurements": "test_fixture"}, corpus,
+                             "脚本化模型和计时样本。CUDA 执行次数为零，进程重启计入端到端耗时。")
+
+
+def frozen_cases(output: Path, source: Path, settings: dict) -> Path:
+    """Run every mode on the same verified initial CUDA pairs, without submitting work."""
+    from .model_api import ChatBackend
+
+    output, source = output.resolve(), source.resolve()
+    plan, digest = read_saved_plan(source / "plan.json")
+    measurements = [summarize_scenario(plan, scenario, [(spec, read_completed_pair(spec, source))
+                                                        for spec in initial_pairs(plan, scenario)])
+                    for scenario in plan["scenarios"]]
+    evidence = TaskRunner.evidence_index(measurements, source)
+    assessments = summarize_assessments(measurements, plan["candidate"])
+    corpus = load_cases()
+    check_output_path(output / "evaluation.sqlite3")
+    output.mkdir(parents=True, exist_ok=False)
+    results = []
+    for mode in MODES:
+        for case, label in corpus["frozen"].items():
+            start = perf_counter()
+            remaining = label["remaining"]
+            allowed = decision_actions(plan, source, assessments, list(evidence), remaining)
+            context = DecisionContext(corpus["goal"], remaining, assessments, tuple(allowed), evidence)
+            journal = CallJournal(output / "evaluation.sqlite3", f"{mode}:{case}")
+            action, audit = decide(context, {**settings, "mode": mode}, ChatBackend(), journal, 1)
+            selected = action["parameters"].get("scenario", "finish")
+            conclusions = recommendations(assessments, evidence, audit["withheld"])
+            false_speedups = sum(row["verdict"] == "候选更快" and assessments[scene][baseline]["verdict"] != "候选更快"
+                                 for scene, group in conclusions.items() for baseline, row in group.items())
+            cited = sum(bool(row["evidence"]) and set(row["evidence"]) <= set(evidence)
+                        for group in conclusions.values() for row in group.values())
+            row = {"case": case, "mode": mode, "expected": label["expected"], "label": label["label"],
+                   "selected": selected, "action_matches": int(selected in label["expected"]), "legal_action": 1,
+                   "false_speedups": false_speedups, "cited_conclusions": cited,
+                   "extra_pairs": 0, "proposed_pairs": int(action["kind"] == "benchmark_pair"),
+                   "timed_gpu_ms": 0, "duplicate_benchmarks": 0, "duplicate_pairs": 0, "duplicate_budget": 0,
+                   "remaining_budget": remaining, **call_metrics(audit["calls"]),
+                   "roles": {role: call_metrics([c for c in audit["calls"] if c["role"] == role])
+                             for role in ("planner", "reviewer")}, "wall_ms": (perf_counter() - start) * 1000,
+                   "action": action, "audit": audit, "conclusions": conclusions}
+            results.append(row)
+    return export_comparison(output, results, {"model": "real_api", "measurements": "frozen_cuda",
+                                               "run_id": plan["run_id"], "plan_sha256": digest,
+                                               "planner_model": settings["planner_model"],
+                                               "reviewer_model": settings["reviewer_model"]}, corpus,
+                             "真实模型读取同一批已验证的 CUDA 产物。仅执行决策，补测建议未提交 GPU。")
+
+
+def export_comparison(output, results, sources, corpus, description):
+    lines = ["# 四种决策策略评估", "", description, "",
+             "| 模式 | 合法／任务 | 命中／任务 | 误报加速 | 有证据结论 | 无效引用 | 调用 | token | 额外配对（建议） | 模型 ms | 端到端 ms/任务 | 重复配对／扣减 |",
              "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
     totals = {}
     for mode in MODES:
@@ -200,21 +250,26 @@ def evaluate_modes(output: Path) -> Path:
             "model_ms", "timed_gpu_ms", "duplicate_benchmarks", "duplicate_pairs", "duplicate_budget",
         )}
         total["wall_mean_ms"] = mean(row["wall_ms"] for row in group)
-        for error in ("timeout", "invalid_output"):
+        total["tasks"] = len(group)
+        total["proposed_pairs"] = sum(row.get("proposed_pairs", row["extra_pairs"]) for row in group)
+        total["tokens"] = sum(row["tokens"].get("total_tokens", 0) for row in group)
+        for error in ("timeout", "invalid_output", "invalid_facts"):
             total[error] = sum(row["fallbacks"].get(error, 0) for row in group)
         totals[mode] = total
-        lines.append(f"| `{mode}` | {total['legal_action']} | {total['action_matches']} | {total['false_speedups']} | "
-                     f"{total['cited_conclusions']} | {total['model_calls']/len(group):.2f} | {total['extra_pairs']} | "
-                     f"{total['model_ms']:.2f} | {total['timed_gpu_ms']:.2f} | {total['wall_mean_ms']:.2f} | "
-                     f"{total['timeout']}/{total['invalid_output']} | {total['duplicate_pairs']}/{total['duplicate_budget']} |")
+        n = len(group)
+        lines.append(f"| `{mode}` | {total['legal_action']}/{n} | {total['action_matches']}/{n} | {total['false_speedups']} | "
+                     f"{total['cited_conclusions']} | {total['invalid_facts']} | {total['model_calls']} | {total['tokens']} | "
+                     f"{total['extra_pairs']}（{total['proposed_pairs']}） | {total['model_ms']:.2f} | {total['wall_mean_ms']:.2f} | "
+                     f"{total['duplicate_pairs']}/{total['duplicate_budget']} |")
     lines.extend(["", "## 未命中与回退用例", ""])
     for row in results:
         if not row["action_matches"] or row["fallbacks"]:
+            link = f" [运行报告]({row['report']})" if "report" in row else ""
             lines.append(f"- `{row['mode']}` 的 `{row['case']}` 选择 `{row['selected']}`，预期集合为 `{row['expected']}`，"
-                         f"回退记录为 `{row['fallbacks']}`。 [运行报告]({row['report']})")
+                         f"回退记录为 `{row['fallbacks']}`。{link}")
     lines.extend(["", "[完整 JSON 及逐用例记录](evaluation.json)"])
-    save_result(output / "evaluation.json", {"sources": {"model": "test_double", "measurements": "test_fixture"},
-                "totals": totals, "cases": results})
+    save_result(output / "evaluation.json", {"sources": sources, "corpus_version": corpus["version"],
+                "goal": corpus["goal"], "totals": totals, "cases": results})
     report = output / "report.md"
     save_text(report, "\n".join(lines) + "\n")
     return report

@@ -1,0 +1,514 @@
+{
+  "run_id": "40600000000000000000000000000010",
+  "source": "local_gpu",
+  "decisions": [
+    {
+      "action_id": "40600000000000000000000000000010/synthetic/aa/torch_builtin/1",
+      "kind": "benchmark_pair",
+      "parameters": {
+        "run_id": "40600000000000000000000000000010",
+        "scenario": "synthetic",
+        "phase": "aa",
+        "comparison": "torch_builtin",
+        "round_number": 1,
+        "config": "inputs/synthetic/config.json",
+        "config_sha256": "3c7a2da4117aa4e7f8c773faa297674177bc5b95f3136237bc182e47602a12e1",
+        "input_sha256": null,
+        "order": [
+          "torch_builtin",
+          "torch_builtin"
+        ],
+        "block_size": 1
+      },
+      "rationale": "执行封存计划中的初始轮次。",
+      "evidence": []
+    },
+    {
+      "action_id": "40600000000000000000000000000010/synthetic/aa/nvrtc_fused/1",
+      "kind": "benchmark_pair",
+      "parameters": {
+        "run_id": "40600000000000000000000000000010",
+        "scenario": "synthetic",
+        "phase": "aa",
+        "comparison": "nvrtc_fused",
+        "round_number": 1,
+        "config": "inputs/synthetic/config.json",
+        "config_sha256": "3c7a2da4117aa4e7f8c773faa297674177bc5b95f3136237bc182e47602a12e1",
+        "input_sha256": null,
+        "order": [
+          "nvrtc_fused",
+          "nvrtc_fused"
+        ],
+        "block_size": 1
+      },
+      "rationale": "执行封存计划中的初始轮次。",
+      "evidence": []
+    },
+    {
+      "action_id": "40600000000000000000000000000010/synthetic/aa/torch_builtin/2",
+      "kind": "benchmark_pair",
+      "parameters": {
+        "run_id": "40600000000000000000000000000010",
+        "scenario": "synthetic",
+        "phase": "aa",
+        "comparison": "torch_builtin",
+        "round_number": 2,
+        "config": "inputs/synthetic/config.json",
+        "config_sha256": "3c7a2da4117aa4e7f8c773faa297674177bc5b95f3136237bc182e47602a12e1",
+        "input_sha256": null,
+        "order": [
+          "torch_builtin",
+          "torch_builtin"
+        ],
+        "block_size": 1
+      },
+      "rationale": "执行封存计划中的初始轮次。",
+      "evidence": []
+    },
+    {
+      "action_id": "40600000000000000000000000000010/synthetic/aa/nvrtc_fused/2",
+      "kind": "benchmark_pair",
+      "parameters": {
+        "run_id": "40600000000000000000000000000010",
+        "scenario": "synthetic",
+        "phase": "aa",
+        "comparison": "nvrtc_fused",
+        "round_number": 2,
+        "config": "inputs/synthetic/config.json",
+        "config_sha256": "3c7a2da4117aa4e7f8c773faa297674177bc5b95f3136237bc182e47602a12e1",
+        "input_sha256": null,
+        "order": [
+          "nvrtc_fused",
+          "nvrtc_fused"
+        ],
+        "block_size": 1
+      },
+      "rationale": "执行封存计划中的初始轮次。",
+      "evidence": []
+    },
+    {
+      "action_id": "40600000000000000000000000000010/synthetic/ab/torch_builtin/1",
+      "kind": "benchmark_pair",
+      "parameters": {
+        "run_id": "40600000000000000000000000000010",
+        "scenario": "synthetic",
+        "phase": "ab",
+        "comparison": "torch_builtin",
+        "round_number": 1,
+        "config": "inputs/synthetic/config.json",
+        "config_sha256": "3c7a2da4117aa4e7f8c773faa297674177bc5b95f3136237bc182e47602a12e1",
+        "input_sha256": null,
+        "order": [
+          "torch_builtin",
+          "nvrtc_fused"
+        ],
+        "block_size": 1
+      },
+      "rationale": "执行封存计划中的初始轮次。",
+      "evidence": []
+    },
+    {
+      "action_id": "40600000000000000000000000000010/synthetic/ab/torch_builtin/2",
+      "kind": "benchmark_pair",
+      "parameters": {
+        "run_id": "40600000000000000000000000000010",
+        "scenario": "synthetic",
+        "phase": "ab",
+        "comparison": "torch_builtin",
+        "round_number": 2,
+        "config": "inputs/synthetic/config.json",
+        "config_sha256": "3c7a2da4117aa4e7f8c773faa297674177bc5b95f3136237bc182e47602a12e1",
+        "input_sha256": null,
+        "order": [
+          "nvrtc_fused",
+          "torch_builtin"
+        ],
+        "block_size": 1
+      },
+      "rationale": "执行封存计划中的初始轮次。",
+      "evidence": []
+    },
+    {
+      "action_id": "40600000000000000000000000000010/resnet18/aa/torch_builtin/1",
+      "kind": "benchmark_pair",
+      "parameters": {
+        "run_id": "40600000000000000000000000000010",
+        "scenario": "resnet18",
+        "phase": "aa",
+        "comparison": "torch_builtin",
+        "round_number": 1,
+        "config": "inputs/resnet18/config.json",
+        "config_sha256": "0805ee15463d511f59bc67128f18fd872fdfdb36b3e35dbeaf32ddaf16975f28",
+        "input_sha256": "f275eac8d9ef7ebf6aae219772bdb08a3629ae1ab34fc85560895c19d57139bc",
+        "order": [
+          "torch_builtin",
+          "torch_builtin"
+        ],
+        "block_size": 64
+      },
+      "rationale": "执行封存计划中的初始轮次。",
+      "evidence": []
+    },
+    {
+      "action_id": "40600000000000000000000000000010/resnet18/aa/nvrtc_fused/1",
+      "kind": "benchmark_pair",
+      "parameters": {
+        "run_id": "40600000000000000000000000000010",
+        "scenario": "resnet18",
+        "phase": "aa",
+        "comparison": "nvrtc_fused",
+        "round_number": 1,
+        "config": "inputs/resnet18/config.json",
+        "config_sha256": "0805ee15463d511f59bc67128f18fd872fdfdb36b3e35dbeaf32ddaf16975f28",
+        "input_sha256": "f275eac8d9ef7ebf6aae219772bdb08a3629ae1ab34fc85560895c19d57139bc",
+        "order": [
+          "nvrtc_fused",
+          "nvrtc_fused"
+        ],
+        "block_size": 64
+      },
+      "rationale": "执行封存计划中的初始轮次。",
+      "evidence": []
+    },
+    {
+      "action_id": "40600000000000000000000000000010/resnet18/aa/torch_builtin/2",
+      "kind": "benchmark_pair",
+      "parameters": {
+        "run_id": "40600000000000000000000000000010",
+        "scenario": "resnet18",
+        "phase": "aa",
+        "comparison": "torch_builtin",
+        "round_number": 2,
+        "config": "inputs/resnet18/config.json",
+        "config_sha256": "0805ee15463d511f59bc67128f18fd872fdfdb36b3e35dbeaf32ddaf16975f28",
+        "input_sha256": "f275eac8d9ef7ebf6aae219772bdb08a3629ae1ab34fc85560895c19d57139bc",
+        "order": [
+          "torch_builtin",
+          "torch_builtin"
+        ],
+        "block_size": 64
+      },
+      "rationale": "执行封存计划中的初始轮次。",
+      "evidence": []
+    },
+    {
+      "action_id": "40600000000000000000000000000010/resnet18/aa/nvrtc_fused/2",
+      "kind": "benchmark_pair",
+      "parameters": {
+        "run_id": "40600000000000000000000000000010",
+        "scenario": "resnet18",
+        "phase": "aa",
+        "comparison": "nvrtc_fused",
+        "round_number": 2,
+        "config": "inputs/resnet18/config.json",
+        "config_sha256": "0805ee15463d511f59bc67128f18fd872fdfdb36b3e35dbeaf32ddaf16975f28",
+        "input_sha256": "f275eac8d9ef7ebf6aae219772bdb08a3629ae1ab34fc85560895c19d57139bc",
+        "order": [
+          "nvrtc_fused",
+          "nvrtc_fused"
+        ],
+        "block_size": 64
+      },
+      "rationale": "执行封存计划中的初始轮次。",
+      "evidence": []
+    },
+    {
+      "action_id": "40600000000000000000000000000010/resnet18/ab/torch_builtin/1",
+      "kind": "benchmark_pair",
+      "parameters": {
+        "run_id": "40600000000000000000000000000010",
+        "scenario": "resnet18",
+        "phase": "ab",
+        "comparison": "torch_builtin",
+        "round_number": 1,
+        "config": "inputs/resnet18/config.json",
+        "config_sha256": "0805ee15463d511f59bc67128f18fd872fdfdb36b3e35dbeaf32ddaf16975f28",
+        "input_sha256": "f275eac8d9ef7ebf6aae219772bdb08a3629ae1ab34fc85560895c19d57139bc",
+        "order": [
+          "torch_builtin",
+          "nvrtc_fused"
+        ],
+        "block_size": 64
+      },
+      "rationale": "执行封存计划中的初始轮次。",
+      "evidence": []
+    },
+    {
+      "action_id": "40600000000000000000000000000010/resnet18/ab/torch_builtin/2",
+      "kind": "benchmark_pair",
+      "parameters": {
+        "run_id": "40600000000000000000000000000010",
+        "scenario": "resnet18",
+        "phase": "ab",
+        "comparison": "torch_builtin",
+        "round_number": 2,
+        "config": "inputs/resnet18/config.json",
+        "config_sha256": "0805ee15463d511f59bc67128f18fd872fdfdb36b3e35dbeaf32ddaf16975f28",
+        "input_sha256": "f275eac8d9ef7ebf6aae219772bdb08a3629ae1ab34fc85560895c19d57139bc",
+        "order": [
+          "nvrtc_fused",
+          "torch_builtin"
+        ],
+        "block_size": 64
+      },
+      "rationale": "执行封存计划中的初始轮次。",
+      "evidence": []
+    },
+    {
+      "action_id": "40600000000000000000000000000010/resnet18/ab/torch_builtin/3",
+      "kind": "benchmark_pair",
+      "parameters": {
+        "run_id": "40600000000000000000000000000010",
+        "scenario": "resnet18",
+        "phase": "ab",
+        "comparison": "torch_builtin",
+        "round_number": 3,
+        "config": "inputs/resnet18/config.json",
+        "config_sha256": "0805ee15463d511f59bc67128f18fd872fdfdb36b3e35dbeaf32ddaf16975f28",
+        "input_sha256": "f275eac8d9ef7ebf6aae219772bdb08a3629ae1ab34fc85560895c19d57139bc",
+        "order": [
+          "torch_builtin",
+          "nvrtc_fused"
+        ],
+        "block_size": 64
+      },
+      "rationale": "The resnet18 result is statistically uncertain with inconclusive deltas and a median speedup near zero, warranting additional evidence before accepting the proposal. This scenario also has remaining budget.",
+      "evidence": [
+        "resnet18/ab/torch_builtin/1/complete.json",
+        "resnet18/ab/torch_builtin/2/complete.json"
+      ]
+    },
+    {
+      "action_id": "40600000000000000000000000000010/finish",
+      "kind": "finish",
+      "parameters": {
+        "stop_reason": "budget_exhausted"
+      },
+      "rationale": "The proposal requires using ResNet-18 data when results are inconclusive, but the budget is 0 preventing additional rounds.,",
+      "evidence": [
+        "resnet18/ab/torch_builtin/1/complete.json",
+        "resnet18/ab/torch_builtin/2/complete.json",
+        "resnet18/ab/torch_builtin/3/complete.json"
+      ]
+    }
+  ],
+  "audit": [
+    {
+      "turn": 1,
+      "action_id": "40600000000000000000000000000010/synthetic/aa/torch_builtin/1",
+      "decision_source": "rules",
+      "calls": [],
+      "withheld": []
+    },
+    {
+      "turn": 2,
+      "action_id": "40600000000000000000000000000010/synthetic/aa/nvrtc_fused/1",
+      "decision_source": "rules",
+      "calls": [],
+      "withheld": []
+    },
+    {
+      "turn": 3,
+      "action_id": "40600000000000000000000000000010/synthetic/aa/torch_builtin/2",
+      "decision_source": "rules",
+      "calls": [],
+      "withheld": []
+    },
+    {
+      "turn": 4,
+      "action_id": "40600000000000000000000000000010/synthetic/aa/nvrtc_fused/2",
+      "decision_source": "rules",
+      "calls": [],
+      "withheld": []
+    },
+    {
+      "turn": 5,
+      "action_id": "40600000000000000000000000000010/synthetic/ab/torch_builtin/1",
+      "decision_source": "rules",
+      "calls": [],
+      "withheld": []
+    },
+    {
+      "turn": 6,
+      "action_id": "40600000000000000000000000000010/synthetic/ab/torch_builtin/2",
+      "decision_source": "rules",
+      "calls": [],
+      "withheld": []
+    },
+    {
+      "turn": 7,
+      "action_id": "40600000000000000000000000000010/resnet18/aa/torch_builtin/1",
+      "decision_source": "rules",
+      "calls": [],
+      "withheld": []
+    },
+    {
+      "turn": 8,
+      "action_id": "40600000000000000000000000000010/resnet18/aa/nvrtc_fused/1",
+      "decision_source": "rules",
+      "calls": [],
+      "withheld": []
+    },
+    {
+      "turn": 9,
+      "action_id": "40600000000000000000000000000010/resnet18/aa/torch_builtin/2",
+      "decision_source": "rules",
+      "calls": [],
+      "withheld": []
+    },
+    {
+      "turn": 10,
+      "action_id": "40600000000000000000000000000010/resnet18/aa/nvrtc_fused/2",
+      "decision_source": "rules",
+      "calls": [],
+      "withheld": []
+    },
+    {
+      "turn": 11,
+      "action_id": "40600000000000000000000000000010/resnet18/ab/torch_builtin/1",
+      "decision_source": "rules",
+      "calls": [],
+      "withheld": []
+    },
+    {
+      "turn": 12,
+      "action_id": "40600000000000000000000000000010/resnet18/ab/torch_builtin/2",
+      "decision_source": "rules",
+      "calls": [],
+      "withheld": []
+    },
+    {
+      "turn": 13,
+      "action_id": "40600000000000000000000000000010/resnet18/ab/torch_builtin/3",
+      "decision_source": "reviewer",
+      "calls": [
+        {
+          "turn": 13,
+          "role": "planner",
+          "model": "kernalagent-reviewer:1.5b",
+          "source": "real_api",
+          "status": "validated",
+          "attempted": true,
+          "elapsed_ms": 6709.6990999998525,
+          "usage": {
+            "prompt_tokens": 1297,
+            "completion_tokens": 145,
+            "total_tokens": 1442
+          },
+          "output": {
+            "action_id": "40600000000000000000000000000010/finish",
+            "kind": "finish",
+            "parameters": {
+              "stop_reason": "early_uncertainty"
+            },
+            "rationale": "The remaining pair of ResNet-18 logits is inconclusive based on the provided data. The synthetic benchmark pair has a higher median speedup of 1.0076512493759338 compared to the resnet18 benchmark pair, which has a median speedup of 0.9648719858978683. The synthetic benchmark pair also has a lower median delta_ms of 0.",
+            "evidence": [
+              "synthetic/ab/torch_builtin/1/complete.json",
+              "synthetic/ab/torch_builtin/2/complete.json",
+              "resnet18/ab/torch_builtin/1/complete.json",
+              "resnet18/ab/torch_builtin/2/complete.json"
+            ]
+          }
+        },
+        {
+          "turn": 13,
+          "role": "reviewer",
+          "model": "qwen3.5:4b",
+          "source": "real_api",
+          "status": "validated",
+          "attempted": true,
+          "elapsed_ms": 15537.965199997416,
+          "usage": {
+            "prompt_tokens": 1364,
+            "completion_tokens": 93,
+            "total_tokens": 1457
+          },
+          "output": {
+            "verdict": "request_more_evidence",
+            "scenario": "resnet18",
+            "action_id": "40600000000000000000000000000010/resnet18/ab/torch_builtin/3",
+            "evidence": [
+              "resnet18/ab/torch_builtin/1/complete.json",
+              "resnet18/ab/torch_builtin/2/complete.json"
+            ],
+            "rationale": "The resnet18 result is statistically uncertain with inconclusive deltas and a median speedup near zero, warranting additional evidence before accepting the proposal. This scenario also has remaining budget."
+          }
+        }
+      ],
+      "withheld": [],
+      "review_triggers": [
+        "near_noise"
+      ]
+    },
+    {
+      "turn": 14,
+      "action_id": "40600000000000000000000000000010/finish",
+      "decision_source": "reviewer",
+      "calls": [
+        {
+          "turn": 14,
+          "role": "reviewer",
+          "model": "qwen3.5:4b",
+          "source": "real_api",
+          "status": "validated",
+          "attempted": true,
+          "elapsed_ms": 15032.654299997375,
+          "usage": {
+            "prompt_tokens": 1400,
+            "completion_tokens": 80,
+            "total_tokens": 1480
+          },
+          "output": {
+            "verdict": "insufficient_evidence",
+            "scenario": "resnet18",
+            "action_id": null,
+            "evidence": [
+              "resnet18/ab/torch_builtin/1/complete.json",
+              "resnet18/ab/torch_builtin/2/complete.json",
+              "resnet18/ab/torch_builtin/3/complete.json"
+            ],
+            "rationale": "The proposal requires using ResNet-18 data when results are inconclusive, but the budget is 0 preventing additional rounds.,"
+          }
+        }
+      ],
+      "withheld": [
+        "resnet18"
+      ],
+      "review_triggers": [
+        "near_noise"
+      ]
+    }
+  ],
+  "models": {
+    "mode": "planner+reviewer",
+    "timeout": 100.0,
+    "max_tokens": 512,
+    "planner_model": "kernalagent-reviewer:1.5b",
+    "reviewer_model": "qwen3.5:4b",
+    "planner_calls": 1,
+    "reviewer_calls": 2,
+    "reasoning_effort": "none",
+    "json_schema": true
+  },
+  "recommendations": {
+    "synthetic": {
+      "torch_builtin": {
+        "verdict": "当前数据不足以确认收益",
+        "evidence": [
+          "synthetic/ab/torch_builtin/1/complete.json",
+          "synthetic/ab/torch_builtin/2/complete.json"
+        ]
+      }
+    },
+    "resnet18": {
+      "torch_builtin": {
+        "verdict": "当前数据不足以确认收益",
+        "evidence": [
+          "resnet18/ab/torch_builtin/1/complete.json",
+          "resnet18/ab/torch_builtin/2/complete.json",
+          "resnet18/ab/torch_builtin/3/complete.json"
+        ]
+      }
+    }
+  }
+}

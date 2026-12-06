@@ -1,0 +1,17 @@
+{
+  "pair_id": "40600000000000000000000000000012/synthetic/ab/torch_builtin/2",
+  "spec_sha256": "b6bf38902b1cd2113d92165b82bf2c774134de941ef116b05737e4577801c44d",
+  "config_sha256": "3c7a2da4117aa4e7f8c773faa297674177bc5b95f3136237bc182e47602a12e1",
+  "input_sha256": null,
+  "attempt": 1,
+  "artifacts": [
+    {
+      "file": "attempts/000001/1-nvrtc_fused.json",
+      "sha256": "e38a7b6b13e22b398c6da8159807dcb9622c8f5de2a6106f07f38ede526939d9"
+    },
+    {
+      "file": "attempts/000001/2-torch_builtin.json",
+      "sha256": "ca3035ce0ab2c59c87be298dae6b7b3f3319ae37413e49c647516a24e07f1a8c"
+    }
+  ]
+}

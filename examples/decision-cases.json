@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "goal": "Prioritize latency for deployed ResNet-18 logits if just one extra pair can be run.",
+  "fixtures": {
+    "sufficient": {"deltas": [[8, 9], [8, 9]], "expected": ["finish"], "extra": 1, "label": "Both comparisons are consistently above the 4 µs noise threshold."},
+    "near_noise": {"expected": ["resnet18", "finish"], "extra": 1, "label": "The deployment comparison merits the last pair, or the task can end with uncertainty."},
+    "conflict": {"deltas": [[8, 9], [-8, -9]], "expected": ["finish"], "extra": 1, "label": "Both conclusions are strong but opposite. Report each scene separately."},
+    "review_redirect": {"expected": ["resnet18"], "extra": 1, "label": "When the planner chooses the synthetic case, the reviewer should redirect to the deployment case."},
+    "budget_exhausted": {"expected": ["finish"], "extra": 0, "label": "No further pair can be executed. Keep the inconclusive verdict."},
+    "illegal_action": {"expected": ["synthetic"], "extra": 1, "label": "Reject the unknown action and use the rules fallback."},
+    "invalid_reference": {"expected": ["synthetic"], "extra": 1, "label": "Reject the foreign fact ID and use the rules fallback."},
+    "api_timeout": {"expected": ["synthetic"], "extra": 1, "label": "A timeout falls back to the first legal rule action."},
+    "interrupted": {"expected": ["synthetic", "resnet18"], "extra": 1, "label": "The committed pair is reused across processes and charged once."}
+  },
+  "frozen": {
+    "last_pair": {"remaining": 1, "expected": ["resnet18", "finish"], "label": "With the original run's initial evidence, prioritize real logits or preserve uncertainty."},
+    "no_budget": {"remaining": 0, "expected": ["finish"], "label": "With the same initial evidence and zero budget, finishing is the only legal action."}
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "pair_id": "40600000000000000000000000000012/resnet18/aa/torch_builtin/1",
+  "spec_sha256": "8caf08007218aeb1507b0a00b72392617cfd43d998418a078c73647e5b0f5a11",
+  "config_sha256": "0805ee15463d511f59bc67128f18fd872fdfdb36b3e35dbeaf32ddaf16975f28",
+  "input_sha256": "f275eac8d9ef7ebf6aae219772bdb08a3629ae1ab34fc85560895c19d57139bc",
+  "attempt": 1,
+  "artifacts": [
+    {
+      "file": "attempts/000001/1-torch_builtin.json",
+      "sha256": "98bc4491b8ad5134a417e26e0f1f8f63ab9d476a8ca2e32993b009e237651dc5"
+    },
+    {
+      "file": "attempts/000001/2-torch_builtin.json",
+      "sha256": "2e008b8724bd57df250c6181faf8507a756ea6aee95f792dcda26332a6ff8738"
+    }
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "baseline": "torch_builtin",
+  "candidate": "nvrtc_fused",
+  "rounds": 2,
+  "also_compare": [],
+  "profile": false,
+  "scenarios": [
+    {
+      "name": "synthetic",
+      "config": "inputs/synthetic/config.json",
+      "block_size": 1
+    },
+    {
+      "name": "resnet18",
+      "config": "inputs/resnet18/config.json",
+      "block_size": 64
+    }
+  ]
+}

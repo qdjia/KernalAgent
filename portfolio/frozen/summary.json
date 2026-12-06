@@ -1,0 +1,1602 @@
+{
+  "run_id": "40600000000000000000000000000010",
+  "plan": "plan.json",
+  "scenarios": [
+    {
+      "name": "synthetic",
+      "shape": [
+        4096,
+        2048
+      ],
+      "dtype": "float32",
+      "samples": 50,
+      "config": "inputs/synthetic/config.json",
+      "aa": {
+        "torch_builtin": [
+          {
+            "pair_id": "40600000000000000000000000000010/synthetic/aa/torch_builtin/1",
+            "attempt": 1,
+            "order": [
+              "torch_builtin",
+              "torch_builtin"
+            ],
+            "timing_method": "cuda_events_single_call_ms",
+            "calls_per_sample": 1,
+            "conditions": {
+              "operator": "softmax",
+              "axis": -1,
+              "config": {
+                "shape": [
+                  4096,
+                  2048
+                ],
+                "dtype": "float32",
+                "warmup": 20,
+                "samples": 50,
+                "seed": 42
+              },
+              "input_generation": "torch_cpu_randn_float32_then_cast_v1",
+              "accumulation_dtype": "float32",
+              "timing_method": "cuda_events_single_call_ms",
+              "device": {
+                "name": "NVIDIA GeForce RTX 4060 Laptop GPU",
+                "compute_capability": [
+                  8,
+                  9
+                ],
+                "total_memory_bytes": 8585216000,
+                "driver_version": "617.71"
+              },
+              "runtime": {
+                "pytorch": "2.11.0+cu128",
+                "cuda": "12.8",
+                "python": "3.12.16",
+                "os": "Windows-11-10.0.26300-SP0"
+              },
+              "verification": {
+                "reference": "torch_builtin",
+                "rtol": 1e-05,
+                "atol": 1e-07
+              }
+            },
+            "runs": [
+              {
+                "slot": 1,
+                "implementation": "torch_builtin",
+                "file": "synthetic/aa/torch_builtin/1/attempts/000001/1-torch_builtin.json",
+                "sha256": "cf96776f793fd957f79db6a7da50121ab2901433ba2422034e07d1b64bd7aa9b",
+                "median_ms": 0.2969439923763275,
+                "correctness": {
+                  "passed": true,
+                  "max_abs_error": 0.0
+                },
+                "timed_gpu_ms": 15.362304002046585,
+                "initialization": {
+                  "first_call_ms": 1.3441000046441332
+                }
+              },
+              {
+                "slot": 2,
+                "implementation": "torch_builtin",
+                "file": "synthetic/aa/torch_builtin/1/attempts/000001/2-torch_builtin.json",
+                "sha256": "6cadb03f44610a71bf5b2572405ee58bffb6d320fd0ed273a767a8d5e82b4a5b",
+                "median_ms": 0.2969599962234497,
+                "correctness": {
+                  "passed": true,
+                  "max_abs_error": 0.0
+                },
+                "timed_gpu_ms": 15.431327998638153,
+                "initialization": {
+                  "first_call_ms": 0.30589999369112775
+                }
+              }
+            ],
+            "completion": "synthetic/aa/torch_builtin/1/complete.json",
+            "delta_ms": -1.6003847122192383e-05
+          },
+          {
+            "pair_id": "40600000000000000000000000000010/synthetic/aa/torch_builtin/2",
+            "attempt": 1,
+            "order": [
+              "torch_builtin",
+              "torch_builtin"
+            ],
+            "timing_method": "cuda_events_single_call_ms",
+            "calls_per_sample": 1,
+            "conditions": {
+              "operator": "softmax",
+              "axis": -1,
+              "config": {
+                "shape": [
+                  4096,
+                  2048
+                ],
+                "dtype": "float32",
+                "warmup": 20,
+                "samples": 50,
+                "seed": 42
+              },
+              "input_generation": "torch_cpu_randn_float32_then_cast_v1",
+              "accumulation_dtype": "float32",
+              "timing_method": "cuda_events_single_call_ms",
+              "device": {
+                "name": "NVIDIA GeForce RTX 4060 Laptop GPU",
+                "compute_capability": [
+                  8,
+                  9
+                ],
+                "total_memory_bytes": 8585216000,
+                "driver_version": "617.71"
+              },
+              "runtime": {
+                "pytorch": "2.11.0+cu128",
+                "cuda": "12.8",
+                "python": "3.12.16",
+                "os": "Windows-11-10.0.26300-SP0"
+              },
+              "verification": {
+                "reference": "torch_builtin",
+                "rtol": 1e-05,
+                "atol": 1e-07
+              }
+            },
+            "runs": [
+              {
+                "slot": 1,
+                "implementation": "torch_builtin",
+                "file": "synthetic/aa/torch_builtin/2/attempts/000001/1-torch_builtin.json",
+                "sha256": "21cd9a01c7c8555374a28945d3d6334930c494207bd5ceec51587095eaada0d4",
+                "median_ms": 0.2969599962234497,
+                "correctness": {
+                  "passed": true,
+                  "max_abs_error": 0.0
+                },
+                "timed_gpu_ms": 15.387871891260147,
+                "initialization": {
+                  "first_call_ms": 0.3076999928453006
+                }
+              },
+              {
+                "slot": 2,
+                "implementation": "torch_builtin",
+                "file": "synthetic/aa/torch_builtin/2/attempts/000001/2-torch_builtin.json",
+                "sha256": "3e2db3dd12c8a7af5ec7e741934154931a4a0f912bf77cd2ee9edd07ea65686f",
+                "median_ms": 0.2979840040206909,
+                "correctness": {
+                  "passed": true,
+                  "max_abs_error": 0.0
+                },
+                "timed_gpu_ms": 15.353760004043579,
+                "initialization": {
+                  "first_call_ms": 0.3034999972442165
+                }
+              }
+            ],
+            "completion": "synthetic/aa/torch_builtin/2/complete.json",
+            "delta_ms": -0.001024007797241211
+          }
+        ],
+        "nvrtc_fused": [
+          {
+            "pair_id": "40600000000000000000000000000010/synthetic/aa/nvrtc_fused/1",
+            "attempt": 1,
+            "order": [
+              "nvrtc_fused",
+              "nvrtc_fused"
+            ],
+            "timing_method": "cuda_events_single_call_ms",
+            "calls_per_sample": 1,
+            "conditions": {
+              "operator": "softmax",
+              "axis": -1,
+              "config": {
+                "shape": [
+                  4096,
+                  2048
+                ],
+                "dtype": "float32",
+                "warmup": 20,
+                "samples": 50,
+                "seed": 42
+              },
+              "input_generation": "torch_cpu_randn_float32_then_cast_v1",
+              "accumulation_dtype": "float32",
+              "timing_method": "cuda_events_single_call_ms",
+              "device": {
+                "name": "NVIDIA GeForce RTX 4060 Laptop GPU",
+                "compute_capability": [
+                  8,
+                  9
+                ],
+                "total_memory_bytes": 8585216000,
+                "driver_version": "617.71"
+              },
+              "runtime": {
+                "pytorch": "2.11.0+cu128",
+                "cuda": "12.8",
+                "python": "3.12.16",
+                "os": "Windows-11-10.0.26300-SP0"
+              },
+              "verification": {
+                "reference": "torch_builtin",
+                "rtol": 1e-05,
+                "atol": 1e-07
+              }
+            },
+            "runs": [
+              {
+                "slot": 1,
+                "implementation": "nvrtc_fused",
+                "file": "synthetic/aa/nvrtc_fused/1/attempts/000001/1-nvrtc_fused.json",
+                "sha256": "0e7cf37e49c23dbf65298d9f37464bdaa2338d634ca945dac130aee39875f89d",
+                "median_ms": 0.2988319993019104,
+                "correctness": {
+                  "passed": true,
+                  "max_abs_error": 7.450580596923828e-09
+                },
+                "timed_gpu_ms": 15.702368021011353,
+                "initialization": {
+                  "nvrtc_version": "12.8",
+                  "architecture": "sm_89",
+                  "source_sha256": "2efdb5c4154b7c7ae19e3c9d4e8b0504f7e0f217a9ea99c5e671eea0de1afb86",
+                  "compile_options": [
+                    "--gpu-architecture=sm_89",
+                    "--std=c++17",
+                    "-DWIDTH=2048",
+                    "-DTHREADS=128"
+                  ],
+                  "compile_cache_hit": false,
+                  "compile_ms": 106.85950000333833,
+                  "module_init_ms": 0.4545999981928617,
+                  "first_call_ms": 0.4023000001325272
+                }
+              },
+              {
+                "slot": 2,
+                "implementation": "nvrtc_fused",
+                "file": "synthetic/aa/nvrtc_fused/1/attempts/000001/2-nvrtc_fused.json",
+                "sha256": "e796b1f907da4319d22972a3f93d7c5962d09fd6da9530c05fe78c5d5e9c5221",
+                "median_ms": 0.2979840040206909,
+                "correctness": {
+                  "passed": true,
+                  "max_abs_error": 7.450580596923828e-09
+                },
+                "timed_gpu_ms": 15.58681607246399,
+                "initialization": {
+                  "nvrtc_version": "12.8",
+                  "architecture": "sm_89",
+                  "source_sha256": "2efdb5c4154b7c7ae19e3c9d4e8b0504f7e0f217a9ea99c5e671eea0de1afb86",
+                  "compile_options": [
+                    "--gpu-architecture=sm_89",
+                    "--std=c++17",
+                    "-DWIDTH=2048",
+                    "-DTHREADS=128"
+                  ],
+                  "compile_cache_hit": true,
+                  "compile_ms": 0.0,
+                  "module_init_ms": 0.3494000047794543,
+                  "first_call_ms": 0.309199996991083
+                }
+              }
+            ],
+            "completion": "synthetic/aa/nvrtc_fused/1/complete.json",
+            "delta_ms": 0.0008479952812194824
+          },
+          {
+            "pair_id": "40600000000000000000000000000010/synthetic/aa/nvrtc_fused/2",
+            "attempt": 1,
+            "order": [
+              "nvrtc_fused",
+              "nvrtc_fused"
+            ],
+            "timing_method": "cuda_events_single_call_ms",
+            "calls_per_sample": 1,
+            "conditions": {
+              "operator": "softmax",
+              "axis": -1,
+              "config": {
+                "shape": [
+                  4096,
+                  2048
+                ],
+                "dtype": "float32",
+                "warmup": 20,
+                "samples": 50,
+                "seed": 42
+              },
+              "input_generation": "torch_cpu_randn_float32_then_cast_v1",
+              "accumulation_dtype": "float32",
+              "timing_method": "cuda_events_single_call_ms",
+              "device": {
+                "name": "NVIDIA GeForce RTX 4060 Laptop GPU",
+                "compute_capability": [
+                  8,
+                  9
+                ],
+                "total_memory_bytes": 8585216000,
+                "driver_version": "617.71"
+              },
+              "runtime": {
+                "pytorch": "2.11.0+cu128",
+                "cuda": "12.8",
+                "python": "3.12.16",
+                "os": "Windows-11-10.0.26300-SP0"
+              },
+              "verification": {
+                "reference": "torch_builtin",
+                "rtol": 1e-05,
+                "atol": 1e-07
+              }
+            },
+            "runs": [
+              {
+                "slot": 1,
+                "implementation": "nvrtc_fused",
+                "file": "synthetic/aa/nvrtc_fused/2/attempts/000001/1-nvrtc_fused.json",
+                "sha256": "03daacf3ab16cd8fe6cf5a1df0832e48701a6dc362da7b62c95003c383f06728",
+                "median_ms": 0.30078400671482086,
+                "correctness": {
+                  "passed": true,
+                  "max_abs_error": 7.450580596923828e-09
+                },
+                "timed_gpu_ms": 15.74035194516182,
+                "initialization": {
+                  "nvrtc_version": "12.8",
+                  "architecture": "sm_89",
+                  "source_sha256": "2efdb5c4154b7c7ae19e3c9d4e8b0504f7e0f217a9ea99c5e671eea0de1afb86",
+                  "compile_options": [
+                    "--gpu-architecture=sm_89",
+                    "--std=c++17",
+                    "-DWIDTH=2048",
+                    "-DTHREADS=128"
+                  ],
+                  "compile_cache_hit": true,
+                  "compile_ms": 0.0,
+                  "module_init_ms": 0.3130999975837767,
+                  "first_call_ms": 0.30509999487549067
+                }
+              },
+              {
+                "slot": 2,
+                "implementation": "nvrtc_fused",
+                "file": "synthetic/aa/nvrtc_fused/2/attempts/000001/2-nvrtc_fused.json",
+                "sha256": "1110a895e70307410c33ea3093869c525298d1408b593c1a9f53b0418c9aa6c7",
+                "median_ms": 0.29900801181793213,
+                "correctness": {
+                  "passed": true,
+                  "max_abs_error": 7.450580596923828e-09
+                },
+                "timed_gpu_ms": 15.677023947238922,
+                "initialization": {
+                  "nvrtc_version": "12.8",
+                  "architecture": "sm_89",
+                  "source_sha256": "2efdb5c4154b7c7ae19e3c9d4e8b0504f7e0f217a9ea99c5e671eea0de1afb86",
+                  "compile_options": [
+                    "--gpu-architecture=sm_89",
+                    "--std=c++17",
+                    "-DWIDTH=2048",
+                    "-DTHREADS=128"
+                  ],
+                  "compile_cache_hit": true,
+                  "compile_ms": 0.0,
+                  "module_init_ms": 0.2961999998660758,
+                  "first_call_ms": 0.32530000316910446
+                }
+              }
+            ],
+            "completion": "synthetic/aa/nvrtc_fused/2/complete.json",
+            "delta_ms": 0.001775994896888733
+          }
+        ]
+      },
+      "ab": {
+        "torch_builtin": [
+          {
+            "pair_id": "40600000000000000000000000000010/synthetic/ab/torch_builtin/1",
+            "attempt": 1,
+            "order": [
+              "torch_builtin",
+              "nvrtc_fused"
+            ],
+            "timing_method": "cuda_events_single_call_ms",
+            "calls_per_sample": 1,
+            "conditions": {
+              "operator": "softmax",
+              "axis": -1,
+              "config": {
+                "shape": [
+                  4096,
+                  2048
+                ],
+                "dtype": "float32",
+                "warmup": 20,
+                "samples": 50,
+                "seed": 42
+              },
+              "input_generation": "torch_cpu_randn_float32_then_cast_v1",
+              "accumulation_dtype": "float32",
+              "timing_method": "cuda_events_single_call_ms",
+              "device": {
+                "name": "NVIDIA GeForce RTX 4060 Laptop GPU",
+                "compute_capability": [
+                  8,
+                  9
+                ],
+                "total_memory_bytes": 8585216000,
+                "driver_version": "617.71"
+              },
+              "runtime": {
+                "pytorch": "2.11.0+cu128",
+                "cuda": "12.8",
+                "python": "3.12.16",
+                "os": "Windows-11-10.0.26300-SP0"
+              },
+              "verification": {
+                "reference": "torch_builtin",
+                "rtol": 1e-05,
+                "atol": 1e-07
+              }
+            },
+            "runs": [
+              {
+                "slot": 1,
+                "implementation": "torch_builtin",
+                "file": "synthetic/ab/torch_builtin/1/attempts/000001/1-torch_builtin.json",
+                "sha256": "e984b1be98b90389a67ed8d0a7292ae56acdaa7b70683c13a10145b180f00f0d",
+                "median_ms": 0.30510400235652924,
+                "correctness": {
+                  "passed": true,
+                  "max_abs_error": 0.0
+                },
+                "timed_gpu_ms": 15.885663956403732,
+                "initialization": {
+                  "first_call_ms": 0.30390000029001385
+                }
+              },
+              {
+                "slot": 2,
+                "implementation": "nvrtc_fused",
+                "file": "synthetic/ab/torch_builtin/1/attempts/000001/2-nvrtc_fused.json",
+                "sha256": "dbf663ba4b4d3d90f1e8036b18bd32b1d342dd581f048a52d79b369dcf2a558d",
+                "median_ms": 0.29899200797080994,
+                "correctness": {
+                  "passed": true,
+                  "max_abs_error": 7.450580596923828e-09
+                },
+                "timed_gpu_ms": 15.711072117090225,
+                "initialization": {
+                  "nvrtc_version": "12.8",
+                  "architecture": "sm_89",
+                  "source_sha256": "2efdb5c4154b7c7ae19e3c9d4e8b0504f7e0f217a9ea99c5e671eea0de1afb86",
+                  "compile_options": [
+                    "--gpu-architecture=sm_89",
+                    "--std=c++17",
+                    "-DWIDTH=2048",
+                    "-DTHREADS=128"
+                  ],
+                  "compile_cache_hit": true,
+                  "compile_ms": 0.0,
+                  "module_init_ms": 0.3040000010514632,
+                  "first_call_ms": 0.30900000274414197
+                }
+              }
+            ],
+            "completion": "synthetic/ab/torch_builtin/1/complete.json",
+            "delta_ms": 0.006111994385719299,
+            "speedup": 1.0204419991932225
+          },
+          {
+            "pair_id": "40600000000000000000000000000010/synthetic/ab/torch_builtin/2",
+            "attempt": 1,
+            "order": [
+              "nvrtc_fused",
+              "torch_builtin"
+            ],
+            "timing_method": "cuda_events_single_call_ms",
+            "calls_per_sample": 1,
+            "conditions": {
+              "operator": "softmax",
+              "axis": -1,
+              "config": {
+                "shape": [
+                  4096,
+                  2048
+                ],
+                "dtype": "float32",
+                "warmup": 20,
+                "samples": 50,
+                "seed": 42
+              },
+              "input_generation": "torch_cpu_randn_float32_then_cast_v1",
+              "accumulation_dtype": "float32",
+              "timing_method": "cuda_events_single_call_ms",
+              "device": {
+                "name": "NVIDIA GeForce RTX 4060 Laptop GPU",
+                "compute_capability": [
+                  8,
+                  9
+                ],
+                "total_memory_bytes": 8585216000,
+                "driver_version": "617.71"
+              },
+              "runtime": {
+                "pytorch": "2.11.0+cu128",
+                "cuda": "12.8",
+                "python": "3.12.16",
+                "os": "Windows-11-10.0.26300-SP0"
+              },
+              "verification": {
+                "reference": "torch_builtin",
+                "rtol": 1e-05,
+                "atol": 1e-07
+              }
+            },
+            "runs": [
+              {
+                "slot": 1,
+                "implementation": "nvrtc_fused",
+                "file": "synthetic/ab/torch_builtin/2/attempts/000001/1-nvrtc_fused.json",
+                "sha256": "ad8523e1319862082ce6468f865780d7a9a04234e2fdf9b9904b3bfdedd0e1eb",
+                "median_ms": 0.2988640069961548,
+                "correctness": {
+                  "passed": true,
+                  "max_abs_error": 7.450580596923828e-09
+                },
+                "timed_gpu_ms": 15.368512094020844,
+                "initialization": {
+                  "nvrtc_version": "12.8",
+                  "architecture": "sm_89",
+                  "source_sha256": "2efdb5c4154b7c7ae19e3c9d4e8b0504f7e0f217a9ea99c5e671eea0de1afb86",
+                  "compile_options": [
+                    "--gpu-architecture=sm_89",
+                    "--std=c++17",
+                    "-DWIDTH=2048",
+                    "-DTHREADS=128"
+                  ],
+                  "compile_cache_hit": true,
+                  "compile_ms": 0.0,
+                  "module_init_ms": 0.3059999944525771,
+                  "first_call_ms": 0.3178000042680651
+                }
+              },
+              {
+                "slot": 2,
+                "implementation": "torch_builtin",
+                "file": "synthetic/ab/torch_builtin/2/attempts/000001/2-torch_builtin.json",
+                "sha256": "fced10f2c0d30d2385abd2e535771fd3e9b546a60d2368b5e3dcdff77462fdbc",
+                "median_ms": 0.29732799530029297,
+                "correctness": {
+                  "passed": true,
+                  "max_abs_error": 0.0
+                },
+                "timed_gpu_ms": 15.342015951871872,
+                "initialization": {
+                  "first_call_ms": 0.3045999983442016
+                }
+              }
+            ],
+            "completion": "synthetic/ab/torch_builtin/2/complete.json",
+            "delta_ms": -0.0015360116958618164,
+            "speedup": 0.9948604995586452
+          }
+        ]
+      },
+      "noise_ms": {
+        "torch_builtin": 0.001024007797241211,
+        "nvrtc_fused": 0.001775994896888733
+      },
+      "comparisons": {
+        "torch_builtin": {
+          "threshold_ms": 0.003551989793777466,
+          "median_delta_ms": 0.0022879913449287415,
+          "min_delta_ms": -0.0015360116958618164,
+          "max_delta_ms": 0.006111994385719299,
+          "median_speedup": 1.0076512493759338,
+          "verdict": "当前数据不足以确认收益",
+          "statistical_verdict": "当前数据不足以确认收益"
+        }
+      },
+      "profile": {},
+      "conditions": {
+        "operator": "softmax",
+        "axis": -1,
+        "config": {
+          "shape": [
+            4096,
+            2048
+          ],
+          "dtype": "float32",
+          "warmup": 20,
+          "samples": 50,
+          "seed": 42
+        },
+        "input_generation": "torch_cpu_randn_float32_then_cast_v1",
+        "accumulation_dtype": "float32",
+        "timing_method": "cuda_events_single_call_ms",
+        "device": {
+          "name": "NVIDIA GeForce RTX 4060 Laptop GPU",
+          "compute_capability": [
+            8,
+            9
+          ],
+          "total_memory_bytes": 8585216000,
+          "driver_version": "617.71"
+        },
+        "runtime": {
+          "pytorch": "2.11.0+cu128",
+          "cuda": "12.8",
+          "python": "3.12.16",
+          "os": "Windows-11-10.0.26300-SP0"
+        },
+        "verification": {
+          "reference": "torch_builtin",
+          "rtol": 1e-05,
+          "atol": 1e-07
+        }
+      }
+    },
+    {
+      "name": "resnet18",
+      "shape": [
+        1,
+        1000
+      ],
+      "dtype": "float32",
+      "samples": 50,
+      "config": "inputs/resnet18/config.json",
+      "aa": {
+        "torch_builtin": [
+          {
+            "pair_id": "40600000000000000000000000000010/resnet18/aa/torch_builtin/1",
+            "attempt": 1,
+            "order": [
+              "torch_builtin",
+              "torch_builtin"
+            ],
+            "timing_method": "cuda_events_block_mean_ms",
+            "calls_per_sample": 64,
+            "conditions": {
+              "operator": "softmax",
+              "axis": -1,
+              "config": {
+                "shape": [
+                  1,
+                  1000
+                ],
+                "dtype": "float32",
+                "warmup": 20,
+                "samples": 50,
+                "seed": 42
+              },
+              "input_generation": "recorded_tensor_v1",
+              "input_sha256": "f275eac8d9ef7ebf6aae219772bdb08a3629ae1ab34fc85560895c19d57139bc",
+              "workload": {
+                "model": "TorchVision ResNet-18 IMAGENET1K_V1",
+                "model_device": "NVIDIA GeForce RTX 4060 Laptop GPU",
+                "torch": "2.11.0+cu128",
+                "torchvision": "0.26.0+cu128",
+                "weights_source": "https://pytorch.s3.us-east-1.amazonaws.com/models/resnet18-f37072fd.pth",
+                "weights_sha256": "f37072fd47e89c5e827621c5baffa7500819f7896bbacec160b1a16c560e07ec",
+                "image": "dog.jpg",
+                "image_source": "https://raw.githubusercontent.com/pytorch/hub/master/images/dog.jpg",
+                "image_sha256": "f3f87bb8ab3c26c7ecfd3ac60421d7f32b0503d1d6c5baf8bac42ed93d86351a",
+                "model_input_shape": [
+                  1,
+                  3,
+                  224,
+                  224
+                ],
+                "model_output_shape": [
+                  1,
+                  1000
+                ],
+                "top1": "Samoyed"
+              },
+              "accumulation_dtype": "float32",
+              "timing_method": "cuda_events_block_mean_ms",
+              "calls_per_sample": 64,
+              "device": {
+                "name": "NVIDIA GeForce RTX 4060 Laptop GPU",
+                "compute_capability": [
+                  8,
+                  9
+                ],
+                "total_memory_bytes": 8585216000,
+                "driver_version": "617.71"
+              },
+              "runtime": {
+                "pytorch": "2.11.0+cu128",
+                "cuda": "12.8",
+                "python": "3.12.16",
+                "os": "Windows-11-10.0.26300-SP0"
+              },
+              "verification": {
+                "reference": "torch_builtin",
+                "rtol": 1e-05,
+                "atol": 1e-07
+              }
+            },
+            "runs": [
+              {
+                "slot": 1,
+                "implementation": "torch_builtin",
+                "file": "resnet18/aa/torch_builtin/1/attempts/000001/1-torch_builtin.json",
+                "sha256": "8bbb6af069c5054ff415271470e1ca5377d5cc69a0d5fb30c8b078cd728a51a9",
+                "median_ms": 0.010316499974578619,
+                "correctness": {
+                  "passed": true,
+                  "max_abs_error": 0.0
+                },
+                "timed_gpu_ms": 34.72256016731262,
+                "initialization": {
+                  "first_call_ms": 0.016500001947861165
+                }
+              },
+              {
+                "slot": 2,
+                "implementation": "torch_builtin",
+                "file": "resnet18/aa/torch_builtin/1/attempts/000001/2-torch_builtin.json",
+                "sha256": "4e1d0a5013dbea5f8467aa794b50e4cb14dcd0e2c7e501e23961aaa9f7f6bfa3",
+                "median_ms": 0.007289750035852194,
+                "correctness": {
+                  "passed": true,
+                  "max_abs_error": 0.0
+                },
+                "timed_gpu_ms": 25.88886395096779,
+                "initialization": {
+                  "first_call_ms": 0.01460000203223899
+                }
+              }
+            ],
+            "completion": "resnet18/aa/torch_builtin/1/complete.json",
+            "delta_ms": 0.003026749938726425
+          },
+          {
+            "pair_id": "40600000000000000000000000000010/resnet18/aa/torch_builtin/2",
+            "attempt": 1,
+            "order": [
+              "torch_builtin",
+              "torch_builtin"
+            ],
+            "timing_method": "cuda_events_block_mean_ms",
+            "calls_per_sample": 64,
+            "conditions": {
+              "operator": "softmax",
+              "axis": -1,
+              "config": {
+                "shape": [
+                  1,
+                  1000
+                ],
+                "dtype": "float32",
+                "warmup": 20,
+                "samples": 50,
+                "seed": 42
+              },
+              "input_generation": "recorded_tensor_v1",
+              "input_sha256": "f275eac8d9ef7ebf6aae219772bdb08a3629ae1ab34fc85560895c19d57139bc",
+              "workload": {
+                "model": "TorchVision ResNet-18 IMAGENET1K_V1",
+                "model_device": "NVIDIA GeForce RTX 4060 Laptop GPU",
+                "torch": "2.11.0+cu128",
+                "torchvision": "0.26.0+cu128",
+                "weights_source": "https://pytorch.s3.us-east-1.amazonaws.com/models/resnet18-f37072fd.pth",
+                "weights_sha256": "f37072fd47e89c5e827621c5baffa7500819f7896bbacec160b1a16c560e07ec",
+                "image": "dog.jpg",
+                "image_source": "https://raw.githubusercontent.com/pytorch/hub/master/images/dog.jpg",
+                "image_sha256": "f3f87bb8ab3c26c7ecfd3ac60421d7f32b0503d1d6c5baf8bac42ed93d86351a",
+                "model_input_shape": [
+                  1,
+                  3,
+                  224,
+                  224
+                ],
+                "model_output_shape": [
+                  1,
+                  1000
+                ],
+                "top1": "Samoyed"
+              },
+              "accumulation_dtype": "float32",
+              "timing_method": "cuda_events_block_mean_ms",
+              "calls_per_sample": 64,
+              "device": {
+                "name": "NVIDIA GeForce RTX 4060 Laptop GPU",
+                "compute_capability": [
+                  8,
+                  9
+                ],
+                "total_memory_bytes": 8585216000,
+                "driver_version": "617.71"
+              },
+              "runtime": {
+                "pytorch": "2.11.0+cu128",
+                "cuda": "12.8",
+                "python": "3.12.16",
+                "os": "Windows-11-10.0.26300-SP0"
+              },
+              "verification": {
+                "reference": "torch_builtin",
+                "rtol": 1e-05,
+                "atol": 1e-07
+              }
+            },
+            "runs": [
+              {
+                "slot": 1,
+                "implementation": "torch_builtin",
+                "file": "resnet18/aa/torch_builtin/2/attempts/000001/1-torch_builtin.json",
+                "sha256": "45976c6b0382114f922e09b5a232da1193c4ea3c727086fe63aee14ac7b80d25",
+                "median_ms": 0.007440000073984265,
+                "correctness": {
+                  "passed": true,
+                  "max_abs_error": 0.0
+                },
+                "timed_gpu_ms": 26.376799941062927,
+                "initialization": {
+                  "first_call_ms": 0.013999997463542968
+                }
+              },
+              {
+                "slot": 2,
+                "implementation": "torch_builtin",
+                "file": "resnet18/aa/torch_builtin/2/attempts/000001/2-torch_builtin.json",
+                "sha256": "b16dcf39db66aff7176d8efb6485fa82cb6d46c42ee88d3fbf6fa1c86d79cfba",
+                "median_ms": 0.00999449985101819,
+                "correctness": {
+                  "passed": true,
+                  "max_abs_error": 0.0
+                },
+                "timed_gpu_ms": 32.63296005129814,
+                "initialization": {
+                  "first_call_ms": 0.013699995179194957
+                }
+              }
+            ],
+            "completion": "resnet18/aa/torch_builtin/2/complete.json",
+            "delta_ms": -0.002554499777033925
+          }
+        ],
+        "nvrtc_fused": [
+          {
+            "pair_id": "40600000000000000000000000000010/resnet18/aa/nvrtc_fused/1",
+            "attempt": 1,
+            "order": [
+              "nvrtc_fused",
+              "nvrtc_fused"
+            ],
+            "timing_method": "cuda_events_block_mean_ms",
+            "calls_per_sample": 64,
+            "conditions": {
+              "operator": "softmax",
+              "axis": -1,
+              "config": {
+                "shape": [
+                  1,
+                  1000
+                ],
+                "dtype": "float32",
+                "warmup": 20,
+                "samples": 50,
+                "seed": 42
+              },
+              "input_generation": "recorded_tensor_v1",
+              "input_sha256": "f275eac8d9ef7ebf6aae219772bdb08a3629ae1ab34fc85560895c19d57139bc",
+              "workload": {
+                "model": "TorchVision ResNet-18 IMAGENET1K_V1",
+                "model_device": "NVIDIA GeForce RTX 4060 Laptop GPU",
+                "torch": "2.11.0+cu128",
+                "torchvision": "0.26.0+cu128",
+                "weights_source": "https://pytorch.s3.us-east-1.amazonaws.com/models/resnet18-f37072fd.pth",
+                "weights_sha256": "f37072fd47e89c5e827621c5baffa7500819f7896bbacec160b1a16c560e07ec",
+                "image": "dog.jpg",
+                "image_source": "https://raw.githubusercontent.com/pytorch/hub/master/images/dog.jpg",
+                "image_sha256": "f3f87bb8ab3c26c7ecfd3ac60421d7f32b0503d1d6c5baf8bac42ed93d86351a",
+                "model_input_shape": [
+                  1,
+                  3,
+                  224,
+                  224
+                ],
+                "model_output_shape": [
+                  1,
+                  1000
+                ],
+                "top1": "Samoyed"
+              },
+              "accumulation_dtype": "float32",
+              "timing_method": "cuda_events_block_mean_ms",
+              "calls_per_sample": 64,
+              "device": {
+                "name": "NVIDIA GeForce RTX 4060 Laptop GPU",
+                "compute_capability": [
+                  8,
+                  9
+                ],
+                "total_memory_bytes": 8585216000,
+                "driver_version": "617.71"
+              },
+              "runtime": {
+                "pytorch": "2.11.0+cu128",
+                "cuda": "12.8",
+                "python": "3.12.16",
+                "os": "Windows-11-10.0.26300-SP0"
+              },
+              "verification": {
+                "reference": "torch_builtin",
+                "rtol": 1e-05,
+                "atol": 1e-07
+              }
+            },
+            "runs": [
+              {
+                "slot": 1,
+                "implementation": "nvrtc_fused",
+                "file": "resnet18/aa/nvrtc_fused/1/attempts/000001/1-nvrtc_fused.json",
+                "sha256": "c3fb7279a17f2afee12f0fd5a2b8c540f2b20e6f370dbed6ebdfda8ae801ac4d",
+                "median_ms": 0.008364500012248755,
+                "correctness": {
+                  "passed": true,
+                  "max_abs_error": 2.980232238769531e-07
+                },
+                "timed_gpu_ms": 27.439295887947083,
+                "initialization": {
+                  "nvrtc_version": "12.8",
+                  "architecture": "sm_89",
+                  "source_sha256": "2efdb5c4154b7c7ae19e3c9d4e8b0504f7e0f217a9ea99c5e671eea0de1afb86",
+                  "compile_options": [
+                    "--gpu-architecture=sm_89",
+                    "--std=c++17",
+                    "-DWIDTH=1000",
+                    "-DTHREADS=128"
+                  ],
+                  "compile_cache_hit": false,
+                  "compile_ms": 38.985999999567866,
+                  "module_init_ms": 0.3246000051149167,
+                  "first_call_ms": 0.026700006856117398
+                }
+              },
+              {
+                "slot": 2,
+                "implementation": "nvrtc_fused",
+                "file": "resnet18/aa/nvrtc_fused/1/attempts/000001/2-nvrtc_fused.json",
+                "sha256": "562a1c500d92b0eb788b6e5d203075af0e5fc4a70b21c597d3d395228e1cebd7",
+                "median_ms": 0.010632249992340803,
+                "correctness": {
+                  "passed": true,
+                  "max_abs_error": 2.980232238769531e-07
+                },
+                "timed_gpu_ms": 34.27126395702362,
+                "initialization": {
+                  "nvrtc_version": "12.8",
+                  "architecture": "sm_89",
+                  "source_sha256": "2efdb5c4154b7c7ae19e3c9d4e8b0504f7e0f217a9ea99c5e671eea0de1afb86",
+                  "compile_options": [
+                    "--gpu-architecture=sm_89",
+                    "--std=c++17",
+                    "-DWIDTH=1000",
+                    "-DTHREADS=128"
+                  ],
+                  "compile_cache_hit": true,
+                  "compile_ms": 0.0,
+                  "module_init_ms": 0.17870000010589138,
+                  "first_call_ms": 0.018399994587525725
+                }
+              }
+            ],
+            "completion": "resnet18/aa/nvrtc_fused/1/complete.json",
+            "delta_ms": -0.0022677499800920486
+          },
+          {
+            "pair_id": "40600000000000000000000000000010/resnet18/aa/nvrtc_fused/2",
+            "attempt": 1,
+            "order": [
+              "nvrtc_fused",
+              "nvrtc_fused"
+            ],
+            "timing_method": "cuda_events_block_mean_ms",
+            "calls_per_sample": 64,
+            "conditions": {
+              "operator": "softmax",
+              "axis": -1,
+              "config": {
+                "shape": [
+                  1,
+                  1000
+                ],
+                "dtype": "float32",
+                "warmup": 20,
+                "samples": 50,
+                "seed": 42
+              },
+              "input_generation": "recorded_tensor_v1",
+              "input_sha256": "f275eac8d9ef7ebf6aae219772bdb08a3629ae1ab34fc85560895c19d57139bc",
+              "workload": {
+                "model": "TorchVision ResNet-18 IMAGENET1K_V1",
+                "model_device": "NVIDIA GeForce RTX 4060 Laptop GPU",
+                "torch": "2.11.0+cu128",
+                "torchvision": "0.26.0+cu128",
+                "weights_source": "https://pytorch.s3.us-east-1.amazonaws.com/models/resnet18-f37072fd.pth",
+                "weights_sha256": "f37072fd47e89c5e827621c5baffa7500819f7896bbacec160b1a16c560e07ec",
+                "image": "dog.jpg",
+                "image_source": "https://raw.githubusercontent.com/pytorch/hub/master/images/dog.jpg",
+                "image_sha256": "f3f87bb8ab3c26c7ecfd3ac60421d7f32b0503d1d6c5baf8bac42ed93d86351a",
+                "model_input_shape": [
+                  1,
+                  3,
+                  224,
+                  224
+                ],
+                "model_output_shape": [
+                  1,
+                  1000
+                ],
+                "top1": "Samoyed"
+              },
+              "accumulation_dtype": "float32",
+              "timing_method": "cuda_events_block_mean_ms",
+              "calls_per_sample": 64,
+              "device": {
+                "name": "NVIDIA GeForce RTX 4060 Laptop GPU",
+                "compute_capability": [
+                  8,
+                  9
+                ],
+                "total_memory_bytes": 8585216000,
+                "driver_version": "617.71"
+              },
+              "runtime": {
+                "pytorch": "2.11.0+cu128",
+                "cuda": "12.8",
+                "python": "3.12.16",
+                "os": "Windows-11-10.0.26300-SP0"
+              },
+              "verification": {
+                "reference": "torch_builtin",
+                "rtol": 1e-05,
+                "atol": 1e-07
+              }
+            },
+            "runs": [
+              {
+                "slot": 1,
+                "implementation": "nvrtc_fused",
+                "file": "resnet18/aa/nvrtc_fused/2/attempts/000001/1-nvrtc_fused.json",
+                "sha256": "7b8a5a54cf1c534d63e2b431b881895f30632d6eae53e60fedd110535be6a705",
+                "median_ms": 0.008727999869734049,
+                "correctness": {
+                  "passed": true,
+                  "max_abs_error": 2.980232238769531e-07
+                },
+                "timed_gpu_ms": 27.856736034154892,
+                "initialization": {
+                  "nvrtc_version": "12.8",
+                  "architecture": "sm_89",
+                  "source_sha256": "2efdb5c4154b7c7ae19e3c9d4e8b0504f7e0f217a9ea99c5e671eea0de1afb86",
+                  "compile_options": [
+                    "--gpu-architecture=sm_89",
+                    "--std=c++17",
+                    "-DWIDTH=1000",
+                    "-DTHREADS=128"
+                  ],
+                  "compile_cache_hit": true,
+                  "compile_ms": 0.0,
+                  "module_init_ms": 0.20059999951627105,
+                  "first_call_ms": 0.022600004740525037
+                }
+              },
+              {
+                "slot": 2,
+                "implementation": "nvrtc_fused",
+                "file": "resnet18/aa/nvrtc_fused/2/attempts/000001/2-nvrtc_fused.json",
+                "sha256": "8b31ee550194b6253e46e1750cd96b1070e15692275d8db674fce5e03f22c065",
+                "median_ms": 0.00944175012409687,
+                "correctness": {
+                  "passed": true,
+                  "max_abs_error": 2.980232238769531e-07
+                },
+                "timed_gpu_ms": 31.782400012016296,
+                "initialization": {
+                  "nvrtc_version": "12.8",
+                  "architecture": "sm_89",
+                  "source_sha256": "2efdb5c4154b7c7ae19e3c9d4e8b0504f7e0f217a9ea99c5e671eea0de1afb86",
+                  "compile_options": [
+                    "--gpu-architecture=sm_89",
+                    "--std=c++17",
+                    "-DWIDTH=1000",
+                    "-DTHREADS=128"
+                  ],
+                  "compile_cache_hit": true,
+                  "compile_ms": 0.0,
+                  "module_init_ms": 0.20369999401737005,
+                  "first_call_ms": 0.021500003640539944
+                }
+              }
+            ],
+            "completion": "resnet18/aa/nvrtc_fused/2/complete.json",
+            "delta_ms": -0.0007137502543628216
+          }
+        ]
+      },
+      "ab": {
+        "torch_builtin": [
+          {
+            "pair_id": "40600000000000000000000000000010/resnet18/ab/torch_builtin/1",
+            "attempt": 1,
+            "order": [
+              "torch_builtin",
+              "nvrtc_fused"
+            ],
+            "timing_method": "cuda_events_block_mean_ms",
+            "calls_per_sample": 64,
+            "conditions": {
+              "operator": "softmax",
+              "axis": -1,
+              "config": {
+                "shape": [
+                  1,
+                  1000
+                ],
+                "dtype": "float32",
+                "warmup": 20,
+                "samples": 50,
+                "seed": 42
+              },
+              "input_generation": "recorded_tensor_v1",
+              "input_sha256": "f275eac8d9ef7ebf6aae219772bdb08a3629ae1ab34fc85560895c19d57139bc",
+              "workload": {
+                "model": "TorchVision ResNet-18 IMAGENET1K_V1",
+                "model_device": "NVIDIA GeForce RTX 4060 Laptop GPU",
+                "torch": "2.11.0+cu128",
+                "torchvision": "0.26.0+cu128",
+                "weights_source": "https://pytorch.s3.us-east-1.amazonaws.com/models/resnet18-f37072fd.pth",
+                "weights_sha256": "f37072fd47e89c5e827621c5baffa7500819f7896bbacec160b1a16c560e07ec",
+                "image": "dog.jpg",
+                "image_source": "https://raw.githubusercontent.com/pytorch/hub/master/images/dog.jpg",
+                "image_sha256": "f3f87bb8ab3c26c7ecfd3ac60421d7f32b0503d1d6c5baf8bac42ed93d86351a",
+                "model_input_shape": [
+                  1,
+                  3,
+                  224,
+                  224
+                ],
+                "model_output_shape": [
+                  1,
+                  1000
+                ],
+                "top1": "Samoyed"
+              },
+              "accumulation_dtype": "float32",
+              "timing_method": "cuda_events_block_mean_ms",
+              "calls_per_sample": 64,
+              "device": {
+                "name": "NVIDIA GeForce RTX 4060 Laptop GPU",
+                "compute_capability": [
+                  8,
+                  9
+                ],
+                "total_memory_bytes": 8585216000,
+                "driver_version": "617.71"
+              },
+              "runtime": {
+                "pytorch": "2.11.0+cu128",
+                "cuda": "12.8",
+                "python": "3.12.16",
+                "os": "Windows-11-10.0.26300-SP0"
+              },
+              "verification": {
+                "reference": "torch_builtin",
+                "rtol": 1e-05,
+                "atol": 1e-07
+              }
+            },
+            "runs": [
+              {
+                "slot": 1,
+                "implementation": "torch_builtin",
+                "file": "resnet18/ab/torch_builtin/1/attempts/000001/1-torch_builtin.json",
+                "sha256": "23263d236bbdf558f153e4dff77ef4699cba670ec907047c669c4f41893606de",
+                "median_ms": 0.01007875008508563,
+                "correctness": {
+                  "passed": true,
+                  "max_abs_error": 0.0
+                },
+                "timed_gpu_ms": 33.22819209098816,
+                "initialization": {
+                  "first_call_ms": 0.01460000203223899
+                }
+              },
+              {
+                "slot": 2,
+                "implementation": "nvrtc_fused",
+                "file": "resnet18/ab/torch_builtin/1/attempts/000001/2-nvrtc_fused.json",
+                "sha256": "62ac20e196289aabd50155027e2572dbaac61790ae721b5a402da8e902b4bada",
+                "median_ms": 0.009311249945312738,
+                "correctness": {
+                  "passed": true,
+                  "max_abs_error": 2.980232238769531e-07
+                },
+                "timed_gpu_ms": 31.903744012117386,
+                "initialization": {
+                  "nvrtc_version": "12.8",
+                  "architecture": "sm_89",
+                  "source_sha256": "2efdb5c4154b7c7ae19e3c9d4e8b0504f7e0f217a9ea99c5e671eea0de1afb86",
+                  "compile_options": [
+                    "--gpu-architecture=sm_89",
+                    "--std=c++17",
+                    "-DWIDTH=1000",
+                    "-DTHREADS=128"
+                  ],
+                  "compile_cache_hit": true,
+                  "compile_ms": 0.0,
+                  "module_init_ms": 0.2342000007047318,
+                  "first_call_ms": 0.027000001864507794
+                }
+              }
+            ],
+            "completion": "resnet18/ab/torch_builtin/1/complete.json",
+            "delta_ms": 0.000767500139772892,
+            "speedup": 1.0824271869277067
+          },
+          {
+            "pair_id": "40600000000000000000000000000010/resnet18/ab/torch_builtin/2",
+            "attempt": 1,
+            "order": [
+              "nvrtc_fused",
+              "torch_builtin"
+            ],
+            "timing_method": "cuda_events_block_mean_ms",
+            "calls_per_sample": 64,
+            "conditions": {
+              "operator": "softmax",
+              "axis": -1,
+              "config": {
+                "shape": [
+                  1,
+                  1000
+                ],
+                "dtype": "float32",
+                "warmup": 20,
+                "samples": 50,
+                "seed": 42
+              },
+              "input_generation": "recorded_tensor_v1",
+              "input_sha256": "f275eac8d9ef7ebf6aae219772bdb08a3629ae1ab34fc85560895c19d57139bc",
+              "workload": {
+                "model": "TorchVision ResNet-18 IMAGENET1K_V1",
+                "model_device": "NVIDIA GeForce RTX 4060 Laptop GPU",
+                "torch": "2.11.0+cu128",
+                "torchvision": "0.26.0+cu128",
+                "weights_source": "https://pytorch.s3.us-east-1.amazonaws.com/models/resnet18-f37072fd.pth",
+                "weights_sha256": "f37072fd47e89c5e827621c5baffa7500819f7896bbacec160b1a16c560e07ec",
+                "image": "dog.jpg",
+                "image_source": "https://raw.githubusercontent.com/pytorch/hub/master/images/dog.jpg",
+                "image_sha256": "f3f87bb8ab3c26c7ecfd3ac60421d7f32b0503d1d6c5baf8bac42ed93d86351a",
+                "model_input_shape": [
+                  1,
+                  3,
+                  224,
+                  224
+                ],
+                "model_output_shape": [
+                  1,
+                  1000
+                ],
+                "top1": "Samoyed"
+              },
+              "accumulation_dtype": "float32",
+              "timing_method": "cuda_events_block_mean_ms",
+              "calls_per_sample": 64,
+              "device": {
+                "name": "NVIDIA GeForce RTX 4060 Laptop GPU",
+                "compute_capability": [
+                  8,
+                  9
+                ],
+                "total_memory_bytes": 8585216000,
+                "driver_version": "617.71"
+              },
+              "runtime": {
+                "pytorch": "2.11.0+cu128",
+                "cuda": "12.8",
+                "python": "3.12.16",
+                "os": "Windows-11-10.0.26300-SP0"
+              },
+              "verification": {
+                "reference": "torch_builtin",
+                "rtol": 1e-05,
+                "atol": 1e-07
+              }
+            },
+            "runs": [
+              {
+                "slot": 1,
+                "implementation": "nvrtc_fused",
+                "file": "resnet18/ab/torch_builtin/2/attempts/000001/1-nvrtc_fused.json",
+                "sha256": "b949c52632cd52d5f98902e2e7dfcab0533a19bb5407130f2d8d4a15a5c7c8b7",
+                "median_ms": 0.011311000213027,
+                "correctness": {
+                  "passed": true,
+                  "max_abs_error": 2.980232238769531e-07
+                },
+                "timed_gpu_ms": 36.89289599657059,
+                "initialization": {
+                  "nvrtc_version": "12.8",
+                  "architecture": "sm_89",
+                  "source_sha256": "2efdb5c4154b7c7ae19e3c9d4e8b0504f7e0f217a9ea99c5e671eea0de1afb86",
+                  "compile_options": [
+                    "--gpu-architecture=sm_89",
+                    "--std=c++17",
+                    "-DWIDTH=1000",
+                    "-DTHREADS=128"
+                  ],
+                  "compile_cache_hit": true,
+                  "compile_ms": 0.0,
+                  "module_init_ms": 0.19640000391518697,
+                  "first_call_ms": 0.021400002879090607
+                }
+              },
+              {
+                "slot": 2,
+                "implementation": "torch_builtin",
+                "file": "resnet18/ab/torch_builtin/2/attempts/000001/2-torch_builtin.json",
+                "sha256": "3e6874847c47f30b0ea3ccb946119d742be53eb05550cea9bdd6e1cd6496edfb",
+                "median_ms": 0.009584000334143639,
+                "correctness": {
+                  "passed": true,
+                  "max_abs_error": 0.0
+                },
+                "timed_gpu_ms": 29.3164159655571,
+                "initialization": {
+                  "first_call_ms": 0.013699995179194957
+                }
+              }
+            ],
+            "completion": "resnet18/ab/torch_builtin/2/complete.json",
+            "delta_ms": -0.0017269998788833618,
+            "speedup": 0.8473167848680299
+          },
+          {
+            "pair_id": "40600000000000000000000000000010/resnet18/ab/torch_builtin/3",
+            "attempt": 1,
+            "order": [
+              "torch_builtin",
+              "nvrtc_fused"
+            ],
+            "timing_method": "cuda_events_block_mean_ms",
+            "calls_per_sample": 64,
+            "conditions": {
+              "operator": "softmax",
+              "axis": -1,
+              "config": {
+                "shape": [
+                  1,
+                  1000
+                ],
+                "dtype": "float32",
+                "warmup": 20,
+                "samples": 50,
+                "seed": 42
+              },
+              "input_generation": "recorded_tensor_v1",
+              "input_sha256": "f275eac8d9ef7ebf6aae219772bdb08a3629ae1ab34fc85560895c19d57139bc",
+              "workload": {
+                "model": "TorchVision ResNet-18 IMAGENET1K_V1",
+                "model_device": "NVIDIA GeForce RTX 4060 Laptop GPU",
+                "torch": "2.11.0+cu128",
+                "torchvision": "0.26.0+cu128",
+                "weights_source": "https://pytorch.s3.us-east-1.amazonaws.com/models/resnet18-f37072fd.pth",
+                "weights_sha256": "f37072fd47e89c5e827621c5baffa7500819f7896bbacec160b1a16c560e07ec",
+                "image": "dog.jpg",
+                "image_source": "https://raw.githubusercontent.com/pytorch/hub/master/images/dog.jpg",
+                "image_sha256": "f3f87bb8ab3c26c7ecfd3ac60421d7f32b0503d1d6c5baf8bac42ed93d86351a",
+                "model_input_shape": [
+                  1,
+                  3,
+                  224,
+                  224
+                ],
+                "model_output_shape": [
+                  1,
+                  1000
+                ],
+                "top1": "Samoyed"
+              },
+              "accumulation_dtype": "float32",
+              "timing_method": "cuda_events_block_mean_ms",
+              "calls_per_sample": 64,
+              "device": {
+                "name": "NVIDIA GeForce RTX 4060 Laptop GPU",
+                "compute_capability": [
+                  8,
+                  9
+                ],
+                "total_memory_bytes": 8585216000,
+                "driver_version": "617.71"
+              },
+              "runtime": {
+                "pytorch": "2.11.0+cu128",
+                "cuda": "12.8",
+                "python": "3.12.16",
+                "os": "Windows-11-10.0.26300-SP0"
+              },
+              "verification": {
+                "reference": "torch_builtin",
+                "rtol": 1e-05,
+                "atol": 1e-07
+              }
+            },
+            "runs": [
+              {
+                "slot": 1,
+                "implementation": "torch_builtin",
+                "file": "resnet18/ab/torch_builtin/3/attempts/000001/1-torch_builtin.json",
+                "sha256": "8e8603757bb048a5a9ee341425bae31d44acefefefd99e3379e4fb8fcfbfab4f",
+                "median_ms": 0.034856000915169716,
+                "correctness": {
+                  "passed": true,
+                  "max_abs_error": 0.0
+                },
+                "timed_gpu_ms": 117.2326409816742,
+                "initialization": {
+                  "first_call_ms": 0.06839999696239829
+                }
+              },
+              {
+                "slot": 2,
+                "implementation": "nvrtc_fused",
+                "file": "resnet18/ab/torch_builtin/3/attempts/000001/2-nvrtc_fused.json",
+                "sha256": "99ab9de655c63161fdaa6b77740637ecde348f063ad69ab2c3087c65839b97ff",
+                "median_ms": 0.015823999419808388,
+                "correctness": {
+                  "passed": true,
+                  "max_abs_error": 2.980232238769531e-07
+                },
+                "timed_gpu_ms": 57.89183974266052,
+                "initialization": {
+                  "nvrtc_version": "12.8",
+                  "architecture": "sm_89",
+                  "source_sha256": "2efdb5c4154b7c7ae19e3c9d4e8b0504f7e0f217a9ea99c5e671eea0de1afb86",
+                  "compile_options": [
+                    "--gpu-architecture=sm_89",
+                    "--std=c++17",
+                    "-DWIDTH=1000",
+                    "-DTHREADS=128"
+                  ],
+                  "compile_cache_hit": true,
+                  "compile_ms": 0.0,
+                  "module_init_ms": 0.5471999975270592,
+                  "first_call_ms": 0.05800000508315861
+                }
+              }
+            ],
+            "completion": "resnet18/ab/torch_builtin/3/complete.json",
+            "delta_ms": 0.019032001495361328,
+            "speedup": 2.202730168931704
+          }
+        ]
+      },
+      "noise_ms": {
+        "torch_builtin": 0.003026749938726425,
+        "nvrtc_fused": 0.0022677499800920486
+      },
+      "comparisons": {
+        "torch_builtin": {
+          "threshold_ms": 0.00605349987745285,
+          "median_delta_ms": 0.000767500139772892,
+          "min_delta_ms": -0.0017269998788833618,
+          "max_delta_ms": 0.019032001495361328,
+          "median_speedup": 1.0824271869277067,
+          "verdict": "当前数据不足以确认收益",
+          "statistical_verdict": "当前数据不足以确认收益"
+        }
+      },
+      "profile": {},
+      "conditions": {
+        "operator": "softmax",
+        "axis": -1,
+        "config": {
+          "shape": [
+            1,
+            1000
+          ],
+          "dtype": "float32",
+          "warmup": 20,
+          "samples": 50,
+          "seed": 42
+        },
+        "input_generation": "recorded_tensor_v1",
+        "input_sha256": "f275eac8d9ef7ebf6aae219772bdb08a3629ae1ab34fc85560895c19d57139bc",
+        "workload": {
+          "model": "TorchVision ResNet-18 IMAGENET1K_V1",
+          "model_device": "NVIDIA GeForce RTX 4060 Laptop GPU",
+          "torch": "2.11.0+cu128",
+          "torchvision": "0.26.0+cu128",
+          "weights_source": "https://pytorch.s3.us-east-1.amazonaws.com/models/resnet18-f37072fd.pth",
+          "weights_sha256": "f37072fd47e89c5e827621c5baffa7500819f7896bbacec160b1a16c560e07ec",
+          "image": "dog.jpg",
+          "image_source": "https://raw.githubusercontent.com/pytorch/hub/master/images/dog.jpg",
+          "image_sha256": "f3f87bb8ab3c26c7ecfd3ac60421d7f32b0503d1d6c5baf8bac42ed93d86351a",
+          "model_input_shape": [
+            1,
+            3,
+            224,
+            224
+          ],
+          "model_output_shape": [
+            1,
+            1000
+          ],
+          "top1": "Samoyed"
+        },
+        "accumulation_dtype": "float32",
+        "timing_method": "cuda_events_block_mean_ms",
+        "calls_per_sample": 64,
+        "device": {
+          "name": "NVIDIA GeForce RTX 4060 Laptop GPU",
+          "compute_capability": [
+            8,
+            9
+          ],
+          "total_memory_bytes": 8585216000,
+          "driver_version": "617.71"
+        },
+        "runtime": {
+          "pytorch": "2.11.0+cu128",
+          "cuda": "12.8",
+          "python": "3.12.16",
+          "os": "Windows-11-10.0.26300-SP0"
+        },
+        "verification": {
+          "reference": "torch_builtin",
+          "rtol": 1e-05,
+          "atol": 1e-07
+        }
+      }
+    }
+  ],
+  "task": {
+    "goal": "Deployment depends on the real ResNet-18 logits. Use the remaining pair for ResNet-18 if its A/B evidence is inconclusive.",
+    "source": "local_gpu",
+    "budget": 13,
+    "mode": "planner+reviewer",
+    "recommendations": {
+      "synthetic": {
+        "torch_builtin": {
+          "verdict": "当前数据不足以确认收益",
+          "evidence": [
+            "synthetic/ab/torch_builtin/1/complete.json",
+            "synthetic/ab/torch_builtin/2/complete.json"
+          ]
+        }
+      },
+      "resnet18": {
+        "torch_builtin": {
+          "verdict": "当前数据不足以确认收益",
+          "evidence": [
+            "resnet18/ab/torch_builtin/1/complete.json",
+            "resnet18/ab/torch_builtin/2/complete.json",
+            "resnet18/ab/torch_builtin/3/complete.json"
+          ]
+        }
+      }
+    },
+    "used_budget": 13,
+    "verdict": "当前数据不足以确认收益",
+    "stop_reason": "budget_exhausted",
+    "metrics": {
+      "model_calls": 3,
+      "model_ms": 37280.31859999464,
+      "model_durations_unknown": 0,
+      "fallbacks": {},
+      "tokens": {
+        "completion_tokens": 318,
+        "prompt_tokens": 4061,
+        "total_tokens": 4379
+      },
+      "extra_pairs": 1,
+      "timed_gpu_ms": 733.9856967926025,
+      "wall_ms": 41639.90259170532
+    }
+  }
+}

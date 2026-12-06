@@ -4,21 +4,28 @@ import tempfile
 import threading
 import unittest
 from contextlib import closing
+from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
-from kernalagent.decision import CallJournal, DecisionContext, INCONCLUSIVE, decide, payload_for, recommendations
-from kernalagent.model_api import ChatBackend, ModelFailure, ModelReply, model_settings
+from kernalagent.decision import CallJournal, DecisionContext, INCONCLUSIVE, InvalidFacts, decide, payload_for, validate_choice
+from kernalagent.facts import fact_table, reason_options
+from kernalagent.model_api import ChatBackend, ModelReply, model_settings
 
 
 def fixture_context():
-    evidence = {f"{scene}/ab/torch_builtin/1/complete.json": {"scenario": scene, "phase": "ab", "comparison": "torch_builtin"}
-                for scene in ("synthetic", "resnet18")}
-    assessments = {scene: {"torch_builtin": {"verdict": INCONCLUSIVE, "median_delta_ms": 0.001, "threshold_ms": 0.002}}
-                   for scene in ("synthetic", "resnet18")}
-    eligible = tuple({"action_id": scene, "kind": "benchmark_pair", "parameters": {"scenario": scene, "round_number": 3},
-                      "evidence": [ref], "rationale": "fixture"} for scene, ref in zip(assessments, evidence))
+    scenes = ("synthetic", "resnet18")
+    evidence = {f"{scene}/{phase}/torch_builtin/{number}/complete.json":
+                {"scenario": scene, "phase": phase, "comparison": "torch_builtin", "correctness_passed": True}
+                for scene in scenes for phase, numbers in (("aa", (1,)), ("ab", (1, 2))) for number in numbers}
+    assessments = {scene: {"torch_builtin": {"verdict": INCONCLUSIVE, "median_delta_ms": -0.001, "threshold_ms": 0.002,
+                                              "median_speedup": 0.96, "rounds": 2, "candidate": "nvrtc_fused"}}
+                   for scene in scenes}
+    eligible = tuple({"action_id": scene, "kind": "benchmark_pair", "parameters": {
+        "scenario": scene, "round_number": 3, "comparison": "torch_builtin"},
+                      "evidence": [ref for ref in evidence if ref.startswith(scene + "/")], "rationale": "fixture"}
+                     for scene in scenes)
     finish = {"action_id": "finish", "kind": "finish", "parameters": {"stop_reason": "early_uncertainty"},
               "evidence": list(evidence), "rationale": "fixture finish"}
     return DecisionContext("Prioritize ResNet-18 logits", 1, assessments, (*eligible, finish), evidence)
@@ -45,40 +52,78 @@ class DecisionTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.journal = CallJournal(Path(temporary.name) / "checks.sqlite3", "test")
         self.context = fixture_context()
-        self.refs = list(self.context.evidence)
+        self.facts = fact_table(self.context.assessments, self.context.evidence, self.context.remaining_budget)
+        self.payload, self.action_ids, self.fact_ids = payload_for(self.context, self.facts)
+
+    def proposal(self, index):
+        item = self.payload["legal_actions"][index]
+        return {"action_id": item["action_id"], **item["claims"][0]}
 
     def settings(self, mode="planner+reviewer", **limits):
         return model_settings(mode, "https://api.example.test/v1", "planner-fixture", "reviewer-fixture", **limits)
 
     def test_independent_review_redirects_canonical_tool_and_is_cached(self):
-        backend = Scripted({"action_id": "a1", "rationale": "proposal", "evidence": ["e1"]},
-                           {"verdict": "request_more_evidence", "scenario": "resnet18", "action_id": "a2",
-                            "rationale": "deployment priority", "evidence": ["e2"]})
+        backend = Scripted(self.proposal(0), {**self.proposal(1), "verdict": "request_more_evidence"})
         choice, audit = decide(self.context, self.settings(), backend, self.journal, 13)
         self.assertEqual(choice["parameters"], self.context.eligible[1]["parameters"])
-        self.assertEqual(choice["evidence"], [self.refs[1]])
+        self.assertTrue(all(ref.startswith("resnet18/") for ref in choice["evidence"]))
+        self.assertIn("-1.000 µs", choice["rationale"])
         self.assertEqual(audit["decision_source"], "reviewer")
-        self.assertEqual(backend.roles, ["planner", "reviewer"])
+        self.assertTrue(audit["calls"][1]["changed_final_action"])
         self.assertEqual(decide(self.context, self.settings(), backend, self.journal, 13), (choice, audit))
         self.assertEqual(backend.roles, ["planner", "reviewer"])
 
     def test_unknown_citation_and_timeout_fall_back_and_limit_attempts(self):
-        backend = Scripted(TimeoutError(), {"action_id": "resnet18", "rationale": "unknown reference", "evidence": ["fake"]})
-        for turn, reason in enumerate(("timeout", "invalid_output", "call_limit"), start=1):
+        backend = Scripted(TimeoutError(), {**self.proposal(1), "fact_ids": ["fake"]})
+        for turn, reason in enumerate(("timeout", "invalid_facts", "call_limit"), start=1):
             choice, audit = decide(self.context, self.settings("planner", planner_calls=2), backend, self.journal, turn)
             self.assertEqual(choice["action_id"], "synthetic")
             self.assertEqual(audit["calls"][0]["reason"], reason)
         self.assertEqual(backend.roles, ["planner", "planner"])
 
-    def test_reviewer_cannot_force_illegal_measurement_and_can_withhold(self):
-        forced = DecisionContext(self.context.goal, 0, self.context.assessments, self.context.eligible[-1:], self.context.evidence)
-        backend = Scripted({"verdict": "request_more_evidence", "scenario": "resnet18", "action_id": None,
-                            "rationale": "budget exhausted", "evidence": [self.refs[1]]})
+    def test_reviewer_cannot_force_illegal_measurement_and_adaptive_skips(self):
+        finish = {**self.context.eligible[-1], "parameters": {"stop_reason": "budget_exhausted"}}
+        forced = replace(self.context, remaining_budget=0, eligible=(finish,))
+        backend = Scripted({"verdict": "request_more_evidence", "action_id": "a1",
+                            "reason_code": "budget_exhausted", "fact_ids": ["f1"]})
         choice, audit = decide(forced, self.settings(), backend, self.journal, 1)
         self.assertEqual(backend.roles, ["reviewer"])
         self.assertEqual(choice["kind"], "finish")
-        strong = {"resnet18": {"torch_builtin": {"verdict": "候选更快"}}}
-        self.assertEqual(recommendations(strong, self.context.evidence, audit["withheld"])["resnet18"]["torch_builtin"]["verdict"], INCONCLUSIVE)
+        self.assertEqual(audit["calls"][0]["status"], "fallback")
+        _, fast = decide(forced, self.settings("adaptive"), backend, self.journal, 2)
+        self.assertEqual(fast["routing"], {"planner": "only_legal_action", "reviewer": "budget_exhausted"})
+        self.assertEqual(fast["calls"], [])
+
+    def test_near_one_ratio_and_cross_scene_citations_are_rejected(self):
+        wrong = [{**self.proposal(1), "reason_code": "speedup_near_zero"},
+                 {**self.proposal(1), "fact_ids": self.proposal(0)["fact_ids"]},
+                 {**self.proposal(1), "reason_code": "budget_exhausted", "fact_ids": ["f1"]}]
+        backend = Scripted(*wrong)
+        for turn in range(1, 4):
+            choice, audit = decide(self.context, self.settings("planner"), backend, self.journal, turn)
+            self.assertEqual(choice["action_id"], "synthetic")
+            self.assertEqual(audit["calls"][0]["reason"], "invalid_facts")
+        self.assertEqual(self.facts["resnet18/torch_builtin/speedup/2"]["value"], 0.96)
+
+    def test_ms_and_microsecond_claims_cannot_be_mixed(self):
+        noise = self.facts["resnet18/torch_builtin/noise/2"]
+        noise.update(value=2, unit="µs")
+        with self.assertRaises(InvalidFacts):
+            validate_choice(self.context, self.facts, self.action_ids, self.fact_ids, self.proposal(1))
+
+    def test_replacement_requires_passed_correctness(self):
+        row = self.context.assessments["resnet18"]["torch_builtin"]
+        row.update(verdict="候选更快", median_delta_ms=0.006, median_speedup=1.5)
+        self.context.evidence["resnet18/ab/torch_builtin/1/complete.json"]["correctness_passed"] = False
+        facts = fact_table(self.context.assessments, self.context.evidence, 1)
+        finish = self.context.eligible[-1]
+        self.assertFalse(any(option["reason_code"] == "replacement_supported" for option in reason_options(finish, facts)))
+        refs = {f"f{i}": key for i, key in enumerate(facts, 1)}
+        with self.assertRaises(InvalidFacts):
+            validate_choice(self.context, facts, {"a3": "finish"}, refs, {
+                "action_id": "a3", "reason_code": "replacement_supported",
+                "fact_ids": [alias for alias, key in refs.items() if key.startswith("resnet18/")],
+            })
 
     def test_interrupted_api_reservation_is_not_sent_again(self):
         with closing(self.journal.connect()) as connection, connection:
@@ -110,10 +155,9 @@ class DecisionTests(unittest.TestCase):
             try:
                 settings = model_settings("planner+reviewer", f"http://127.0.0.1:{server.server_port}/v1", "one", "two",
                                           reasoning_effort="none", json_schema=True)
-                payload, _, _ = payload_for(self.context)
                 with patch.dict(os.environ, {"KERNALAGENT_API_KEY": "local-test-token"}):
                     for role in ("planner", "reviewer"):
-                        self.assertEqual(ChatBackend().complete(role, settings, "Return JSON", payload).usage, {"total_tokens": 17})
+                        self.assertEqual(ChatBackend().complete(role, settings, "Return JSON", self.payload).usage, {"total_tokens": 17})
             finally:
                 server.shutdown()
                 worker.join(timeout=5)
@@ -123,4 +167,5 @@ class DecisionTests(unittest.TestCase):
             self.assertEqual(body["reasoning_effort"], "none")
             self.assertEqual(body["response_format"]["type"], "json_schema")
         reviewer_fields = requests[1][2]["response_format"]["json_schema"]["schema"]["properties"]
-        self.assertEqual(reviewer_fields["action_id"]["enum"], ["a1", "a2", None])
+        self.assertEqual(reviewer_fields["action_id"]["enum"], ["a1", "a2", "a3"])
+        self.assertIn("fact_ids", reviewer_fields)

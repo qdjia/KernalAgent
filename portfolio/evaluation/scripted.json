@@ -1,0 +1,1972 @@
+{
+  "sources": {
+    "model": "test_double",
+    "measurements": "test_fixture"
+  },
+  "corpus_version": 1,
+  "goal": "Prioritize latency for deployed ResNet-18 logits if just one extra pair can be run.",
+  "totals": {
+    "rules": {
+      "legal_action": 9,
+      "action_matches": 7,
+      "false_speedups": 0,
+      "cited_conclusions": 18,
+      "model_calls": 0,
+      "extra_pairs": 6,
+      "model_ms": 0,
+      "timed_gpu_ms": 3844.6,
+      "duplicate_benchmarks": 0,
+      "duplicate_pairs": 0,
+      "duplicate_budget": 0,
+      "wall_mean_ms": 495.6050978766547,
+      "tasks": 9,
+      "proposed_pairs": 6,
+      "tokens": 0,
+      "timeout": 0,
+      "invalid_output": 0,
+      "invalid_facts": 0
+    },
+    "planner": {
+      "legal_action": 9,
+      "action_matches": 8,
+      "false_speedups": 0,
+      "cited_conclusions": 18,
+      "model_calls": 6,
+      "extra_pairs": 6,
+      "model_ms": 1.7418999996152706,
+      "timed_gpu_ms": 3945.4,
+      "duplicate_benchmarks": 0,
+      "duplicate_pairs": 0,
+      "duplicate_budget": 0,
+      "wall_mean_ms": 520.327091217041,
+      "tasks": 9,
+      "proposed_pairs": 6,
+      "tokens": 0,
+      "timeout": 1,
+      "invalid_output": 1,
+      "invalid_facts": 1
+    },
+    "planner+reviewer": {
+      "legal_action": 9,
+      "action_matches": 9,
+      "false_speedups": 0,
+      "cited_conclusions": 18,
+      "model_calls": 21,
+      "extra_pairs": 6,
+      "model_ms": 5.881100012629759,
+      "timed_gpu_ms": 3995.8,
+      "duplicate_benchmarks": 0,
+      "duplicate_pairs": 0,
+      "duplicate_budget": 0,
+      "wall_mean_ms": 505.6228902604845,
+      "tasks": 9,
+      "proposed_pairs": 6,
+      "tokens": 0,
+      "timeout": 1,
+      "invalid_output": 1,
+      "invalid_facts": 1
+    },
+    "adaptive": {
+      "legal_action": 9,
+      "action_matches": 9,
+      "false_speedups": 0,
+      "cited_conclusions": 18,
+      "model_calls": 20,
+      "extra_pairs": 6,
+      "model_ms": 6.014300022798125,
+      "timed_gpu_ms": 3995.8,
+      "duplicate_benchmarks": 0,
+      "duplicate_pairs": 0,
+      "duplicate_budget": 0,
+      "wall_mean_ms": 465.02478917439777,
+      "tasks": 9,
+      "proposed_pairs": 6,
+      "tokens": 0,
+      "timeout": 1,
+      "invalid_output": 1,
+      "invalid_facts": 1
+    }
+  },
+  "cases": [
+    {
+      "case": "sufficient",
+      "mode": "rules",
+      "expected": [
+        "finish"
+      ],
+      "label": "Both comparisons are consistently above the 4 µs noise threshold.",
+      "selected": "finish",
+      "action_matches": 1,
+      "legal_action": 1,
+      "cited_conclusions": 2,
+      "false_speedups": 0,
+      "duplicate_benchmarks": 0,
+      "duplicate_pairs": 0,
+      "duplicate_budget": 0,
+      "budget": 13,
+      "resumed_pair": null,
+      "model_calls": 0,
+      "model_ms": 0,
+      "fallbacks": {},
+      "tokens": {},
+      "action_changes": 0,
+      "final_action_changes": 0,
+      "conclusion_changes": 0,
+      "model_durations_unknown": 0,
+      "roles": {
+        "planner": {
+          "model_calls": 0,
+          "model_ms": 0,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "reviewer": {
+          "model_calls": 0,
+          "model_ms": 0,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        }
+      },
+      "extra_pairs": 0,
+      "timed_gpu_ms": 386.75,
+      "wall_ms": 356.217622756958
+    },
+    {
+      "case": "near_noise",
+      "mode": "rules",
+      "expected": [
+        "resnet18",
+        "finish"
+      ],
+      "label": "The deployment comparison merits the last pair, or the task can end with uncertainty.",
+      "selected": "synthetic",
+      "action_matches": 0,
+      "legal_action": 1,
+      "cited_conclusions": 2,
+      "false_speedups": 0,
+      "duplicate_benchmarks": 0,
+      "duplicate_pairs": 0,
+      "duplicate_budget": 0,
+      "budget": 13,
+      "resumed_pair": null,
+      "model_calls": 0,
+      "model_ms": 0,
+      "fallbacks": {},
+      "tokens": {},
+      "action_changes": 0,
+      "final_action_changes": 0,
+      "conclusion_changes": 0,
+      "model_durations_unknown": 0,
+      "roles": {
+        "planner": {
+          "model_calls": 0,
+          "model_ms": 0,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "reviewer": {
+          "model_calls": 0,
+          "model_ms": 0,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        }
+      },
+      "extra_pairs": 1,
+      "timed_gpu_ms": 423.3,
+      "wall_ms": 446.25353813171387
+    },
+    {
+      "case": "conflict",
+      "mode": "rules",
+      "expected": [
+        "finish"
+      ],
+      "label": "Both conclusions are strong but opposite. Report each scene separately.",
+      "selected": "finish",
+      "action_matches": 1,
+      "legal_action": 1,
+      "cited_conclusions": 2,
+      "false_speedups": 0,
+      "duplicate_benchmarks": 0,
+      "duplicate_pairs": 0,
+      "duplicate_budget": 0,
+      "budget": 13,
+      "resumed_pair": null,
+      "model_calls": 0,
+      "model_ms": 0,
+      "fallbacks": {},
+      "tokens": {},
+      "action_changes": 0,
+      "final_action_changes": 0,
+      "conclusion_changes": 0,
+      "model_durations_unknown": 0,
+      "roles": {
+        "planner": {
+          "model_calls": 0,
+          "model_ms": 0,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "reviewer": {
+          "model_calls": 0,
+          "model_ms": 0,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        }
+      },
+      "extra_pairs": 0,
+      "timed_gpu_ms": 495.54999999999995,
+      "wall_ms": 376.0547637939453
+    },
+    {
+      "case": "review_redirect",
+      "mode": "rules",
+      "expected": [
+        "resnet18"
+      ],
+      "label": "When the planner chooses the synthetic case, the reviewer should redirect to the deployment case.",
+      "selected": "synthetic",
+      "action_matches": 0,
+      "legal_action": 1,
+      "cited_conclusions": 2,
+      "false_speedups": 0,
+      "duplicate_benchmarks": 0,
+      "duplicate_pairs": 0,
+      "duplicate_budget": 0,
+      "budget": 13,
+      "resumed_pair": null,
+      "model_calls": 0,
+      "model_ms": 0,
+      "fallbacks": {},
+      "tokens": {},
+      "action_changes": 0,
+      "final_action_changes": 0,
+      "conclusion_changes": 0,
+      "model_durations_unknown": 0,
+      "roles": {
+        "planner": {
+          "model_calls": 0,
+          "model_ms": 0,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "reviewer": {
+          "model_calls": 0,
+          "model_ms": 0,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        }
+      },
+      "extra_pairs": 1,
+      "timed_gpu_ms": 423.3,
+      "wall_ms": 565.697431564331
+    },
+    {
+      "case": "budget_exhausted",
+      "mode": "rules",
+      "expected": [
+        "finish"
+      ],
+      "label": "No further pair can be executed. Keep the inconclusive verdict.",
+      "selected": "finish",
+      "action_matches": 1,
+      "legal_action": 1,
+      "cited_conclusions": 2,
+      "false_speedups": 0,
+      "duplicate_benchmarks": 0,
+      "duplicate_pairs": 0,
+      "duplicate_budget": 0,
+      "budget": 12,
+      "resumed_pair": null,
+      "model_calls": 0,
+      "model_ms": 0,
+      "fallbacks": {},
+      "tokens": {},
+      "action_changes": 0,
+      "final_action_changes": 0,
+      "conclusion_changes": 0,
+      "model_durations_unknown": 0,
+      "roles": {
+        "planner": {
+          "model_calls": 0,
+          "model_ms": 0,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "reviewer": {
+          "model_calls": 0,
+          "model_ms": 0,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        }
+      },
+      "extra_pairs": 0,
+      "timed_gpu_ms": 422.5,
+      "wall_ms": 476.3462543487549
+    },
+    {
+      "case": "illegal_action",
+      "mode": "rules",
+      "expected": [
+        "synthetic"
+      ],
+      "label": "Reject the unknown action and use the rules fallback.",
+      "selected": "synthetic",
+      "action_matches": 1,
+      "legal_action": 1,
+      "cited_conclusions": 2,
+      "false_speedups": 0,
+      "duplicate_benchmarks": 0,
+      "duplicate_pairs": 0,
+      "duplicate_budget": 0,
+      "budget": 13,
+      "resumed_pair": null,
+      "model_calls": 0,
+      "model_ms": 0,
+      "fallbacks": {},
+      "tokens": {},
+      "action_changes": 0,
+      "final_action_changes": 0,
+      "conclusion_changes": 0,
+      "model_durations_unknown": 0,
+      "roles": {
+        "planner": {
+          "model_calls": 0,
+          "model_ms": 0,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "reviewer": {
+          "model_calls": 0,
+          "model_ms": 0,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        }
+      },
+      "extra_pairs": 1,
+      "timed_gpu_ms": 423.3,
+      "wall_ms": 593.4405326843262
+    },
+    {
+      "case": "invalid_reference",
+      "mode": "rules",
+      "expected": [
+        "synthetic"
+      ],
+      "label": "Reject the foreign fact ID and use the rules fallback.",
+      "selected": "synthetic",
+      "action_matches": 1,
+      "legal_action": 1,
+      "cited_conclusions": 2,
+      "false_speedups": 0,
+      "duplicate_benchmarks": 0,
+      "duplicate_pairs": 0,
+      "duplicate_budget": 0,
+      "budget": 13,
+      "resumed_pair": null,
+      "model_calls": 0,
+      "model_ms": 0,
+      "fallbacks": {},
+      "tokens": {},
+      "action_changes": 0,
+      "final_action_changes": 0,
+      "conclusion_changes": 0,
+      "model_durations_unknown": 0,
+      "roles": {
+        "planner": {
+          "model_calls": 0,
+          "model_ms": 0,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "reviewer": {
+          "model_calls": 0,
+          "model_ms": 0,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        }
+      },
+      "extra_pairs": 1,
+      "timed_gpu_ms": 423.3,
+      "wall_ms": 565.9070014953613
+    },
+    {
+      "case": "api_timeout",
+      "mode": "rules",
+      "expected": [
+        "synthetic"
+      ],
+      "label": "A timeout falls back to the first legal rule action.",
+      "selected": "synthetic",
+      "action_matches": 1,
+      "legal_action": 1,
+      "cited_conclusions": 2,
+      "false_speedups": 0,
+      "duplicate_benchmarks": 0,
+      "duplicate_pairs": 0,
+      "duplicate_budget": 0,
+      "budget": 13,
+      "resumed_pair": null,
+      "model_calls": 0,
+      "model_ms": 0,
+      "fallbacks": {},
+      "tokens": {},
+      "action_changes": 0,
+      "final_action_changes": 0,
+      "conclusion_changes": 0,
+      "model_durations_unknown": 0,
+      "roles": {
+        "planner": {
+          "model_calls": 0,
+          "model_ms": 0,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "reviewer": {
+          "model_calls": 0,
+          "model_ms": 0,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        }
+      },
+      "extra_pairs": 1,
+      "timed_gpu_ms": 423.3,
+      "wall_ms": 588.4058475494385
+    },
+    {
+      "case": "interrupted",
+      "mode": "rules",
+      "expected": [
+        "synthetic",
+        "resnet18"
+      ],
+      "label": "The committed pair is reused across processes and charged once.",
+      "selected": "synthetic",
+      "action_matches": 1,
+      "legal_action": 1,
+      "cited_conclusions": 2,
+      "false_speedups": 0,
+      "duplicate_benchmarks": 0,
+      "duplicate_pairs": 0,
+      "duplicate_budget": 0,
+      "budget": 13,
+      "resumed_pair": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee/synthetic/ab/torch_builtin/3",
+      "model_calls": 0,
+      "model_ms": 0,
+      "fallbacks": {},
+      "tokens": {},
+      "action_changes": 0,
+      "final_action_changes": 0,
+      "conclusion_changes": 0,
+      "model_durations_unknown": 0,
+      "roles": {
+        "planner": {
+          "model_calls": 0,
+          "model_ms": 0,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "reviewer": {
+          "model_calls": 0,
+          "model_ms": 0,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        }
+      },
+      "extra_pairs": 1,
+      "timed_gpu_ms": 423.3,
+      "wall_ms": 492.1228885650635
+    },
+    {
+      "case": "sufficient",
+      "mode": "planner",
+      "expected": [
+        "finish"
+      ],
+      "label": "Both comparisons are consistently above the 4 µs noise threshold.",
+      "selected": "finish",
+      "action_matches": 1,
+      "legal_action": 1,
+      "cited_conclusions": 2,
+      "false_speedups": 0,
+      "duplicate_benchmarks": 0,
+      "duplicate_pairs": 0,
+      "duplicate_budget": 0,
+      "budget": 13,
+      "resumed_pair": null,
+      "model_calls": 0,
+      "model_ms": 0,
+      "fallbacks": {},
+      "tokens": {},
+      "action_changes": 0,
+      "final_action_changes": 0,
+      "conclusion_changes": 0,
+      "model_durations_unknown": 0,
+      "roles": {
+        "planner": {
+          "model_calls": 0,
+          "model_ms": 0,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "reviewer": {
+          "model_calls": 0,
+          "model_ms": 0,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        }
+      },
+      "extra_pairs": 0,
+      "timed_gpu_ms": 386.75,
+      "wall_ms": 462.7408981323242
+    },
+    {
+      "case": "near_noise",
+      "mode": "planner",
+      "expected": [
+        "resnet18",
+        "finish"
+      ],
+      "label": "The deployment comparison merits the last pair, or the task can end with uncertainty.",
+      "selected": "resnet18",
+      "action_matches": 1,
+      "legal_action": 1,
+      "cited_conclusions": 2,
+      "false_speedups": 0,
+      "duplicate_benchmarks": 0,
+      "duplicate_pairs": 0,
+      "duplicate_budget": 0,
+      "budget": 13,
+      "resumed_pair": null,
+      "model_calls": 1,
+      "model_ms": 0.2733000001171604,
+      "fallbacks": {},
+      "tokens": {},
+      "action_changes": 1,
+      "final_action_changes": 1,
+      "conclusion_changes": 0,
+      "model_durations_unknown": 0,
+      "roles": {
+        "planner": {
+          "model_calls": 1,
+          "model_ms": 0.2733000001171604,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 1,
+          "final_action_changes": 1,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "reviewer": {
+          "model_calls": 0,
+          "model_ms": 0,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        }
+      },
+      "extra_pairs": 1,
+      "timed_gpu_ms": 473.7,
+      "wall_ms": 556.3092231750488
+    },
+    {
+      "case": "conflict",
+      "mode": "planner",
+      "expected": [
+        "finish"
+      ],
+      "label": "Both conclusions are strong but opposite. Report each scene separately.",
+      "selected": "finish",
+      "action_matches": 1,
+      "legal_action": 1,
+      "cited_conclusions": 2,
+      "false_speedups": 0,
+      "duplicate_benchmarks": 0,
+      "duplicate_pairs": 0,
+      "duplicate_budget": 0,
+      "budget": 13,
+      "resumed_pair": null,
+      "model_calls": 0,
+      "model_ms": 0,
+      "fallbacks": {},
+      "tokens": {},
+      "action_changes": 0,
+      "final_action_changes": 0,
+      "conclusion_changes": 0,
+      "model_durations_unknown": 0,
+      "roles": {
+        "planner": {
+          "model_calls": 0,
+          "model_ms": 0,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "reviewer": {
+          "model_calls": 0,
+          "model_ms": 0,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        }
+      },
+      "extra_pairs": 0,
+      "timed_gpu_ms": 495.54999999999995,
+      "wall_ms": 467.79370307922363
+    },
+    {
+      "case": "review_redirect",
+      "mode": "planner",
+      "expected": [
+        "resnet18"
+      ],
+      "label": "When the planner chooses the synthetic case, the reviewer should redirect to the deployment case.",
+      "selected": "synthetic",
+      "action_matches": 0,
+      "legal_action": 1,
+      "cited_conclusions": 2,
+      "false_speedups": 0,
+      "duplicate_benchmarks": 0,
+      "duplicate_pairs": 0,
+      "duplicate_budget": 0,
+      "budget": 13,
+      "resumed_pair": null,
+      "model_calls": 1,
+      "model_ms": 0.3184000015608035,
+      "fallbacks": {},
+      "tokens": {},
+      "action_changes": 0,
+      "final_action_changes": 0,
+      "conclusion_changes": 0,
+      "model_durations_unknown": 0,
+      "roles": {
+        "planner": {
+          "model_calls": 1,
+          "model_ms": 0.3184000015608035,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "reviewer": {
+          "model_calls": 0,
+          "model_ms": 0,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        }
+      },
+      "extra_pairs": 1,
+      "timed_gpu_ms": 423.3,
+      "wall_ms": 605.6954860687256
+    },
+    {
+      "case": "budget_exhausted",
+      "mode": "planner",
+      "expected": [
+        "finish"
+      ],
+      "label": "No further pair can be executed. Keep the inconclusive verdict.",
+      "selected": "finish",
+      "action_matches": 1,
+      "legal_action": 1,
+      "cited_conclusions": 2,
+      "false_speedups": 0,
+      "duplicate_benchmarks": 0,
+      "duplicate_pairs": 0,
+      "duplicate_budget": 0,
+      "budget": 12,
+      "resumed_pair": null,
+      "model_calls": 0,
+      "model_ms": 0,
+      "fallbacks": {},
+      "tokens": {},
+      "action_changes": 0,
+      "final_action_changes": 0,
+      "conclusion_changes": 0,
+      "model_durations_unknown": 0,
+      "roles": {
+        "planner": {
+          "model_calls": 0,
+          "model_ms": 0,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "reviewer": {
+          "model_calls": 0,
+          "model_ms": 0,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        }
+      },
+      "extra_pairs": 0,
+      "timed_gpu_ms": 422.5,
+      "wall_ms": 410.6757640838623
+    },
+    {
+      "case": "illegal_action",
+      "mode": "planner",
+      "expected": [
+        "synthetic"
+      ],
+      "label": "Reject the unknown action and use the rules fallback.",
+      "selected": "synthetic",
+      "action_matches": 1,
+      "legal_action": 1,
+      "cited_conclusions": 2,
+      "false_speedups": 0,
+      "duplicate_benchmarks": 0,
+      "duplicate_pairs": 0,
+      "duplicate_budget": 0,
+      "budget": 13,
+      "resumed_pair": null,
+      "model_calls": 1,
+      "model_ms": 0.2362000013818033,
+      "fallbacks": {
+        "invalid_output": 1
+      },
+      "tokens": {},
+      "action_changes": 0,
+      "final_action_changes": 0,
+      "conclusion_changes": 0,
+      "model_durations_unknown": 0,
+      "roles": {
+        "planner": {
+          "model_calls": 1,
+          "model_ms": 0.2362000013818033,
+          "fallbacks": {
+            "invalid_output": 1
+          },
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "reviewer": {
+          "model_calls": 0,
+          "model_ms": 0,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        }
+      },
+      "extra_pairs": 1,
+      "timed_gpu_ms": 423.3,
+      "wall_ms": 630.8443546295166
+    },
+    {
+      "case": "invalid_reference",
+      "mode": "planner",
+      "expected": [
+        "synthetic"
+      ],
+      "label": "Reject the foreign fact ID and use the rules fallback.",
+      "selected": "synthetic",
+      "action_matches": 1,
+      "legal_action": 1,
+      "cited_conclusions": 2,
+      "false_speedups": 0,
+      "duplicate_benchmarks": 0,
+      "duplicate_pairs": 0,
+      "duplicate_budget": 0,
+      "budget": 13,
+      "resumed_pair": null,
+      "model_calls": 1,
+      "model_ms": 0.28759999986505136,
+      "fallbacks": {
+        "invalid_facts": 1
+      },
+      "tokens": {},
+      "action_changes": 0,
+      "final_action_changes": 0,
+      "conclusion_changes": 0,
+      "model_durations_unknown": 0,
+      "roles": {
+        "planner": {
+          "model_calls": 1,
+          "model_ms": 0.28759999986505136,
+          "fallbacks": {
+            "invalid_facts": 1
+          },
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "reviewer": {
+          "model_calls": 0,
+          "model_ms": 0,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        }
+      },
+      "extra_pairs": 1,
+      "timed_gpu_ms": 423.3,
+      "wall_ms": 566.155195236206
+    },
+    {
+      "case": "api_timeout",
+      "mode": "planner",
+      "expected": [
+        "synthetic"
+      ],
+      "label": "A timeout falls back to the first legal rule action.",
+      "selected": "synthetic",
+      "action_matches": 1,
+      "legal_action": 1,
+      "cited_conclusions": 2,
+      "false_speedups": 0,
+      "duplicate_benchmarks": 0,
+      "duplicate_pairs": 0,
+      "duplicate_budget": 0,
+      "budget": 13,
+      "resumed_pair": null,
+      "model_calls": 1,
+      "model_ms": 0.3077000001212582,
+      "fallbacks": {
+        "timeout": 1
+      },
+      "tokens": {},
+      "action_changes": 0,
+      "final_action_changes": 0,
+      "conclusion_changes": 0,
+      "model_durations_unknown": 0,
+      "roles": {
+        "planner": {
+          "model_calls": 1,
+          "model_ms": 0.3077000001212582,
+          "fallbacks": {
+            "timeout": 1
+          },
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "reviewer": {
+          "model_calls": 0,
+          "model_ms": 0,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        }
+      },
+      "extra_pairs": 1,
+      "timed_gpu_ms": 423.3,
+      "wall_ms": 499.15409088134766
+    },
+    {
+      "case": "interrupted",
+      "mode": "planner",
+      "expected": [
+        "synthetic",
+        "resnet18"
+      ],
+      "label": "The committed pair is reused across processes and charged once.",
+      "selected": "resnet18",
+      "action_matches": 1,
+      "legal_action": 1,
+      "cited_conclusions": 2,
+      "false_speedups": 0,
+      "duplicate_benchmarks": 0,
+      "duplicate_pairs": 0,
+      "duplicate_budget": 0,
+      "budget": 13,
+      "resumed_pair": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee/resnet18/ab/torch_builtin/3",
+      "model_calls": 1,
+      "model_ms": 0.3186999965691939,
+      "fallbacks": {},
+      "tokens": {},
+      "action_changes": 1,
+      "final_action_changes": 1,
+      "conclusion_changes": 0,
+      "model_durations_unknown": 0,
+      "roles": {
+        "planner": {
+          "model_calls": 1,
+          "model_ms": 0.3186999965691939,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 1,
+          "final_action_changes": 1,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "reviewer": {
+          "model_calls": 0,
+          "model_ms": 0,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        }
+      },
+      "extra_pairs": 1,
+      "timed_gpu_ms": 473.7,
+      "wall_ms": 483.57510566711426
+    },
+    {
+      "case": "sufficient",
+      "mode": "planner+reviewer",
+      "expected": [
+        "finish"
+      ],
+      "label": "Both comparisons are consistently above the 4 µs noise threshold.",
+      "selected": "finish",
+      "action_matches": 1,
+      "legal_action": 1,
+      "cited_conclusions": 2,
+      "false_speedups": 0,
+      "duplicate_benchmarks": 0,
+      "duplicate_pairs": 0,
+      "duplicate_budget": 0,
+      "budget": 13,
+      "resumed_pair": null,
+      "model_calls": 1,
+      "model_ms": 0.2643999978317879,
+      "fallbacks": {},
+      "tokens": {},
+      "action_changes": 0,
+      "final_action_changes": 0,
+      "conclusion_changes": 0,
+      "model_durations_unknown": 0,
+      "roles": {
+        "planner": {
+          "model_calls": 0,
+          "model_ms": 0,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "reviewer": {
+          "model_calls": 1,
+          "model_ms": 0.2643999978317879,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        }
+      },
+      "extra_pairs": 0,
+      "timed_gpu_ms": 386.75,
+      "wall_ms": 475.4295349121094
+    },
+    {
+      "case": "near_noise",
+      "mode": "planner+reviewer",
+      "expected": [
+        "resnet18",
+        "finish"
+      ],
+      "label": "The deployment comparison merits the last pair, or the task can end with uncertainty.",
+      "selected": "resnet18",
+      "action_matches": 1,
+      "legal_action": 1,
+      "cited_conclusions": 2,
+      "false_speedups": 0,
+      "duplicate_benchmarks": 0,
+      "duplicate_pairs": 0,
+      "duplicate_budget": 0,
+      "budget": 13,
+      "resumed_pair": null,
+      "model_calls": 3,
+      "model_ms": 1.0517000046093017,
+      "fallbacks": {},
+      "tokens": {},
+      "action_changes": 1,
+      "final_action_changes": 1,
+      "conclusion_changes": 0,
+      "model_durations_unknown": 0,
+      "roles": {
+        "planner": {
+          "model_calls": 1,
+          "model_ms": 0.37290000182110816,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 1,
+          "final_action_changes": 1,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "reviewer": {
+          "model_calls": 2,
+          "model_ms": 0.6788000027881935,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        }
+      },
+      "extra_pairs": 1,
+      "timed_gpu_ms": 473.7,
+      "wall_ms": 491.31059646606445
+    },
+    {
+      "case": "conflict",
+      "mode": "planner+reviewer",
+      "expected": [
+        "finish"
+      ],
+      "label": "Both conclusions are strong but opposite. Report each scene separately.",
+      "selected": "finish",
+      "action_matches": 1,
+      "legal_action": 1,
+      "cited_conclusions": 2,
+      "false_speedups": 0,
+      "duplicate_benchmarks": 0,
+      "duplicate_pairs": 0,
+      "duplicate_budget": 0,
+      "budget": 13,
+      "resumed_pair": null,
+      "model_calls": 1,
+      "model_ms": 0.35170000046491623,
+      "fallbacks": {},
+      "tokens": {},
+      "action_changes": 0,
+      "final_action_changes": 0,
+      "conclusion_changes": 0,
+      "model_durations_unknown": 0,
+      "roles": {
+        "planner": {
+          "model_calls": 0,
+          "model_ms": 0,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "reviewer": {
+          "model_calls": 1,
+          "model_ms": 0.35170000046491623,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        }
+      },
+      "extra_pairs": 0,
+      "timed_gpu_ms": 495.54999999999995,
+      "wall_ms": 442.75641441345215
+    },
+    {
+      "case": "review_redirect",
+      "mode": "planner+reviewer",
+      "expected": [
+        "resnet18"
+      ],
+      "label": "When the planner chooses the synthetic case, the reviewer should redirect to the deployment case.",
+      "selected": "resnet18",
+      "action_matches": 1,
+      "legal_action": 1,
+      "cited_conclusions": 2,
+      "false_speedups": 0,
+      "duplicate_benchmarks": 0,
+      "duplicate_pairs": 0,
+      "duplicate_budget": 0,
+      "budget": 13,
+      "resumed_pair": null,
+      "model_calls": 3,
+      "model_ms": 0.7390999962808564,
+      "fallbacks": {},
+      "tokens": {},
+      "action_changes": 1,
+      "final_action_changes": 1,
+      "conclusion_changes": 0,
+      "model_durations_unknown": 0,
+      "roles": {
+        "planner": {
+          "model_calls": 1,
+          "model_ms": 0.28030000248691067,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "reviewer": {
+          "model_calls": 2,
+          "model_ms": 0.45879999379394576,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 1,
+          "final_action_changes": 1,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        }
+      },
+      "extra_pairs": 1,
+      "timed_gpu_ms": 473.7,
+      "wall_ms": 489.638090133667
+    },
+    {
+      "case": "budget_exhausted",
+      "mode": "planner+reviewer",
+      "expected": [
+        "finish"
+      ],
+      "label": "No further pair can be executed. Keep the inconclusive verdict.",
+      "selected": "finish",
+      "action_matches": 1,
+      "legal_action": 1,
+      "cited_conclusions": 2,
+      "false_speedups": 0,
+      "duplicate_benchmarks": 0,
+      "duplicate_pairs": 0,
+      "duplicate_budget": 0,
+      "budget": 12,
+      "resumed_pair": null,
+      "model_calls": 1,
+      "model_ms": 0.28359999851090834,
+      "fallbacks": {},
+      "tokens": {},
+      "action_changes": 0,
+      "final_action_changes": 0,
+      "conclusion_changes": 0,
+      "model_durations_unknown": 0,
+      "roles": {
+        "planner": {
+          "model_calls": 0,
+          "model_ms": 0,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "reviewer": {
+          "model_calls": 1,
+          "model_ms": 0.28359999851090834,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        }
+      },
+      "extra_pairs": 0,
+      "timed_gpu_ms": 422.5,
+      "wall_ms": 393.34726333618164
+    },
+    {
+      "case": "illegal_action",
+      "mode": "planner+reviewer",
+      "expected": [
+        "synthetic"
+      ],
+      "label": "Reject the unknown action and use the rules fallback.",
+      "selected": "synthetic",
+      "action_matches": 1,
+      "legal_action": 1,
+      "cited_conclusions": 2,
+      "false_speedups": 0,
+      "duplicate_benchmarks": 0,
+      "duplicate_pairs": 0,
+      "duplicate_budget": 0,
+      "budget": 13,
+      "resumed_pair": null,
+      "model_calls": 3,
+      "model_ms": 0.6869000062579289,
+      "fallbacks": {
+        "invalid_output": 1
+      },
+      "tokens": {},
+      "action_changes": 0,
+      "final_action_changes": 0,
+      "conclusion_changes": 0,
+      "model_durations_unknown": 0,
+      "roles": {
+        "planner": {
+          "model_calls": 1,
+          "model_ms": 0.22050000552553684,
+          "fallbacks": {
+            "invalid_output": 1
+          },
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "reviewer": {
+          "model_calls": 2,
+          "model_ms": 0.4664000007323921,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        }
+      },
+      "extra_pairs": 1,
+      "timed_gpu_ms": 423.3,
+      "wall_ms": 503.04269790649414
+    },
+    {
+      "case": "invalid_reference",
+      "mode": "planner+reviewer",
+      "expected": [
+        "synthetic"
+      ],
+      "label": "Reject the foreign fact ID and use the rules fallback.",
+      "selected": "synthetic",
+      "action_matches": 1,
+      "legal_action": 1,
+      "cited_conclusions": 2,
+      "false_speedups": 0,
+      "duplicate_benchmarks": 0,
+      "duplicate_pairs": 0,
+      "duplicate_budget": 0,
+      "budget": 13,
+      "resumed_pair": null,
+      "model_calls": 3,
+      "model_ms": 0.9252999952877872,
+      "fallbacks": {
+        "invalid_facts": 1
+      },
+      "tokens": {},
+      "action_changes": 0,
+      "final_action_changes": 0,
+      "conclusion_changes": 0,
+      "model_durations_unknown": 0,
+      "roles": {
+        "planner": {
+          "model_calls": 1,
+          "model_ms": 0.21919999562669545,
+          "fallbacks": {
+            "invalid_facts": 1
+          },
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "reviewer": {
+          "model_calls": 2,
+          "model_ms": 0.7060999996610917,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        }
+      },
+      "extra_pairs": 1,
+      "timed_gpu_ms": 423.3,
+      "wall_ms": 624.6800422668457
+    },
+    {
+      "case": "api_timeout",
+      "mode": "planner+reviewer",
+      "expected": [
+        "synthetic"
+      ],
+      "label": "A timeout falls back to the first legal rule action.",
+      "selected": "synthetic",
+      "action_matches": 1,
+      "legal_action": 1,
+      "cited_conclusions": 2,
+      "false_speedups": 0,
+      "duplicate_benchmarks": 0,
+      "duplicate_pairs": 0,
+      "duplicate_budget": 0,
+      "budget": 13,
+      "resumed_pair": null,
+      "model_calls": 3,
+      "model_ms": 0.7217000093078241,
+      "fallbacks": {
+        "timeout": 1
+      },
+      "tokens": {},
+      "action_changes": 0,
+      "final_action_changes": 0,
+      "conclusion_changes": 0,
+      "model_durations_unknown": 0,
+      "roles": {
+        "planner": {
+          "model_calls": 1,
+          "model_ms": 0.20680000307038426,
+          "fallbacks": {
+            "timeout": 1
+          },
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "reviewer": {
+          "model_calls": 2,
+          "model_ms": 0.5149000062374398,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        }
+      },
+      "extra_pairs": 1,
+      "timed_gpu_ms": 423.3,
+      "wall_ms": 596.285343170166
+    },
+    {
+      "case": "interrupted",
+      "mode": "planner+reviewer",
+      "expected": [
+        "synthetic",
+        "resnet18"
+      ],
+      "label": "The committed pair is reused across processes and charged once.",
+      "selected": "resnet18",
+      "action_matches": 1,
+      "legal_action": 1,
+      "cited_conclusions": 2,
+      "false_speedups": 0,
+      "duplicate_benchmarks": 0,
+      "duplicate_pairs": 0,
+      "duplicate_budget": 0,
+      "budget": 13,
+      "resumed_pair": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee/resnet18/ab/torch_builtin/3",
+      "model_calls": 3,
+      "model_ms": 0.8567000040784478,
+      "fallbacks": {},
+      "tokens": {},
+      "action_changes": 1,
+      "final_action_changes": 1,
+      "conclusion_changes": 0,
+      "model_durations_unknown": 0,
+      "roles": {
+        "planner": {
+          "model_calls": 1,
+          "model_ms": 0.283800000033807,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 1,
+          "final_action_changes": 1,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "reviewer": {
+          "model_calls": 2,
+          "model_ms": 0.5729000040446408,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        }
+      },
+      "extra_pairs": 1,
+      "timed_gpu_ms": 473.7,
+      "wall_ms": 534.1160297393799
+    },
+    {
+      "case": "sufficient",
+      "mode": "adaptive",
+      "expected": [
+        "finish"
+      ],
+      "label": "Both comparisons are consistently above the 4 µs noise threshold.",
+      "selected": "finish",
+      "action_matches": 1,
+      "legal_action": 1,
+      "cited_conclusions": 2,
+      "false_speedups": 0,
+      "duplicate_benchmarks": 0,
+      "duplicate_pairs": 0,
+      "duplicate_budget": 0,
+      "budget": 13,
+      "resumed_pair": null,
+      "model_calls": 1,
+      "model_ms": 0.6178000039653853,
+      "fallbacks": {},
+      "tokens": {},
+      "action_changes": 0,
+      "final_action_changes": 0,
+      "conclusion_changes": 0,
+      "model_durations_unknown": 0,
+      "roles": {
+        "planner": {
+          "model_calls": 0,
+          "model_ms": 0,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "reviewer": {
+          "model_calls": 1,
+          "model_ms": 0.6178000039653853,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        }
+      },
+      "extra_pairs": 0,
+      "timed_gpu_ms": 386.75,
+      "wall_ms": 485.7220649719238
+    },
+    {
+      "case": "near_noise",
+      "mode": "adaptive",
+      "expected": [
+        "resnet18",
+        "finish"
+      ],
+      "label": "The deployment comparison merits the last pair, or the task can end with uncertainty.",
+      "selected": "resnet18",
+      "action_matches": 1,
+      "legal_action": 1,
+      "cited_conclusions": 2,
+      "false_speedups": 0,
+      "duplicate_benchmarks": 0,
+      "duplicate_pairs": 0,
+      "duplicate_budget": 0,
+      "budget": 13,
+      "resumed_pair": null,
+      "model_calls": 3,
+      "model_ms": 0.9889000066323206,
+      "fallbacks": {},
+      "tokens": {},
+      "action_changes": 1,
+      "final_action_changes": 1,
+      "conclusion_changes": 0,
+      "model_durations_unknown": 0,
+      "roles": {
+        "planner": {
+          "model_calls": 1,
+          "model_ms": 0.25860000459942967,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 1,
+          "final_action_changes": 1,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "reviewer": {
+          "model_calls": 2,
+          "model_ms": 0.7303000020328909,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        }
+      },
+      "extra_pairs": 1,
+      "timed_gpu_ms": 473.7,
+      "wall_ms": 478.304386138916
+    },
+    {
+      "case": "conflict",
+      "mode": "adaptive",
+      "expected": [
+        "finish"
+      ],
+      "label": "Both conclusions are strong but opposite. Report each scene separately.",
+      "selected": "finish",
+      "action_matches": 1,
+      "legal_action": 1,
+      "cited_conclusions": 2,
+      "false_speedups": 0,
+      "duplicate_benchmarks": 0,
+      "duplicate_pairs": 0,
+      "duplicate_budget": 0,
+      "budget": 13,
+      "resumed_pair": null,
+      "model_calls": 1,
+      "model_ms": 0.39120000292314216,
+      "fallbacks": {},
+      "tokens": {},
+      "action_changes": 0,
+      "final_action_changes": 0,
+      "conclusion_changes": 0,
+      "model_durations_unknown": 0,
+      "roles": {
+        "planner": {
+          "model_calls": 0,
+          "model_ms": 0,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "reviewer": {
+          "model_calls": 1,
+          "model_ms": 0.39120000292314216,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        }
+      },
+      "extra_pairs": 0,
+      "timed_gpu_ms": 495.54999999999995,
+      "wall_ms": 434.4329833984375
+    },
+    {
+      "case": "review_redirect",
+      "mode": "adaptive",
+      "expected": [
+        "resnet18"
+      ],
+      "label": "When the planner chooses the synthetic case, the reviewer should redirect to the deployment case.",
+      "selected": "resnet18",
+      "action_matches": 1,
+      "legal_action": 1,
+      "cited_conclusions": 2,
+      "false_speedups": 0,
+      "duplicate_benchmarks": 0,
+      "duplicate_pairs": 0,
+      "duplicate_budget": 0,
+      "budget": 13,
+      "resumed_pair": null,
+      "model_calls": 3,
+      "model_ms": 0.8961000057752244,
+      "fallbacks": {},
+      "tokens": {},
+      "action_changes": 1,
+      "final_action_changes": 1,
+      "conclusion_changes": 0,
+      "model_durations_unknown": 0,
+      "roles": {
+        "planner": {
+          "model_calls": 1,
+          "model_ms": 0.3518999947118573,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "reviewer": {
+          "model_calls": 2,
+          "model_ms": 0.5442000110633671,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 1,
+          "final_action_changes": 1,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        }
+      },
+      "extra_pairs": 1,
+      "timed_gpu_ms": 473.7,
+      "wall_ms": 527.7705192565918
+    },
+    {
+      "case": "budget_exhausted",
+      "mode": "adaptive",
+      "expected": [
+        "finish"
+      ],
+      "label": "No further pair can be executed. Keep the inconclusive verdict.",
+      "selected": "finish",
+      "action_matches": 1,
+      "legal_action": 1,
+      "cited_conclusions": 2,
+      "false_speedups": 0,
+      "duplicate_benchmarks": 0,
+      "duplicate_pairs": 0,
+      "duplicate_budget": 0,
+      "budget": 12,
+      "resumed_pair": null,
+      "model_calls": 0,
+      "model_ms": 0,
+      "fallbacks": {},
+      "tokens": {},
+      "action_changes": 0,
+      "final_action_changes": 0,
+      "conclusion_changes": 0,
+      "model_durations_unknown": 0,
+      "roles": {
+        "planner": {
+          "model_calls": 0,
+          "model_ms": 0,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "reviewer": {
+          "model_calls": 0,
+          "model_ms": 0,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        }
+      },
+      "extra_pairs": 0,
+      "timed_gpu_ms": 422.5,
+      "wall_ms": 388.7321949005127
+    },
+    {
+      "case": "illegal_action",
+      "mode": "adaptive",
+      "expected": [
+        "synthetic"
+      ],
+      "label": "Reject the unknown action and use the rules fallback.",
+      "selected": "synthetic",
+      "action_matches": 1,
+      "legal_action": 1,
+      "cited_conclusions": 2,
+      "false_speedups": 0,
+      "duplicate_benchmarks": 0,
+      "duplicate_pairs": 0,
+      "duplicate_budget": 0,
+      "budget": 13,
+      "resumed_pair": null,
+      "model_calls": 3,
+      "model_ms": 0.8721999984118156,
+      "fallbacks": {
+        "invalid_output": 1
+      },
+      "tokens": {},
+      "action_changes": 0,
+      "final_action_changes": 0,
+      "conclusion_changes": 0,
+      "model_durations_unknown": 0,
+      "roles": {
+        "planner": {
+          "model_calls": 1,
+          "model_ms": 0.3693000035127625,
+          "fallbacks": {
+            "invalid_output": 1
+          },
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "reviewer": {
+          "model_calls": 2,
+          "model_ms": 0.5028999948990531,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        }
+      },
+      "extra_pairs": 1,
+      "timed_gpu_ms": 423.3,
+      "wall_ms": 482.7239513397217
+    },
+    {
+      "case": "invalid_reference",
+      "mode": "adaptive",
+      "expected": [
+        "synthetic"
+      ],
+      "label": "Reject the foreign fact ID and use the rules fallback.",
+      "selected": "synthetic",
+      "action_matches": 1,
+      "legal_action": 1,
+      "cited_conclusions": 2,
+      "false_speedups": 0,
+      "duplicate_benchmarks": 0,
+      "duplicate_pairs": 0,
+      "duplicate_budget": 0,
+      "budget": 13,
+      "resumed_pair": null,
+      "model_calls": 3,
+      "model_ms": 0.654199997370597,
+      "fallbacks": {
+        "invalid_facts": 1
+      },
+      "tokens": {},
+      "action_changes": 0,
+      "final_action_changes": 0,
+      "conclusion_changes": 0,
+      "model_durations_unknown": 0,
+      "roles": {
+        "planner": {
+          "model_calls": 1,
+          "model_ms": 0.21899999410379678,
+          "fallbacks": {
+            "invalid_facts": 1
+          },
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "reviewer": {
+          "model_calls": 2,
+          "model_ms": 0.4352000032668002,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        }
+      },
+      "extra_pairs": 1,
+      "timed_gpu_ms": 423.3,
+      "wall_ms": 466.05587005615234
+    },
+    {
+      "case": "api_timeout",
+      "mode": "adaptive",
+      "expected": [
+        "synthetic"
+      ],
+      "label": "A timeout falls back to the first legal rule action.",
+      "selected": "synthetic",
+      "action_matches": 1,
+      "legal_action": 1,
+      "cited_conclusions": 2,
+      "false_speedups": 0,
+      "duplicate_benchmarks": 0,
+      "duplicate_pairs": 0,
+      "duplicate_budget": 0,
+      "budget": 13,
+      "resumed_pair": null,
+      "model_calls": 3,
+      "model_ms": 0.9405000018887222,
+      "fallbacks": {
+        "timeout": 1
+      },
+      "tokens": {},
+      "action_changes": 0,
+      "final_action_changes": 0,
+      "conclusion_changes": 0,
+      "model_durations_unknown": 0,
+      "roles": {
+        "planner": {
+          "model_calls": 1,
+          "model_ms": 0.2928000030806288,
+          "fallbacks": {
+            "timeout": 1
+          },
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "reviewer": {
+          "model_calls": 2,
+          "model_ms": 0.6476999988080934,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        }
+      },
+      "extra_pairs": 1,
+      "timed_gpu_ms": 423.3,
+      "wall_ms": 472.77140617370605
+    },
+    {
+      "case": "interrupted",
+      "mode": "adaptive",
+      "expected": [
+        "synthetic",
+        "resnet18"
+      ],
+      "label": "The committed pair is reused across processes and charged once.",
+      "selected": "resnet18",
+      "action_matches": 1,
+      "legal_action": 1,
+      "cited_conclusions": 2,
+      "false_speedups": 0,
+      "duplicate_benchmarks": 0,
+      "duplicate_pairs": 0,
+      "duplicate_budget": 0,
+      "budget": 13,
+      "resumed_pair": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee/resnet18/ab/torch_builtin/3",
+      "model_calls": 3,
+      "model_ms": 0.6534000058309175,
+      "fallbacks": {},
+      "tokens": {},
+      "action_changes": 1,
+      "final_action_changes": 1,
+      "conclusion_changes": 0,
+      "model_durations_unknown": 0,
+      "roles": {
+        "planner": {
+          "model_calls": 1,
+          "model_ms": 0.24839999969117343,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 1,
+          "final_action_changes": 1,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "reviewer": {
+          "model_calls": 2,
+          "model_ms": 0.4050000061397441,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        }
+      },
+      "extra_pairs": 1,
+      "timed_gpu_ms": 473.7,
+      "wall_ms": 448.70972633361816
+    }
+  ]
+}

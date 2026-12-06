@@ -1,0 +1,7 @@
+{
+  "shape": [4096, 2048],
+  "dtype": "float32",
+  "warmup": 20,
+  "samples": 50,
+  "seed": 42
+}

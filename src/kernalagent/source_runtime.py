@@ -133,12 +133,20 @@ def checked_call(function, inputs):
 
 
 def check_reference(actual, reference, settings):
-    expected = _tensor_output(reference, {})
-    return {"passed": True, "max_abs_error": compare_outputs(expected, actual, settings["rtol"], settings["atol"]),
-            "rtol": settings["rtol"], "atol": settings["atol"]}
+    return compare_result(_tensor_output(reference, {}), actual, settings)
 
 
-def compare_outputs(origin, candidate, rtol, atol):
+def compare_result(expected, actual, settings):
+    rtol, atol = settings["rtol"], settings["atol"]
+    errors = [] if expected[0] == "tuple" and all(item[0] == "tensor" for item in expected[1]) else None
+    maximum = compare_outputs(expected, actual, rtol, atol, errors=errors)
+    result = {"passed": True, "max_abs_error": maximum, "rtol": rtol, "atol": atol}
+    if errors is not None:
+        result["output_max_abs_errors"] = errors
+    return result
+
+
+def compare_outputs(origin, candidate, rtol, atol, *, errors=None):
     import torch
 
     kind, left, *metadata = origin
@@ -147,15 +155,18 @@ def compare_outputs(origin, candidate, rtol, atol):
         raise ValueError("output structure, device, input alias or stride changed")
     if kind == "tensor":
         torch.testing.assert_close(left, right, rtol=rtol, atol=atol)
-        if not left.numel() or not (left.is_floating_point() or left.is_complex()):
-            return 0.0
-        common_dtype = torch.complex128 if left.is_complex() else torch.float64
-        return (left.to(common_dtype) - right.to(common_dtype)).abs().max().item()
+        error = 0.0
+        if left.numel() and (left.is_floating_point() or left.is_complex()):
+            common_dtype = torch.complex128 if left.is_complex() else torch.float64
+            error = (left.to(common_dtype) - right.to(common_dtype)).abs().max().item()
+        if errors is not None:
+            errors.append(error)
+        return error
     if kind in ("tuple", "list", "dict"):
         if len(left) != len(right) or (kind == "dict" and left.keys() != right.keys()):
             raise ValueError("output container keys or length changed")
         pairs = ((left[key], right[key]) for key in left) if kind == "dict" else zip(left, right)
-        return max((compare_outputs(a, b, rtol, atol) for a, b in pairs), default=0.0)
+        return max((compare_outputs(a, b, rtol, atol, errors=errors) for a, b in pairs), default=0.0)
     if left != right:
         raise ValueError("non-tensor output changed")
     return 0.0
@@ -166,6 +177,16 @@ def guard(rewrite, parameters, cases):
         return "rewrite operands must be direct input tensors"
     for case in cases:
         specs = [case["args"][parameters.index(argument)] for argument in rewrite.arguments]
+        if rewrite.rule == "llama_gqa":
+            if any(spec.get("dtype") != "float16" or len(spec["shape"]) != 4 for spec in specs[:4]):
+                return f"{case['name']}: grouped eager attention requires rank-4 FP16 Q/K/V and an additive mask"
+            q, k, v, mask = (spec["shape"] for spec in specs[:4])
+            scale, dropout, groups, training = (spec.get("scalar") for spec in specs[4:])
+            if (type(groups) is not int or groups <= 1 or q[1] != groups * k[1] or k != v or q[0] != k[0] or q[-1] != k[-1] or
+                    mask[0] not in (1, q[0]) or mask[1] not in (1, q[1]) or mask[2] not in (1, q[-2]) or mask[3] < k[-2] or
+                    type(scale) not in (int, float) or scale <= 0 or dropout != 0.0 or training is not False):
+                return f"{case['name']}: incompatible GQA groups, additive mask, scaling or inference dropout"
+            continue
         if rewrite.rule == "rms_norm":
             hidden, weight, eps = specs
             value = eps.get("scalar")

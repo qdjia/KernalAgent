@@ -10,6 +10,8 @@ KernalAgent 在 Windows 上运行 GPU 推理算子的可复现实验。它支持
 
 同一份 RMSNorm 捕获已按原计时方法做六次独立复测。工作台显示逐次判定和跨运行结论。`optimize summarize` 从解包后的原始配对重新核算，`optimize profile-timing` 单独保存 CPU 提交、CUDA kernel 活动和同步墙钟样本。[计时边界、复跑命令与六次原始记录](portfolio/source-rmsnorm/calibration/README.md)
 
+第二个官方算例是 Transformers 的 **SmolLM2 Eager Attention**。工作台可回放扩头前的 Q/K/V 和显式 mask，并逐项核验 attention output 与 attention weights。RTX 4060 四次独立对比中，Decode 四次通过现有加速门槛，Prefill 有一次被 A/A 波动覆盖。[双输出案例与复跑](portfolio/source-eager-attention/README.md)
+
 在仓库根目录用 PowerShell 启动工作台。Agent 从 `.env` 读取模型配置。 [本地工作台](http://127.0.0.1:8501)
 
 ```powershell

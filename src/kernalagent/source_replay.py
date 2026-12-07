@@ -46,9 +46,21 @@ def capture_metadata(capture, count, source_hash):
             raise ValueError("captured arguments must contain one tensor or scalar")
     if all("scalar" in spec for spec in metadata):
         raise ValueError("captured scenario requires a CUDA tensor argument")
-    output = tensor_metadata(capture["output"])
+    reference = capture["output"]
+    if isinstance(reference, dict) and set(reference) == {"tuple"}:
+        leaves = reference["tuple"]
+        if not isinstance(leaves, list) or len(leaves) != 2:
+            raise ValueError("captured tuple must contain two tensor outputs")
+        labels = workload.get("outputs")
+        if not isinstance(labels, list) or len(labels) != 2 or any(not isinstance(label, str) or not label.strip() for label in labels):
+            raise ValueError("captured tuple requires two output names in workload.outputs")
+        outputs = [tensor_metadata(spec) for spec in leaves]
+        output = {"tuple": outputs}
+    else:
+        output = tensor_metadata(reference)
+        outputs = [output]
     span = sum((1 + sum((n - 1) * k for n, k in zip(spec["shape"], spec["stride"]))) * ELEMENT_BYTES[spec["dtype"]]
-               for spec in [*metadata, output] if "stride" in spec)
+               for spec in [*metadata, *outputs] if "stride" in spec)
     if span > 128 * 1024 * 1024:
         raise ValueError("captured arguments and output exceed 128 MiB of storage")
     return {"args": metadata, "capture": {"format": FORMAT, "workload": workload, "output": output}}
@@ -62,4 +74,7 @@ def captured_digests(case):
 def restore_capture(document, device="cuda"):
     args = tuple(unpack_tensor(arg["tensor"], device, ranks=RANKS) if "tensor" in arg else arg["scalar"]
                  for arg in document["args"])
-    return args, unpack_tensor(document["output"], device, ranks=RANKS)
+    output = document["output"]
+    reference = (tuple(unpack_tensor(spec, device, ranks=RANKS) for spec in output["tuple"])
+                 if "tuple" in output else unpack_tensor(output, device, ranks=RANKS))
+    return args, reference

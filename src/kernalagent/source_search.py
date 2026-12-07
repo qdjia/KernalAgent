@@ -292,24 +292,32 @@ def write_search_report(directory, summary):
              "排序指标为各场景配对加速比中位数中的最小值，取该指标最高的通过候选。", "",
              "| 次序 | 候选 | 选择依据 | 场景 | 正确性 | 最大绝对误差 | 原实现 µs | 候选 µs | A/A 阈值 µs | 配对加速比 | 场景判定 | 搜索结果 |",
              "|---:|---|---|---|---|---:|---:|---:|---:|---:|---|---|"]
+    captures = [case for case in summary["inputs"]["scenarios"] if "capture" in case]
+    output_labels = {case["name"]: case["capture"]["workload"]["outputs"] for case in captures if "tuple" in case["capture"]["output"]}
     for number, (choice, attempt) in enumerate(zip(summary["choices"], summary["attempts"], strict=True), 1):
         for name, check in attempt["correctness"].items():
             measurement = attempt["measurements"].get(name)
             latency = " | ".join(f"{measurement[key]*1000:.3f}" for key in ("baseline_ms", "candidate_ms", "threshold_ms")) if measurement else "— | — | —"
             speedup = f"{measurement['speedup']:.3f}× | {measurement['verdict']}" if measurement else "— | —"
             error = f"{check['max_abs_error']:.6g}" if check["passed"] else "—"
+            if check["passed"] and output_labels.get(name):
+                error = ", ".join(f"{label} `{value:.6g}`" for label, value in
+                                  zip(output_labels[name], check["output_max_abs_errors"], strict=True))
             lines.append(f"| {number} | [{attempt['candidate_id']}]({attempt['folder']}/attempt.json) | {choice['reason']} | {name} | "
                          f"{'通过' if check['passed'] else '失败'} | {error} | {latency} | {speedup} | {attempt['outcome']} |")
-    captures = [case for case in summary["inputs"]["scenarios"] if "capture" in case]
     if captures:
         references = {row["name"]: row.get("capture_check") for row in load_object(directory / "profile.json")["result"]}
         for case in captures:
             workload = case["capture"]["workload"]
             reference = references[case["name"]]
+            error = f"{reference['max_abs_error']:.6g}"
+            if case["name"] in output_labels:
+                error = ", ".join(f"{label} `{value:.6g}`" for label, value in
+                                  zip(output_labels[case["name"]], reference["output_max_abs_errors"], strict=True))
             inputs = ", ".join(repr(arg["scalar"]) if "scalar" in arg else f"{arg['shape']} {arg['dtype']} stride {arg['stride']}"
                                for arg in case["args"])
             lines.extend(["", f"`{case['name']}` 来源为 {workload['model']} `{workload['revision']}` 第 {workload['layer']} 层 "
-                          f"{workload['stage']}。参数为 {inputs}。基线对捕获输出的最大绝对误差为 {reference['max_abs_error']:.6g}。"
+                          f"{workload['stage']}。参数为 {inputs}。基线对捕获输出的最大绝对误差为 {error}。"
                           f"[上游算子]({workload['upstream_url']})"])
     lines.extend(["", "[热点与源码行](profile.json) · [输入规格](input-spec.json) · [完整决策和成本](summary.json) · [审查](final-review.json)"])
     if summary["recommended"]:
@@ -324,6 +332,14 @@ def verify_search(bundle, summary, names):
                 (identity is not None and identity != record["identity"])):
             raise ValueError(f"search checkpoint identity differs: {name}")
         return record["result"]
+
+    def verify_output_errors(case, check):
+        if not check["passed"] or "tuple" not in case.get("capture", {}).get("output", {}):
+            return
+        errors = check.get("output_max_abs_errors", ())
+        if (len(errors) != 2 or any(type(error) not in (int, float) or not math.isfinite(error) or error < 0 for error in errors)
+                or max(errors) != check["max_abs_error"]):
+            raise ValueError(f"per-output errors differ: {case['name']}")
 
     plan = sealed("plan.json")
     context = fingerprint(plan)
@@ -353,6 +369,7 @@ def verify_search(bundle, summary, names):
                     check.get("rtol") != inputs["rtol"] or check.get("atol") != inputs["atol"] or
                     type(error) not in (float, int) or not math.isfinite(error) or error < 0):
                 raise ValueError(f"captured replay fingerprints or reference check differ: {case['name']}")
+            verify_output_errors(case, check)
     rewrites = {item.id: item for item in find_rewrites(syntax, summary["entry"])}
     if catalog != discover_candidates(rewrites.values(), profiles, syntax, summary["entry"], {"inputs": inputs}):
         raise ValueError("source search candidates differ from source or measured hotspots")
@@ -375,10 +392,13 @@ def verify_search(bundle, summary, names):
         measurements, checks = trial["measurements"], trial["correctness"]
         if set(checks) != set(cases) or set(measurements) != (set(cases) if all(row["passed"] for row in checks.values()) else set()):
             raise ValueError(f"source trial scenario coverage differs: {folder}")
-        for label, digests in cases.items():
+        for case in inputs["scenarios"]:
+            label = case["name"]
+            digests = cases[label]
             check_id = fingerprint([context, candidate, trial["candidate_sha256"], label, digests])
             if checks[label] != sealed(f"{folder}/check-{label}.json", check_id):
                 raise ValueError(f"source trial correctness differs: {folder}/{label}")
+            verify_output_errors(case, checks[label])
             if label not in measurements:
                 continue
             binding = {"candidate_id": candidate, "candidate_sha256": trial["candidate_sha256"], "input_sha256": digests,

@@ -13,7 +13,8 @@ from .pair import execution_lock, fingerprint
 from .portfolio import sha256
 from .rounds import NOISE_MULTIPLIER, evaluate
 from .source_rules import find_rewrites, parse_entry, rewrite_source
-from .source_runtime import check_reference, checked_call, compare_outputs, guard, inputs_for, load_entry, measure_entry, profile_entry, validate_inputs
+from .source_runtime import (check_reference, checked_call, compare_outputs, compare_result, guard, inputs_for, load_entry,
+                             measure_entry, profile_entry, validate_inputs)
 
 PUBLIC_ENV = {"api_key", "authorization", "base_url", "access_token"}
 
@@ -52,8 +53,11 @@ def discover_candidates(rewrites, profiles, syntax, entry, settings):
     allowed, rejected = [], []
     for rewrite in rewrites:
         reason = guard(rewrite, parameters, settings["inputs"]["scenarios"])
-        relevant = [row for profile in profiles for row in profile["rows"] if row["line"] is not None
-                    and rewrite.first <= row["line"] <= rewrite.last and row["cuda_us"] > 0]
+        regions = [(rewrite.first, rewrite.last)]
+        if rewrite.helper_lines:
+            regions.append(rewrite.helper_lines)
+        relevant = [row for profile in profiles for row in profile["rows"] if row["line"] is not None and row["cuda_us"] > 0
+                    and any(start <= row["line"] <= end for start, end in regions)]
         if reason or not relevant:
             rejected.append({"id": rewrite.id, "reason": reason or "no measured CUDA hotspot at these lines"})
             continue
@@ -65,7 +69,8 @@ def discover_candidates(rewrites, profiles, syntax, entry, settings):
                         "applicability": {"arguments": list(rewrite.arguments), "scale": rewrite.scale,
                                           "contract": {"softmax": "last axis, floating-point input",
                                                        "sdpa": "contiguous B/H/L/D, no mask, noncausal, no dropout, matching heads and dtype",
-                                                       "rms_norm": "last axis, FP32 reduction, captured positive epsilon, cast-back before the original weight"}[rewrite.rule],
+                                                       "rms_norm": "last axis, FP32 reduction, captured positive epsilon, cast-back before the original weight",
+                                                       "llama_gqa": "FP16 GQA inference, additive mask, group-aligned query heads, no dropout"}[rewrite.rule],
                                           "scenarios": [case["name"] for case in settings["inputs"]["scenarios"]]},
                         "top_hotspots": [{key: row[key] for key in ("id", "operator", "line", "cuda_us")}
                                          for row in sorted(relevant, key=lambda row: -row["cuda_us"])[:3]]})
@@ -215,8 +220,7 @@ def check_candidate(baseline, candidate, inputs, settings):
         compare_outputs(expected, checked_call(baseline, inputs), 0, 0)
         actual = checked_call(candidate, inputs)
         compare_outputs(actual, checked_call(candidate, inputs), 0, 0)
-        error = compare_outputs(expected, actual, settings["rtol"], settings["atol"])
-        return {"passed": True, "max_abs_error": error, "rtol": settings["rtol"], "atol": settings["atol"]}
+        return compare_result(expected, actual, settings)
     except (AssertionError, RuntimeError, TypeError, ValueError) as error:
         return {"passed": False, "reason": str(error)[:400]}
 

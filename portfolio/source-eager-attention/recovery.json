@@ -1,0 +1,12 @@
+{
+  "run_id": "0a64b7f194c14e9e98f566f21788715c",
+  "exit_code": 91,
+  "committed_before_resume": 1,
+  "acknowledged_before_resume": 0,
+  "reused_pairs": 1,
+  "unique_pairs": 18,
+  "remaining_budget": 0,
+  "pair": "trials/01/pairs/prefill-aa-baseline-1.json",
+  "pair_sha256": "8f38a3ffc42c2685b84405906c86e91b79928adfc30d2e78e5ba0312f7ebfde9",
+  "choice_sha256": "ebd75a66536c4589aec373e9fda825acbefdc9b49ed929ad123f65574dc5fe9c"
+}

@@ -144,12 +144,13 @@ def main() -> int:
         command.add_argument("--root", type=Path, default=Path("results/w"))
     source_verify = source_commands.add_parser("verify")
     source_verify.add_argument("bundle", type=Path)
-    source_capture = source_commands.add_parser("capture-rmsnorm", help="capture official LlamaRMSNorm during pinned SmolLM2 generation")
-    source_capture.add_argument("model_dir", type=Path)
-    source_capture.add_argument("--output-dir", type=Path, required=True)
-    source_capture.add_argument("--layer", type=int, default=6)
-    source_capture.add_argument("--tokens", type=int, default=264)
-    source_capture.add_argument("--left-padding", type=int, default=8)
+    for operator, tokens in (("rmsnorm", 264), ("eager-attention", 128)):
+        source_capture = source_commands.add_parser(f"capture-{operator}", help=f"capture official {operator} during pinned SmolLM2 generation")
+        source_capture.add_argument("model_dir", type=Path)
+        source_capture.add_argument("--output-dir", type=Path, required=True)
+        source_capture.add_argument("--layer", type=int, default=6)
+        source_capture.add_argument("--tokens", type=int, default=tokens)
+        source_capture.add_argument("--left-padding", type=int, default=8)
     source_evaluate = source_commands.add_parser("evaluate", help="replay source strategies against a verified multi-candidate evidence directory")
     source_evaluate.add_argument("bundle", type=Path)
     source_evaluate.add_argument("--output", type=Path)
@@ -277,10 +278,11 @@ def main() -> int:
                     from .source_calibration import profile_timing
 
                     payload = profile_timing(args.bundle, args.output_dir)
-                elif args.optimize_command == "capture-rmsnorm":
-                    from .source_capture import capture_rms_norm
+                elif args.optimize_command in ("capture-rmsnorm", "capture-eager-attention"):
+                    from .source_capture import capture_smol_source
 
-                    payload = capture_rms_norm(args.model_dir, args.output_dir, layer=args.layer, tokens=args.tokens, padding=args.left_padding)
+                    payload = capture_smol_source(args.model_dir, args.output_dir, operator=args.optimize_command,
+                                                  layer=args.layer, tokens=args.tokens, padding=args.left_padding)
                 elif args.optimize_command == "evaluate":
                     from .source_evaluation import evaluate_source
 

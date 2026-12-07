@@ -10,8 +10,8 @@ import streamlit as st
 
 from kernalagent.experiment import load_object
 from kernalagent.model_api import MODES
-from kernalagent.workbench import (DEMO, RMSNORM_CALIBRATION, Workbench, export_source_zip, export_zip, preview_plan,
-                                  read_results, read_rmsnorm_example, read_round, redact)
+from kernalagent.workbench import (DEMO, SOURCE_CALIBRATIONS, SOURCE_DEMOS, Workbench, export_source_zip, export_zip, preview_plan,
+                                  read_results, read_source_example, read_round, redact)
 
 PAGES = {"source": "优化源码", "new": "新建实验", "runs": "运行记录", "results": "结果与证据"}
 PLAN_LABELS = {"attention": "Attention · SmolLM2", "softmax": "Softmax · 合成与 ResNet-18"}
@@ -60,7 +60,7 @@ def show_source_form(workbench):
 
     st.title("优化源码")
     st.caption("上传可信的单文件 PyTorch CUDA 推理代码。工作台会在独立进程执行该文件。")
-    selection = st.radio("输入来源", ("上传源码与输入", "SmolLM2 RMSNorm 实测输入"), horizontal=True)
+    selection = st.radio("输入来源", ("上传源码与输入", *SOURCE_DEMOS), horizontal=True)
     source = inputs = None
     if selection == "上传源码与输入":
         cols = st.columns(2)
@@ -68,7 +68,7 @@ def show_source_form(workbench):
         inputs = cols[1].file_uploader("样例输入规格", type="json")
         entry = st.text_input("入口函数名", placeholder="probabilities")
     else:
-        entry = "llama_rms_norm"
+        entry, bundle = SOURCE_DEMOS[selection]
     goal = st.text_input("优化目标", "保持输出一致，降低整段入口函数的 CUDA 延迟")
     mode = st.selectbox("决策策略", MODES, index=MODES.index("adaptive"))
     budget_cols = st.columns(2)
@@ -84,8 +84,8 @@ def show_source_form(workbench):
                 syntax, inputs_text = (upload.getvalue().decode("utf-8-sig") for upload in (source, inputs))
                 filename = source.name
             else:
-                syntax, inputs_text = read_rmsnorm_example()
-                filename = "llama_rms_norm.py"
+                syntax, inputs_text = read_source_example(bundle)
+                filename = f"{entry}.py"
             spec = validate_inputs(json.loads(inputs_text), syntax, entry)
             limits = search_limits(spec, attempts, int(budget_text) if budget_text.strip() else None)
             regions = find_rewrites(syntax, entry)
@@ -396,8 +396,9 @@ def show_source_results(source, run_id):
     search = summary.get("search_version") == 2
     if search:
         show_candidate_comparison(source, summary)
-        if captures and RMSNORM_CALIBRATION.is_file():
-            calibration = load_object(RMSNORM_CALIBRATION)
+        calibration_path = SOURCE_CALIBRATIONS.get(summary["entry"])
+        if captures and calibration_path and calibration_path.is_file():
+            calibration = load_object(calibration_path)
             conditions = calibration["conditions"]
             hashes = ("source_sha256", "inputs_sha256")
             if all(conditions[key] == summary[key] for key in hashes) and any(
@@ -460,6 +461,9 @@ def show_source_captures(captures, profiles):
             reference = next(profile["capture_check"] for profile in profiles if profile["name"] == case["name"])
             st.markdown(f"**{case['name']}** · {meta['model']} · 第 {meta['layer']} 层")
             st.caption(f"模型版本 {meta['revision']} · 参考输出最大绝对误差 {reference['max_abs_error']:.6g}")
+            if "output_max_abs_errors" in reference:
+                st.caption("官方参考逐项误差 · " + " · ".join(f"{label} {error:.6g}" for label, error in
+                           zip(meta["outputs"], reference["output_max_abs_errors"], strict=True)))
             st.link_button(meta["upstream_symbol"], meta["upstream_url"])
             st.json({"来源": meta, "参数": case["args"], "参考输出": record["output"]}, expanded=False)
 
@@ -500,6 +504,12 @@ def show_candidate_comparison(source, summary):
     for choice, trial in zip(summary["choices"], summary["attempts"], strict=True):
         with st.expander(f"候选证据 · {trial['candidate_id']}"):
             st.caption(trial["folder"])
+            for case in summary["inputs"]["scenarios"]:
+                capture = case.get("capture")
+                check = trial["correctness"][case["name"]]
+                if capture and "tuple" in capture["output"] and check["passed"]:
+                    errors = zip(capture["workload"]["outputs"], check["output_max_abs_errors"], strict=True)
+                    st.caption(f"{case['name']} 候选逐项误差 · " + " · ".join(f"{label} {error:.6g}" for label, error in errors))
             st.json({"排序决策": choice, "正确性": trial["correctness"], "测量": trial["measurements"]}, expanded=False)
             st.code(redact((source / trial["folder"] / "patch.diff").read_text(encoding="utf-8")), language="diff")
     with st.expander("候选筛选、成本与审查"):

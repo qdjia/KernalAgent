@@ -7,13 +7,14 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+from zipfile import ZipFile
 
 from kernalagent.attention_input import pack_tensor
 from kernalagent.source_replay import captured_digests, restore_capture
 from kernalagent.source_rules import find_rewrites, rewrite_source
 from kernalagent.source_runtime import check_reference, checked_call, guard, load_entry, materialize_cases, measure_entry, validate_inputs
 from kernalagent.source_search import run_source_search
-from kernalagent.source_task import measure_pairs, review_results
+from kernalagent.source_task import check_candidate, measure_pairs, review_results
 from kernalagent.workbench import Workbench
 
 try:
@@ -136,6 +137,49 @@ class SourceReplayTests(unittest.TestCase):
             (folder / "inputs.json").write_text(json.dumps(raw), encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "input specification fingerprint changed"):
                 run_source_search(workbench.run_dir(run_id), job, folder / "source.py", folder / "inputs.json", measure=None)
+
+    def test_two_tensor_replay_checks_second_output_and_layout(self):
+        source = self.SOURCE.replace("return x * weight + eps", "return x * weight + eps, x + eps")
+        capture = self.example()
+        (x, _, epsilon), _ = restore_capture(capture, "cpu")
+        capture["output"] = {"tuple": [capture["output"], pack_tensor(x + epsilon)]}
+        capture["workload"].update(outputs=["output", "weights"], source_sha256=hashlib.sha256(source.encode()).hexdigest())
+        raw = {"scenarios": [{"name": "decode", "capture": capture}]}
+        settings = validate_inputs(raw, source, "forward")
+        inputs, expected = restore_capture(capture, "cpu")
+        fn = load_entry(source, Path("fixture.py"), "forward")
+        result = check_reference(checked_call(fn, inputs), expected, settings)
+        self.assertEqual(result["output_max_abs_errors"], [0.0, 0.0])
+        self.assertEqual(expected[1].stride(), x.stride())
+        for alternative in ("x + eps + 1", "(x + eps).contiguous()"):
+            other = load_entry(source.replace(", x + eps", ", " + alternative), Path("candidate.py"), "forward")
+            self.assertFalse(check_candidate(fn, other, inputs, settings)["passed"])
+
+    def test_grouped_eager_decode_preserves_explicit_mask_and_both_outputs(self):
+        path = EXAMPLES.parents[1] / "portfolio/source-eager-attention/evidence.zip"
+        with ZipFile(path) as bundle:
+            source = bundle.read("original.py").decode("utf-8")
+            spec = json.loads(bundle.read("input-spec.json"))
+        entry = "llama_eager_attention"
+        [rule] = find_rewrites(source, entry)
+        settings = validate_inputs(spec, source, entry)
+        self.assertIsNone(guard(rule, list(rule.arguments), settings["scenarios"]))
+        decode = settings["scenarios"][1]
+        wrong_groups = {**decode, "args": [*decode["args"][:6], {"scalar": 2}, decode["args"][7]]}
+        self.assertIn("GQA groups", guard(rule, list(rule.arguments), [wrong_groups]))
+
+        generator = torch.Generator().manual_seed(1)
+        q = torch.randn((1, 4, 1, 8), generator=generator, dtype=torch.float16)
+        k, v = (torch.randn((1, 2, 5, 8), generator=generator, dtype=torch.float16) for _ in range(2))
+        mask = torch.zeros((1, 1, 1, 5), dtype=torch.float16)
+        mask[..., :2] = torch.finfo(torch.float16).min
+        args = (q, k, v, mask, 8**-0.5, 0.0, 2, False)
+        baseline = load_entry(source, Path("baseline.py"), entry)
+        candidate = load_entry(rewrite_source(source, entry, rule), Path("candidate.py"), entry)
+        self.assertTrue(check_candidate(baseline, candidate, args, settings)["passed"])
+        _, weights = candidate(*args)
+        self.assertEqual(weights.shape, (1, 4, 1, 5))
+        self.assertEqual(torch.count_nonzero(weights[..., :2]).item(), 0)
 
     def test_scalar_first_capture_reaches_cuda_events(self):
         if not torch.cuda.is_available():

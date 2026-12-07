@@ -24,7 +24,7 @@ PINNED_SHA256 = dict(zip(FILES, (
 )))
 
 
-def load_smol(model_dir, revision, layer, dtype):
+def load_smol(model_dir, revision, layer, dtype, *, attention="sdpa"):
     import torch
     from transformers import AutoModelForCausalLM, AutoTokenizer, __version__ as transformers_version
 
@@ -39,7 +39,7 @@ def load_smol(model_dir, revision, layer, dtype):
         raise ValueError(f"local assets do not match {MODEL} at {revision}: {mismatches}")
     tokenizer = AutoTokenizer.from_pretrained(model_dir, local_files_only=True, trust_remote_code=False)
     model = AutoModelForCausalLM.from_pretrained(model_dir, local_files_only=True, trust_remote_code=False,
-                                                 use_safetensors=True, attn_implementation="sdpa",
+                                                 use_safetensors=True, attn_implementation=attention,
                                                  dtype=getattr(torch, dtype)).eval().to("cuda")
     if model.config.model_type != "llama" or not 0 <= layer < model.config.num_hidden_layers:
         raise ValueError("capture expects the Llama-style SmolLM2 architecture and an existing layer")

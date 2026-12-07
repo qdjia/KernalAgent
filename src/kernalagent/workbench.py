@@ -21,15 +21,21 @@ from .rounds import candidate_for, initial_pairs, read_saved_plan
 REPO = Path(__file__).resolve().parents[2]
 PLANS = {"attention": REPO / "portfolio/attention/plan.json", "softmax": REPO / "portfolio/live/plan.json"}
 DEMO = REPO / "portfolio/attention"
-RMSNORM_DEMO = REPO / "portfolio/source-rmsnorm/evidence.zip"
-RMSNORM_CALIBRATION = REPO / "portfolio/source-rmsnorm/calibration/summary.json"
+SOURCE_DEMOS = {
+    "SmolLM2 RMSNorm 实测输入": ("llama_rms_norm", REPO / "portfolio/source-rmsnorm/evidence.zip"),
+    "SmolLM2 Eager Attention 实测输入": ("llama_eager_attention", REPO / "portfolio/source-eager-attention/evidence.zip"),
+}
+SOURCE_CALIBRATIONS = {
+    "llama_rms_norm": REPO / "portfolio/source-rmsnorm/calibration/summary.json",
+    "llama_eager_attention": REPO / "portfolio/source-eager-attention/summary.json",
+}
 
 
-def read_rmsnorm_example():
+def read_source_example(bundle):
     from .source_replay import MAX_INPUT_SPEC
 
     try:
-        with ZipFile(RMSNORM_DEMO) as package:
+        with ZipFile(bundle) as package:
             manifest = dict(reversed(line.split("  ", 1)) for line in package.read("SHA256SUMS").decode().splitlines())
             records = []
             for name, limit in (("original.py", 128 * 1024), ("input-spec.json", MAX_INPUT_SPEC)):
@@ -40,7 +46,7 @@ def read_rmsnorm_example():
                     raise ValueError(f"capture fixture checksum differs: {name}")
                 records.append(content.decode("utf-8"))
     except (OSError, BadZipFile, KeyError) as error:
-        raise ValueError(f"could not load the packaged RMSNorm capture: {error}") from error
+        raise ValueError(f"could not load the packaged source capture: {error}") from error
     return tuple(records)
 
 

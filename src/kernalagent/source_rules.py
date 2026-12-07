@@ -12,6 +12,7 @@ class Rewrite:
     last: int
     arguments: tuple[str, ...]
     scale: float | None = None
+    helper_lines: tuple[int, int] | None = None
 
     @property
     def id(self):
@@ -107,6 +108,37 @@ _output = weight * hidden_states.to(input_dtype)
     return Rewrite("rms_norm", first.lineno, last.end_lineno, args)
 
 
+def match_llama_eager(tree, fn):
+    args = ("query", "key", "value", "attention_mask", "scaling", "dropout", "num_key_value_groups", "training")
+    if tuple(arg.arg for arg in (*fn.args.posonlyargs, *fn.args.args)) != args:
+        return None
+    forward = ast.parse("""key_states = repeat_kv(key, num_key_value_groups)
+value_states = repeat_kv(value, num_key_value_groups)
+attn_weights = torch.matmul(query, key_states.transpose(2, 3)) * scaling
+if attention_mask is not None:
+    causal_mask = attention_mask[:, :, :, :key_states.shape[-2]]
+    attn_weights = attn_weights + causal_mask
+attn_weights = nn.functional.softmax(attn_weights, dim=-1, dtype=torch.float32).to(query.dtype)
+attn_weights = nn.functional.dropout(attn_weights, p=dropout, training=training)
+attn_output = torch.matmul(attn_weights, value_states)
+attn_output = attn_output.transpose(1, 2).contiguous()
+return attn_output, attn_weights
+""")
+    if [ast.dump(stmt) for stmt in fn.body] != [ast.dump(stmt) for stmt in forward.body]:
+        return None
+    helpers = [item for item in tree.body if isinstance(item, ast.FunctionDef) and item.name == "repeat_kv"]
+    helper = ast.parse("""batch, num_key_value_heads, slen, head_dim = hidden_states.shape
+if n_rep == 1:
+    return hidden_states
+hidden_states = hidden_states[:, :, None, :, :].expand(batch, num_key_value_heads, n_rep, slen, head_dim)
+return hidden_states.reshape(batch, num_key_value_heads * n_rep, slen, head_dim)
+""")
+    if len(helpers) != 1 or [ast.dump(stmt) for stmt in helpers[0].body[1:]] != [ast.dump(stmt) for stmt in helper.body]:
+        return None
+    repeat = helpers[0]
+    return Rewrite("llama_gqa", fn.body[0].lineno, fn.body[6].end_lineno, args, helper_lines=(repeat.lineno, repeat.end_lineno))
+
+
 def find_rewrites(source, entry):
     tree, fn = parse_entry(source, entry)
     torch_imported = any(isinstance(node, ast.Import) and any(alias.name == "torch" and alias.asname in (None, "torch")
@@ -116,6 +148,8 @@ def find_rewrites(source, entry):
         return []
     if rms_norm := match_rms_norm(fn, source):
         return [rms_norm]
+    if eager := match_llama_eager(tree, fn):
+        return [eager]
     result = []
     for index, (first, second, final) in enumerate(zip(fn.body, fn.body[1:], fn.body[2:])):
         if not all(isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 and name(stmt.targets[0]) for stmt in (first, second)):
@@ -146,6 +180,21 @@ def find_rewrites(source, entry):
 
 def rewrite_source(source, entry, rewrite):
     _, fn = parse_entry(source, entry)
+    if rewrite.rule == "llama_gqa":
+        lines = source.splitlines(keepends=True)
+        preserved = "".join(lines[fn.body[2].end_lineno:fn.body[5].end_lineno]).replace("key_states.shape[-2]", "key.shape[-2]")
+        lines[rewrite.first - 1:rewrite.last] = [
+            "    batch, heads, query_length, width = query.shape\n"
+            "    kv_heads, key_length = key.shape[1:3]\n"
+            "    rows = num_key_value_groups * query_length\n"
+            "    grouped_query = query.reshape(batch, kv_heads, rows, width)\n"
+            "    scores = torch.matmul(grouped_query, key.transpose(2, 3))\n"
+            "    attn_weights = scores.reshape(batch, heads, query_length, key_length) * scaling\n",
+            preserved,
+            "    grouped_weights = attn_weights.reshape(batch, kv_heads, rows, key_length)\n"
+            "    attn_output = torch.matmul(grouped_weights, value).reshape(batch, heads, query_length, width)\n",
+        ]
+        return "".join(lines)
     final = next(stmt for stmt in fn.body if stmt.end_lineno == rewrite.last)
     lhs = "return " if isinstance(final, ast.Return) else f"{name(final.targets[0])} = "
     if rewrite.rule == "softmax":

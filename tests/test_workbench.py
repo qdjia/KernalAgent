@@ -1,0 +1,70 @@
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from kernalagent.workbench import DEMO, PLANS, REPO, Workbench, preview_plan, read_results, read_round, redact
+
+try:
+    from streamlit.testing.v1 import AppTest
+except ImportError:
+    AppTest = None
+
+
+class WorkbenchTests(unittest.TestCase):
+    def test_preview_validates_budget_and_presents_verified_backends(self):
+        preview = preview_plan("attention", 13)
+        self.assertEqual((preview["initial"], preview["remaining"]), (12, 1))
+        self.assertEqual([row["name"] for row in preview["scenarios"]], ["prefill", "decode"])
+        self.assertFalse(preview["scenarios"][1]["backends"]["sdpa_flash"]["supported"])
+        with self.assertRaisesRegex(ValueError, "12"):
+            preview_plan("attention", 11)
+        self.assertEqual([row["name"] for row in preview_plan("softmax")["scenarios"]], ["synthetic", "resnet18"])
+
+    def test_repeated_submission_reuses_run_and_does_not_spawn_again(self):
+        with tempfile.TemporaryDirectory(prefix="ka-") as folder, patch("kernalagent.workbench.subprocess.Popen") as spawn:
+            app = Workbench(folder)
+            first = app.submit("a" * 32, "attention", "Decode", "adaptive", 13)
+            again = app.submit("a" * 32, "softmax", "different", "rules", 14)
+            self.assertEqual(first, again)
+            self.assertEqual(app.status(first["run_id"])["status"], "running")
+            self.assertEqual(len(app.history()), 1)
+            spawn.assert_called_once()
+
+    def test_verification_rejects_tampering_and_redacts_credentials(self):
+        with tempfile.TemporaryDirectory(prefix="ka-") as folder:
+            copy = shutil.copytree(DEMO, Path(folder) / "b")
+            ref = "decode/ab/torch_builtin/3/complete.json"
+            record, runs = read_round(copy, ref)
+            self.assertEqual(len(runs), 2)
+            raw = (copy / ref).parent / record["artifacts"][0]["file"]
+            raw.write_bytes(raw.read_bytes() + b"\n")
+            with self.assertRaisesRegex(ValueError, "SHA-256"):
+                read_round(copy, ref)
+            capture = copy / "inputs/decode/decode-sdpa.json"
+            capture.write_bytes(capture.read_bytes() + b"\n")
+            with patch.dict(PLANS, {"attention": copy / "plan.json"}):
+                with self.assertRaisesRegex(ValueError, "input_sha256 differs"):
+                    preview_plan("attention")
+            (copy / "report.md").write_text("changed", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "manifest mismatch"):
+                read_results(copy, verified_bundle=True)
+        with patch.dict("os.environ", {"API_KEY": "test-secret"}):
+            self.assertEqual(redact({"api_key": "test-secret", "error": "Bearer test-secret"}),
+                             {"error": "Bearer [已脱敏]"})
+
+
+@unittest.skipIf(AppTest is None, "Streamlit ui extra is required")
+class WorkbenchAppTests(unittest.TestCase):
+    def test_offline_demo_shows_decode_decision_and_budget_error(self):
+        app = AppTest.from_file(str(REPO / "src/kernalagent/workbench_app.py"), default_timeout=30)
+        app.query_params["page"] = "new"
+        app.run()
+        self.assertFalse(app.exception)
+        app.number_input[0].set_value(11).run()
+        self.assertIn("总预算至少需要 12 对", app.error[0].value)
+        app.button(key="demo_nav").click().run()
+        self.assertFalse(app.exception)
+        self.assertIn("75 个文件", app.success[0].value)
+        self.assertIn("证据不足以替换", [item.value.strip("*") for item in app.markdown])

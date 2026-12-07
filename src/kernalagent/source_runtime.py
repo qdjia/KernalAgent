@@ -1,0 +1,222 @@
+"""Input generation, source-line profiling and full-entry CUDA timing."""
+
+import hashlib
+import math
+import re
+import sys
+from ctypes import string_at
+from types import SimpleNamespace
+
+from .source_rules import parse_entry
+
+DTYPES = {"float16", "bfloat16", "float32", "bool"}
+
+
+def validate_inputs(raw, source, entry):
+    _, function = parse_entry(source, entry)
+    count = len(function.args.posonlyargs) + len(function.args.args)
+    settings = {"warmup": 20, "samples": 35, "block_size": 4, "rounds": 3, "rtol": 0.001, "atol": 0.0001}
+    if not isinstance(raw, dict) or set(raw) - (settings.keys() | {"scenarios"}):
+        raise ValueError("invalid input specification fields")
+    settings.update(raw)
+    for key, low, high in (("warmup", 1, 200), ("samples", 5, 200), ("block_size", 1, 64), ("rounds", 2, 8)):
+        if type(settings[key]) is not int or not low <= settings[key] <= high:
+            raise ValueError(f"{key} must be between {low} and {high}")
+    for key in ("rtol", "atol"):
+        if type(settings[key]) not in (int, float) or not math.isfinite(settings[key]) or not 0 <= settings[key] <= 0.05:
+            raise ValueError(f"invalid {key}; expected a finite tolerance between 0 and 0.05")
+    cases = settings.get("scenarios")
+    if not isinstance(cases, list) or not 1 <= len(cases) <= 8:
+        raise ValueError("scenarios must contain 1–8 input cases")
+    names = set()
+    for case in cases:
+        if not isinstance(case, dict) or set(case) != {"name", "seed", "args"}:
+            raise ValueError("each scenario requires name, seed and args")
+        label, seed, args = case["name"], case["seed"], case["args"]
+        if not isinstance(label, str) or not re.fullmatch(r"[a-z0-9_-]{1,24}", label) or label in names:
+            raise ValueError("scenario names must be unique lowercase identifiers")
+        if type(seed) is not int or not 0 <= seed < 2**63 or not isinstance(args, list) or len(args) != count:
+            raise ValueError(f"{label}: invalid seed or positional argument count (expected {count})")
+        names.add(label)
+        total = 0
+        for spec in args:
+            if not isinstance(spec, dict) or set(spec) != {"shape", "dtype", "device"}:
+                raise ValueError(f"{label}: each argument requires shape, dtype and device")
+            shape, dtype = spec["shape"], spec["dtype"]
+            if spec["device"] != "cuda" or not isinstance(dtype, str) or dtype not in DTYPES:
+                raise ValueError(f"{label}: use CUDA and a supported dtype: {', '.join(sorted(DTYPES))}")
+            if not isinstance(shape, list) or not 1 <= len(shape) <= 5 or any(type(n) is not int or n < 1 for n in shape):
+                raise ValueError(f"{label}: shape requires 1–5 positive integer dimensions")
+            total += 4 * math.prod(shape)
+        if total > 128 * 1024 * 1024:
+            raise ValueError(f"{label}: generated inputs exceed 128 MiB")
+    return settings
+
+
+def inputs_for(case):
+    import torch
+
+    generator = torch.Generator(device="cpu").manual_seed(case["seed"])
+    values, digests = [], []
+    for spec in case["args"]:
+        raw = torch.randn(spec["shape"], dtype=torch.float32, generator=generator)
+        cpu = raw.gt(0) if spec["dtype"] == "bool" else raw.to(getattr(torch, spec["dtype"]))
+        digests.append(hashlib.sha256(string_at(cpu.data_ptr(), cpu.numel() * cpu.element_size())).hexdigest())
+        values.append(cpu.to("cuda"))
+    return tuple(values), digests
+
+
+def load_entry(source, filename, entry):
+    namespace = {"__name__": "kernalagent_user_source", "__file__": str(filename)}
+    exec(compile(source, str(filename), "exec"), namespace)
+    return namespace[entry]
+
+
+def _tensor_output(value, input_pointers):
+    import torch
+
+    if isinstance(value, torch.Tensor):
+        if value.layout != torch.strided:
+            raise ValueError("output tensor must have strided layout")
+        if (value.is_floating_point() or value.is_complex()) and not torch.isfinite(value).all().item():
+            raise ValueError("output tensor contains non-finite values")
+        pointer = value.untyped_storage().data_ptr()
+        return ("tensor", value.clone(), str(value.device), input_pointers.get(pointer), value.stride())
+    if type(value) in (list, tuple):
+        return (type(value).__name__, [_tensor_output(item, input_pointers) for item in value])
+    if type(value) is dict and all(type(key) is str for key in value):
+        return ("dict", {key: _tensor_output(item, input_pointers) for key, item in value.items()})
+    if value is None or type(value) in (str, bool, int, float):
+        if type(value) is float and not math.isfinite(value):
+            raise ValueError("scalar output is non-finite")
+        return (type(value).__name__, value)
+    raise ValueError(f"unsupported output structure: {type(value).__name__}")
+
+
+def checked_call(function, inputs):
+    import torch
+
+    copies = [tensor.clone() for tensor in inputs]
+    input_meta = [(tensor.shape, tensor.stride(), tensor.data_ptr(), tensor._version) for tensor in inputs]
+    cpu_rng, gpu_rng = torch.get_rng_state(), torch.cuda.get_rng_state()
+    output = function(*inputs)
+    for tensor, previous, meta in zip(inputs, copies, input_meta):
+        if (tensor.shape, tensor.stride(), tensor.data_ptr(), tensor._version) != meta or not torch.equal(tensor, previous):
+            raise ValueError("entry mutated an input tensor")
+    if not torch.equal(cpu_rng, torch.get_rng_state()) or not torch.equal(gpu_rng, torch.cuda.get_rng_state()):
+        raise ValueError("entry consumed random state")
+    pointers = {tensor.untyped_storage().data_ptr(): index for index, tensor in enumerate(inputs)}
+    return _tensor_output(output, pointers)
+
+
+def compare_outputs(origin, candidate, rtol, atol):
+    import torch
+
+    kind, left, *metadata = origin
+    other, right, *candidate_meta = candidate
+    if kind != other or metadata != candidate_meta:
+        raise ValueError("output structure, device, input alias or stride changed")
+    if kind == "tensor":
+        torch.testing.assert_close(left, right, rtol=rtol, atol=atol)
+        if not left.numel() or not (left.is_floating_point() or left.is_complex()):
+            return 0.0
+        common_dtype = torch.complex128 if left.is_complex() else torch.float64
+        return (left.to(common_dtype) - right.to(common_dtype)).abs().max().item()
+    if kind in ("tuple", "list", "dict"):
+        if len(left) != len(right) or (kind == "dict" and left.keys() != right.keys()):
+            raise ValueError("output container keys or length changed")
+        pairs = ((left[key], right[key]) for key in left) if kind == "dict" else zip(left, right)
+        return max((compare_outputs(a, b, rtol, atol) for a, b in pairs), default=0.0)
+    if left != right:
+        raise ValueError("non-tensor output changed")
+    return 0.0
+
+
+def guard(rewrite, parameters, cases):
+    if not all(argument in parameters for argument in rewrite.arguments):
+        return "rewrite operands must be direct input tensors"
+    for case in cases:
+        specs = [case["args"][parameters.index(argument)] for argument in rewrite.arguments]
+        if any(spec["dtype"] == "bool" for spec in specs):
+            return f"{case['name']}: fused operation requires floating-point operands"
+        if rewrite.rule == "sdpa":
+            q, k, v = [spec["shape"] for spec in specs]
+            if (not all(len(shape) == 4 for shape in (q, k, v)) or q[:2] != k[:2] or k != v or q[-1] != k[-1]
+                or len({spec["dtype"] for spec in specs}) != 1):
+                return f"{case['name']}: SDPA requires matching B/H/head dimensions and dtype, without GQA broadcasting"
+    return None
+
+
+def profile_entry(function, filename, inputs, *, repeats=3):
+    import torch
+    from torch.utils._python_dispatch import TorchDispatchMode
+
+    labels, intervals = {}, []
+
+    class Capture(TorchDispatchMode):
+        def __init__(self, profiler_active):
+            self.profiler_active = profiler_active
+
+        def __torch_dispatch__(self, func, types, args=(), kwargs=None):
+            frame = sys._getframe(1)
+            line = None
+            while frame:
+                if frame.f_code.co_filename == str(filename):
+                    line = frame.f_lineno
+                    break
+                frame = frame.f_back
+            operator = str(func)
+            shapes = tuple(tuple(arg.shape) for arg in args if isinstance(arg, torch.Tensor))
+            key = (line, operator, shapes)
+            label = labels.setdefault(key, f"source-op-{len(labels) + 1}")
+            if self.profiler_active:
+                with torch.profiler.record_function(label):
+                    return func(*args, **(kwargs or {}))
+            start, stop = torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True)
+            start.record()
+            output = func(*args, **(kwargs or {}))
+            stop.record()
+            intervals.append((label, start, stop))
+            return output
+
+    def execute(profile):
+        with Capture(profile):
+            for _ in range(repeats):
+                function(*inputs)
+        torch.cuda.synchronize()
+
+    activities = torch.profiler.ProfilerActivity
+    limitation = None
+    try:
+        with torch.profiler.profile(activities=[activities.CPU, activities.CUDA], record_shapes=True) as trace:
+            execute(True)
+    except (OSError, RuntimeError) as error:
+        limitation = f"CUDA profiler unavailable ({type(error).__name__}); used CPU ATen events and per-operator CUDA events."
+        labels.clear()
+        with torch.profiler.profile(activities=[activities.CPU], record_shapes=True) as trace:
+            execute(True)
+    events = {event.key: event for event in trace.key_averages() if event.key.startswith("source-op-")}
+    attributed = any(event.device_time_total > 0 for event in events.values())
+    elapsed = {}
+    if not attributed:
+        limitation = limitation or "Profiler did not attribute CUDA time to source scopes; used per-operator CUDA events."
+        execute(False)
+        for label, start, stop in intervals:
+            elapsed[label] = elapsed.get(label, 0.0) + start.elapsed_time(stop) * 1000
+    rows = []
+    for (line, operator, shapes), label in labels.items():
+        event = events.get(label)
+        if event is not None:
+            rows.append({"line": line, "operator": operator, "shapes": [list(shape) for shape in shapes], "calls": event.count,
+                         "cuda_us": event.device_time_total if attributed else elapsed.get(label, 0.0),
+                         "cpu_us": event.cpu_time_total})
+    return {"rows": sorted(rows, key=lambda item: item["cuda_us"], reverse=True), "limitation": limitation,
+            "timing": "pytorch_profiler_cuda_us" if attributed else "cuda_events_per_aten_us", "repeats": repeats}
+
+
+def measure_entry(function, inputs, settings):
+    from .benchmark import measure
+
+    block = settings["block_size"]
+    config = SimpleNamespace(warmup=settings["warmup"], samples=settings["samples"])
+    return [value / block for value in measure(function, inputs, config, block)]

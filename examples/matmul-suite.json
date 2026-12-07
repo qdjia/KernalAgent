@@ -1,9 +1,0 @@
-{
-  "operator": "matmul",
-  "baseline": "torch_builtin",
-  "candidate": "torch_eager",
-  "cases": [
-    {"name": "decode", "shape": [4, 1024, 4096], "dtype": "float16", "warmup": 20, "samples": 50, "seed": 42},
-    {"name": "prefill", "shape": [512, 1024, 4096], "dtype": "float16", "warmup": 20, "samples": 50, "seed": 42}
-  ]
-}

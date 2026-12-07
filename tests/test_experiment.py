@@ -5,7 +5,6 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from kernalagent.agent import parse_request
 from kernalagent.compare import comparable_runs, read_run
 from kernalagent.experiment import BLOCK_TIMING_METHOD, save_result
 from kernalagent.rounds import evaluate, load_plan, run_scenario, validate_plan
@@ -15,29 +14,16 @@ LEGACY_BASELINE = EXAMPLES / "results" / "softmax-torch-builtin.json"
 LEGACY_EAGER = EXAMPLES / "results" / "softmax-torch-eager.json"
 
 
-class IntentTests(unittest.TestCase):
-    def test_negated_profile(self):
-        for request in (
-            "Softmax 4x32, baseline torch_eager, candidate nvrtc_fused. Do not profile.",
-            "Softmax [4, 32]，以 torch_eager 为基线，nvrtc_fused 为候选，不要采集 Nsight",
-            "Softmax 4x32, collect Nsight? No, do not profile.",
-        ):
-            with self.subTest(request=request):
-                self.assertFalse(parse_request(request)["profile"])
-        plan = parse_request("Softmax [4, 32]，以 torch_eager 为基线，nvrtc_fused 为候选，不要采集 Nsight")
-        self.assertEqual((plan["baseline"], plan["candidate"]), ("torch_eager", "nvrtc_fused"))
-
-    def test_positive_profile_and_override(self):
-        self.assertTrue(parse_request("Softmax 4x32, collect Nsight")["profile"])
-        self.assertFalse(parse_request("Softmax 4x32, profile", profile=False)["profile"])
-
+class PlanTests(unittest.TestCase):
     def test_unknown_implementation(self):
-        for request in ("Softmax 4x32 candidate unknown_impl", "Softmax 4x32 torch_builtin vs mystery"):
-            with self.subTest(request=request), self.assertRaisesRegex(ValueError, "unsupported implementation"):
-                parse_request(request)
         plan = load_plan(EXAMPLES / "softmax-experiment.json", candidate="unknown_impl")
         with self.assertRaisesRegex(ValueError, "unknown_impl"):
             validate_plan(plan, EXAMPLES)
+
+    def test_explicit_profile_override_is_preserved(self):
+        for profile in (True, False):
+            plan = load_plan(EXAMPLES / "softmax-experiment.json", profile=profile)
+            self.assertIs(validate_plan(plan, EXAMPLES)["profile"], profile)
 
 
 class ResultTests(unittest.TestCase):

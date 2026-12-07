@@ -1,10 +1,9 @@
 import os
-import re
 from pathlib import Path
 from statistics import median
 
 from .compare import comparable_runs
-from .experiment import IMPLEMENTATIONS, ExperimentConfig, load_case, load_object, save_result
+from .experiment import ExperimentConfig, load_case, load_object, save_result
 
 
 def bench(
@@ -32,45 +31,6 @@ def bench(
         raise RuntimeError(f"correctness check failed. See {output} for details.")
     print(f"Saved {len(result['latencies_ms'])} CUDA latency samples to {output}")
     return result
-
-
-def run_suite(path: Path, output: Path) -> None:
-    suite = load_object(path)
-    if set(suite) != {"operator", "baseline", "candidate", "cases"}:
-        raise ValueError("suite requires operator, baseline, candidate and cases")
-    if suite["operator"] == "attention":
-        raise ValueError("Attention suites require captured Q/K/V. Use `attention plan` and `experiment` or `task start`.")
-    baseline, candidate = suite["baseline"], suite["candidate"]
-    if baseline not in IMPLEMENTATIONS or candidate not in IMPLEMENTATIONS:
-        raise ValueError("suite baseline and candidate must name supported implementations")
-    if not isinstance(suite["cases"], list) or not suite["cases"]:
-        raise ValueError("suite cases must be a nonempty array")
-
-    cases = {}
-    for case in suite["cases"]:
-        if not isinstance(case, dict) or not isinstance(case.get("name"), str):
-            raise ValueError("each suite case requires a name and a benchmark configuration")
-        name = case["name"]
-        if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", name) or name in cases:
-            raise ValueError(f"invalid or duplicate case name: {name}")
-        config = {key: value for key, value in case.items() if key != "name"}
-        ExperimentConfig.parse(config, suite["operator"])
-        cases[name] = {"operator": suite["operator"], **config}
-
-    output.mkdir(parents=True, exist_ok=False)
-    lines = ["# Suite results", "", "| Case | Shape | Baseline (ms) | Candidate (ms) | Speedup |", "|---|---|---:|---:|---:|"]
-    for name, config in cases.items():
-        directory = output / name
-        config_path = directory / "config.json"
-        baseline_path, candidate_path = directory / "baseline.json", directory / "candidate.json"
-        save_result(config_path, config)
-        bench(config_path, baseline, baseline_path)
-        bench(config_path, candidate, candidate_path)
-        left, right = comparable_runs(baseline_path, candidate_path)
-        base, cand = median(left.latencies_ms), median(right.latencies_ms)
-        lines.append(f"| [{name}]({name}/report.md) | {config['shape']} | {base:.6f} | {cand:.6f} | {base/cand:.4f}x |")
-        write_report(baseline_path, candidate_path, directory / "report.md", config=config_path)
-    (output / "report.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def link(path: Path, report: Path) -> str:

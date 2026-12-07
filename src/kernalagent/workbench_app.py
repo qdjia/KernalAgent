@@ -1,0 +1,423 @@
+"""Streamlit pages for local experiments and verified evidence."""
+
+import os
+from pathlib import Path
+from statistics import median
+from uuid import uuid4
+
+import altair as alt
+import streamlit as st
+
+from kernalagent.experiment import load_object
+from kernalagent.model_api import MODES
+from kernalagent.workbench import DEMO, Workbench, export_source_zip, export_zip, preview_plan, read_results, read_round, redact
+
+PAGES = {"source": "优化源码", "new": "新建实验", "runs": "运行记录", "results": "结果与证据"}
+PLAN_LABELS = {"attention": "Attention · SmolLM2", "softmax": "Softmax · 合成与 ResNet-18"}
+SCENES = {"prefill": "Prefill", "decode": "Decode", "synthetic": "Synthetic", "resnet18": "ResNet-18"}
+GOALS = {"attention": {"优先 Decode": "优先评估单 token Decode，证据不足时允许追加一个配对。",
+                       "优先 Prefill": "优先评估 Prefill。根据配对差和噪声阈值判断是否更换后端。"},
+         "softmax": {"优先 ResNet-18": "优先评估 ResNet-18 logits 上的 Softmax 候选。",
+                     "优先合成输入": "优先评估合成输入上的 Softmax 候选。"}}
+STATUSES = {"running": ("运行中", "info"), "recoverable": ("可恢复", "warning"),
+            "finished": ("已完成", "success"), "failed": ("失败", "error")}
+NODES = {"plan": "核对计划", "decide": "选择下一步", "execute_pair": "执行 CUDA 配对",
+         "evaluate": "计算统计事实", "report": "生成报告"}
+ROLES = {"planner": "主控", "reviewer": "审查", "rules": "规则"}
+ROUTES = {"initial_round": "初始配对按计划执行", "only_legal_action": "只有一个合法动作",
+          "single_followup": "只有一个可补测场景", "budget_exhausted": "预算已用完",
+          "triggered": "触发复核", "no_review_trigger": "未触发复核", "strategy_disabled": "策略未启用该角色"}
+TRIGGERS = {"near_noise": "接近噪声阈值", "scenario_conflict": "场景结论不一致", "replacement": "拟替换默认后端"}
+REASONS = {"candidate_slower": "保留默认后端", "supported_speedup": "推荐候选后端",
+           "same_dispatch": "保留默认请求，实际分派相同", "insufficient_evidence": "证据不足以替换"}
+DISPOSITIONS = {"measured": "本次测得", "reused": "复用已有轮次", "recovered": "复用恢复产物"}
+
+
+def navigate(page, run=None, demo=False):
+    params = {"page": page}
+    if run:
+        params["run"] = run
+    if demo:
+        params["source"] = "demo"
+    if page in ("new", "source"):
+        params["draft"] = uuid4().hex
+    st.query_params.from_dict(params)
+    st.rerun()
+
+
+def job_label(job):
+    return f"源码 · {job['filename']}" if job.get("kind") == "source" else PLAN_LABELS[job["plan_key"]]
+
+
+def show_source_form(workbench):
+    st.title("优化源码")
+    st.caption("上传可信的单文件 PyTorch CUDA 推理代码。工作台会在独立进程执行该文件。")
+    cols = st.columns(2)
+    source = cols[0].file_uploader("PyTorch 源码", type="py")
+    inputs = cols[1].file_uploader("样例输入规格", type="json")
+    entry = st.text_input("入口函数名", placeholder="probabilities")
+    goal = st.text_input("优化目标", "保持输出一致，降低整段入口函数的 CUDA 延迟")
+    mode = st.selectbox("决策策略", MODES, index=MODES.index("adaptive"))
+    trusted = st.checkbox("我信任并允许运行这份源码")
+    if st.button("开始源码优化", type="primary", disabled=not (source and inputs and entry and trusted)):
+        try:
+            job = workbench.submit_source(st.query_params["draft"], source.name, source.getvalue().decode("utf-8-sig"),
+                                          inputs.getvalue().decode("utf-8-sig"), entry, goal, mode)
+            navigate("runs", job["run_id"])
+        except (OSError, RuntimeError, SyntaxError, ValueError) as error:
+            st.error(redact(str(error)))
+
+
+def show_new(workbench):
+    st.title("新建实验")
+    plan_key = st.radio("实验计划", PLAN_LABELS, format_func=PLAN_LABELS.get, horizontal=True)
+    goal_choice = st.selectbox("实验目标", [*GOALS[plan_key], "自定义"], key=f"goal_{plan_key}")
+    goal = st.text_area("自定义目标", max_chars=600) if goal_choice == "自定义" else GOALS[plan_key][goal_choice]
+    mode_col, budget_col = st.columns(2)
+    mode = mode_col.selectbox("决策策略", MODES, index=MODES.index("adaptive"))
+    budget = budget_col.number_input("总配对预算", min_value=0, step=1, value=13)
+    try:
+        preview = preview_plan(plan_key)
+    except (OSError, ValueError) as error:
+        st.error(f"计划校验失败。{redact(str(error))}")
+        return
+    first, second = st.columns(2)
+    first.metric("初始配对", preview["initial"])
+    second.metric("剩余补测预算", max(0, budget - preview["initial"]))
+    cols = st.columns(len(preview["scenarios"]))
+    for col, scene in zip(cols, preview["scenarios"]):
+        with col.container(border=True):
+            st.subheader(SCENES.get(scene["name"], scene["name"]))
+            key_shape = f" · KV {scene['key_shape']}" if scene["key_shape"] else ""
+            st.caption(f"{scene['shape']}{key_shape} · {scene['dtype']}")
+            st.markdown(f"**{scene['baseline']}** → **{scene['candidate']}**")
+            st.write(f"输入来源 · {scene['input']}")
+            if scene["backends"]:
+                with st.expander("后端探测"):
+                    for name, probe in scene["backends"].items():
+                        detail = probe.get("actual_backend") if probe["supported"] else probe.get("reason", "未通过验证")
+                        st.write(f"{'可用' if probe['supported'] else '不可用'} · `{name}` · {detail}")
+            if scene["input_sha256"]:
+                with st.expander("输入指纹"):
+                    st.code(scene["input_sha256"])
+    if budget < preview["initial"]:
+        st.error(f"总预算至少需要 {preview['initial']} 对，当前为 {budget} 对。")
+    if st.button("启动实验", type="primary", disabled=budget < preview["initial"] or not goal.strip()):
+        try:
+            job = workbench.submit(st.query_params["draft"], plan_key, goal, mode, budget)
+            navigate("runs", job["run_id"])
+        except (OSError, RuntimeError, ValueError) as error:
+            st.error(redact(str(error)))
+
+
+def timeline(actions, audit, source, verified=None):
+    if not actions:
+        st.caption("任务开始执行后会出现动作记录。")
+        return
+    by_action = {item["action_id"]: item for item in audit}
+    for position, action in reversed(list(enumerate(actions, 1))):
+        action_id = action["action_id"]
+        entry = by_action.get(action_id, {})
+        params = action["parameters"]
+        scene = SCENES.get(params.get("scenario"), params.get("scenario"))
+        label = f"{scene} · {params.get('phase', '').upper()} 第 {params.get('round_number')} 轮" if scene else "结束实验"
+        origin = ROLES.get(entry.get("decision_source"), "规则")
+        with st.expander(f"{position:02d} · {label} · {origin}"):
+            st.write(action["rationale"])
+            st.code(action_id)
+            if action["kind"] == "benchmark_pair":
+                record = (verified or {}).get(action_id)
+                if record:
+                    st.write(f"执行 · {DISPOSITIONS.get(record['disposition'], record['disposition'])}")
+                elif verified is not None:
+                    st.caption("执行 · 待入账")
+                reference = f"{action_id.split('/', 1)[-1]}/complete.json"
+                if (source / reference).is_file():
+                    st.code(reference)
+                    if st.button("查看对应配对记录", key=f"pair_{action_id}"):
+                        st.session_state["timeline_pair"] = action_id
+                    if st.session_state.get("timeline_pair") == action_id:
+                        completion, _ = read_round(source, reference)
+                        st.json(completion, expanded=False)
+            for role, reason in entry.get("routing", {}).items():
+                st.write(f"{ROLES.get(role, role)} · {ROUTES.get(reason, reason)}")
+            if entry.get("review_triggers"):
+                st.caption("审查触发条件 · " + " · ".join(TRIGGERS.get(trigger, trigger) for trigger in entry["review_triggers"]))
+            fact_ids = list(action.get("fact_ids", []))
+            for call in entry.get("calls", []):
+                status = "输出已校验" if call["status"] == "validated" else f"回退 · {call.get('reason', call['status'])}"
+                st.write(f"{ROLES.get(call['role'], call['role'])} · {call.get('model') or '规则'} · {status}")
+                output = call.get("output", {})
+                selected = output.get("selected", output)
+                fact_ids.extend(selected.get("fact_ids", []))
+                if output.get("verdict"):
+                    st.caption(f"审查裁决 · {output['verdict']}")
+                if selected.get("rationale") and selected["rationale"] != action["rationale"]:
+                    st.caption(selected["rationale"])
+            facts = entry.get("facts", {})
+            if fact_ids:
+                st.markdown("**选择依据与事实 ID**")
+                st.json({key: facts.get(key) for key in dict.fromkeys(fact_ids)}, expanded=True)
+            if action.get("evidence"):
+                st.markdown("**证据路径**")
+                st.code("\n".join(action["evidence"]))
+
+
+@st.fragment(run_every=1.5)
+def poll_run(workbench, run_id):
+    try:
+        value = workbench.status(run_id)
+    except (OSError, RuntimeError, ValueError, ImportError) as error:
+        st.error(redact(str(error)))
+        return
+    if value["status"] != "running":
+        st.rerun()
+    show_run_state(workbench, run_id, value)
+
+
+def show_run_state(workbench, run_id, value):
+    job, task = value["job"], value["task"] or {}
+    status, banner = STATUSES[value["status"]]
+    getattr(st, banner)(status)
+    if job.get("error"):
+        explanation = "GPU 正由另一个任务测量，可稍后续跑。" if "gpu-benchmark.lock" in job["error"] else job["error"]
+        st.caption(explanation)
+    st.code(run_id)
+    st.caption(f"{job_label(job)} · {job['mode']} · {job['goal']}")
+    completed = task.get("completed_pairs", 0)
+    metrics = st.columns(3)
+    metrics[0].metric("已完成配对", completed)
+    metrics[1].metric("剩余配对预算", task.get("remaining_budget", job["budget"] - completed))
+    metrics[2].metric("已提交到磁盘", value["committed"])
+    if value["committed"] > completed:
+        st.warning("已有配对结果提交，检查点尚未入账。续跑会核验并复用该配对。")
+    if task.get("next_nodes"):
+        st.write("下一步 · " + " → ".join(NODES.get(node, node) for node in task["next_nodes"]))
+        if pending := task.get("pending_action"):
+            st.code(pending["action_id"])
+    elif value["status"] == "running":
+        stage = {"profiling": "执行入口并定位热点", "selecting": "选择优化位置", "checking": "验证候选正确性",
+                 "benchmarking": "测量整段入口函数", "reviewing": "审查测量与结论"}.get(task.get("stage"), "Worker 正在初始化。")
+        st.caption(stage)
+    if value["status"] == "recoverable" and st.button("续跑此任务", type="primary"):
+        try:
+            workbench.resume(run_id)
+            st.rerun()
+        except (OSError, RuntimeError, ValueError) as error:
+            st.error(redact(str(error)))
+    if value["status"] == "finished" and st.button("查看分场景结果", type="primary"):
+        navigate("results", run_id)
+    if job.get("kind") == "source":
+        if task:
+            st.write(f"已复用配对 · {task.get('reused_pairs', 0)}")
+        for file, title in (("profile.json", "热点证据"), ("selection.json", "策略与主控审计")):
+            path = workbench.run_dir(run_id) / file
+            if path.is_file():
+                with st.expander(title):
+                    st.json(redact(load_object(path)["result"]), expanded=False)
+        return
+    st.subheader("动作时间线")
+    timeline(task.get("decisions", []), task.get("audit", []), workbench.run_dir(run_id), task.get("verified", {}))
+    if task.get("verified"):
+        with st.expander("已完成配对明细"):
+            st.dataframe([{"配对": pair.removeprefix(run_id + "/"), "状态": DISPOSITIONS.get(ref["disposition"], ref["disposition"]),
+                           "证据": ref["completion"]} for pair, ref in task["verified"].items()], hide_index=True)
+
+
+def show_runs(workbench):
+    st.title("运行记录")
+    history = workbench.history()
+    if not history:
+        st.info("还没有浏览器提交的任务。")
+        return
+    ids = [job["run_id"] for job in history]
+    selected = st.query_params.get("run", ids[0])
+    if selected not in ids:
+        st.error("当前工作台没有这个 run_id。")
+        selected = ids[0]
+    if len(ids) > 1:
+        labels = {job["run_id"]: f"{job_label(job)} · {job['run_id']}" for job in history}
+        chosen = st.selectbox("选择运行", ids, index=ids.index(selected), format_func=labels.get)
+        if chosen != selected:
+            navigate("runs", chosen)
+    try:
+        value = workbench.status(selected)
+        if value["status"] == "running":
+            poll_run(workbench, selected)
+        else:
+            show_run_state(workbench, selected, value)
+    except (OSError, RuntimeError, ValueError, ImportError) as error:
+        st.error(redact(str(error)))
+
+
+def chart(pairs, threshold):
+    limit = threshold * 1000
+    points = [{"轮次": n, "配对差（µs）": pair["delta_ms"] * 1000,
+               "状态": "超出阈值" if abs(pair["delta_ms"]) > threshold else "阈值内"} for n, pair in enumerate(pairs, 1)]
+    axis = alt.X("轮次:O", title="A/B 轮次")
+    band = alt.Chart(alt.Data(values=[{"下界": -limit, "上界": limit}])).mark_rect(color="#99c6d4", opacity=.28).encode(
+        y=alt.Y("下界:Q", title="基线 − 候选（µs）"), y2="上界:Q")
+    zero = alt.Chart(alt.Data(values=[{"零": 0}])).mark_rule(color="#7c8c99", strokeDash=[4, 4]).encode(y="零:Q")
+    dots = alt.Chart(alt.Data(values=points)).mark_circle(size=95, opacity=1).encode(
+        x=axis, y=alt.Y("配对差（µs）:Q", title="基线 − 候选（µs）"), color=alt.Color("状态:N", scale=alt.Scale(
+            domain=["阈值内", "超出阈值"], range=["#16647d", "#a34a20"]), legend=None),
+        tooltip=["轮次:O", alt.Tooltip("配对差（µs）:Q", format="+.3f"), "状态:N"])
+    st.altair_chart((band + zero + dots).properties(height=208), width="stretch")
+
+
+def show_scene(scene, plan, summary, source):
+    name, baseline = scene["name"], plan["baseline"]
+    candidate = scene.get("candidate", plan["candidate"])
+    pairs = scene["ab"][baseline]
+    runs = [run for pair in pairs for run in pair["runs"]]
+    result = scene["comparisons"][baseline]
+    verdict = summary["task"].get("recommendations", {}).get(name, {}).get(baseline, {})
+    st.subheader(SCENES.get(name, name))
+    keys = scene.get("conditions", {}).get("tensor_layout", {}).get("k", {}).get("shape")
+    layout = f"Q {scene['shape']} · KV {keys}" if keys else f"输入 {scene['shape']}"
+    st.caption(f"{layout} · {scene['dtype']} · {len(pairs)} 轮 A/B")
+    st.markdown(f"**{REASONS.get(verdict.get('deployment_reason'), result['verdict'])}**")
+    cols = st.columns(2)
+    for column, label, implementation in zip(cols, ("基线", "候选"), (baseline, candidate)):
+        measurements = [run for run in runs if run["implementation"] == implementation]
+        route = ", ".join(sorted({run.get("initialization", {}).get("actual_backend", implementation) for run in measurements}))
+        latency = median(run["median_ms"] for run in measurements) * 1000
+        column.metric(label, f"{latency:.2f} µs")
+        column.caption(f"请求 `{implementation}` · 实际 `{route}`")
+    correct = all(run["correctness"]["passed"] for run in runs)
+    st.write(f"点估计 **{result['median_speedup']:.4f}×** · A/A 阈值 **±{result['threshold_ms'] * 1000:.3f} µs** · 正确性 **{'通过' if correct else '失败'}**")
+    chart(pairs, result["threshold_ms"])
+    st.caption("阴影为 A/A 阈值区间。圆点为各轮基线减候选的配对差。")
+    rounds = {f"{phase.upper()} · {group} · 第 {i} 轮": pair["completion"]
+              for phase in ("aa", "ab") for group, values in scene[phase].items() for i, pair in enumerate(values, 1)}
+    with st.expander(f"{SCENES.get(name, name)} 原始配对"):
+        round_key = st.selectbox("原始轮次", rounds, index=len(rounds) - 1, key=f"round_{name}")
+        reference = rounds[round_key]
+        st.code(reference)
+        if st.button("读取原始样本", key=f"raw_{name}"):
+            st.session_state[f"show_raw_{name}"] = (str(source), reference)
+        if st.session_state.get(f"show_raw_{name}") == (str(source), reference):
+            record, raw = read_round(source, reference)
+            st.json({"completion": record, "runs": raw}, expanded=False)
+
+
+def show_results(workbench):
+    st.title("结果与证据")
+    demo = st.query_params.get("source") == "demo"
+    run_id = st.query_params.get("run")
+    if not demo and not run_id:
+        if st.button("打开实测演示", type="primary"):
+            navigate("results", demo=True)
+        st.caption("也可从已完成的任务打开结果。")
+        return
+    try:
+        source = Path(os.getenv("KERNALAGENT_WORKBENCH_DEMO", str(DEMO))) if demo else workbench.run_dir(run_id)
+        if not demo and workbench.read_job(run_id).get("kind") == "source":
+            show_source_results(source, run_id)
+            return
+        summary, decisions, check = read_results(source, verified_bundle=demo)
+        plan = load_object(source / "plan.json")
+        if check:
+            st.success(f"已有实测证据 · SHA-256 核验通过 · {check['verified_files']} 个文件 · {check['pairs']} 个配对")
+        else:
+            st.info(f"本次运行 · {summary['run_id']}")
+        conditions = summary["scenarios"][0]["conditions"]
+        st.caption(f"{conditions['device']['name']} · PyTorch {conditions['runtime']['pytorch']} · CUDA {conditions['runtime']['cuda']}")
+        columns = st.columns(len(summary["scenarios"]))
+        for column, scene in zip(columns, summary["scenarios"]):
+            with column.container(border=True):
+                show_scene(scene, plan, summary, source)
+        with st.expander("Agent 动作与审查"):
+            timeline(decisions["decisions"], decisions["audit"], source)
+        with st.expander("事实表与决策审计"):
+            st.json({"事实表": decisions.get("facts", {}), "决策审计": decisions["audit"]}, expanded=False)
+        if st.button("准备证据包", type="primary"):
+            st.session_state["export"] = (str(source), export_zip(source, verified_bundle=demo))
+        prepared = st.session_state.get("export")
+        if prepared and prepared[0] == str(source):
+            st.download_button("下载证据包 ZIP", prepared[1], file_name=f"KernalAgent-{summary['run_id']}.zip",
+                               mime="application/zip", on_click="ignore")
+    except (OSError, RuntimeError, ValueError, KeyError) as error:
+        st.error(f"证据校验或读取失败。{redact(str(error))}")
+
+
+def show_source_results(source, run_id):
+    summary = redact(load_object(source / "summary.json"))
+    st.subheader(f"入口 · {summary['entry']}")
+    banner = st.success if summary["recommended"] else st.warning
+    banner("推荐补丁" if summary["recommended"] else "保留原实现")
+    st.caption(summary["reason"])
+    st.subheader("整段函数的正确性与延迟")
+    rows = []
+    for case in summary["inputs"]["scenarios"]:
+        name = case["name"]
+        check = summary["correctness"].get(name)
+        timing = summary["measurements"].get(name, {})
+        rows.append({"场景": name, "输入": ", ".join(f"{arg['shape']} {arg['dtype']}" for arg in case["args"]),
+                     "正确性": ("通过" if check["passed"] else "失败") if check else "未生成候选",
+                     **{label: round(timing[key] * 1000, 3) if timing else None for label, key in
+                        (("原实现 µs", "baseline_ms"), ("候选 µs", "candidate_ms"), ("A/A 阈值 µs", "threshold_ms"))},
+                     "加速比": round(timing["speedup"], 3) if timing else None})
+    st.dataframe(rows, hide_index=True)
+    st.subheader("热点与源码位置")
+    for profile in redact(load_object(source / "profile.json")["result"]):
+        st.markdown(f"**{profile['name']}**")
+        if profile["limitation"]:
+            st.caption(profile["limitation"])
+        st.dataframe([{"行": row["line"], "表达式": row["expression"], "算子": row["operator"],
+                       "CUDA µs": round(row["cuda_us"], 3), "次数": row["calls"], "事实 ID": row["id"]}
+                      for row in profile["rows"][:15]], hide_index=True)
+    with st.expander("主控决策与审查", expanded=True):
+        st.json({"选择": summary["selection"], "审查": summary["review"]}, expanded=False)
+    with st.expander("逐轮样本与正确性明细"):
+        st.json({"正确性": summary["correctness"], "整段计时": summary["measurements"]}, expanded=False)
+    if (source / "patch.diff").is_file():
+        st.subheader("源码改动")
+        st.code(redact((source / "patch.diff").read_text(encoding="utf-8")), language="diff")
+        if summary["recommended"]:
+            st.download_button("下载推荐补丁", (source / "patch.diff").read_bytes(), file_name="patch.diff", on_click="ignore")
+    st.download_button("下载实验报告", redact((source / "report.md").read_text(encoding="utf-8")),
+                       file_name="report.md", on_click="ignore")
+    if st.button("准备源码证据包", type="primary"):
+        st.session_state["source_export"] = (run_id, export_source_zip(source))
+    prepared = st.session_state.get("source_export")
+    if prepared and prepared[0] == run_id:
+        st.download_button("下载源码证据 ZIP", prepared[1], file_name=f"KernalAgent-source-{run_id}.zip", on_click="ignore")
+
+
+def main():
+    st.set_page_config(page_title="KernalAgent 实验工作台", layout="wide")
+    st.html("""<style>
+        .block-container {max-width: 1260px; padding-top: 3.2rem; padding-bottom: 4rem;}
+        h1, h2, h3 {letter-spacing: -.025em;}
+        [data-testid="stMetricValue"] {font-variant-numeric: tabular-nums;}
+        [data-testid="stSidebar"] [data-testid="stMarkdownContainer"] h2 {padding-top: .15rem;}
+        [data-testid="stVerticalBlockBorderWrapper"] {border-radius: 12px;}
+        [data-testid="stAppDeployButton"] {display: none;}
+    </style>""")
+    workbench = Workbench(os.getenv("KERNALAGENT_WORKBENCH_ROOT", "results/w"))
+    # The existing entry stays available when a browser opens a saved legacy URL.
+    page = st.query_params.get("page", "source")
+    with st.sidebar:
+        st.header("KernalAgent")
+        st.caption("CUDA 实验工作台")
+        for key, label in PAGES.items():
+            if st.button(label, type="primary" if page == key else "secondary", width="stretch"):
+                navigate(key, st.query_params.get("run") if key in ("runs", "results") else None)
+        st.divider()
+        if st.button("打开实测演示", width="stretch", key="demo_nav"):
+            navigate("results", demo=True)
+    if page == "runs":
+        show_runs(workbench)
+    elif page == "results":
+        show_results(workbench)
+    else:
+        if "draft" not in st.query_params:
+            st.query_params["draft"] = uuid4().hex
+        if page == "source":
+            show_source_form(workbench)
+        else:
+            show_new(workbench)
+
+
+main()

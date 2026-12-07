@@ -1,0 +1,10 @@
+{
+  "warmup": 20,
+  "samples": 35,
+  "block_size": 6,
+  "rounds": 3,
+  "scenarios": [
+    {"name": "rows1024", "seed": 401, "args": [{"shape": [1024, 2048], "dtype": "float32", "device": "cuda"}]},
+    {"name": "rows2048", "seed": 402, "args": [{"shape": [2048, 2048], "dtype": "float32", "device": "cuda"}]}
+  ]
+}

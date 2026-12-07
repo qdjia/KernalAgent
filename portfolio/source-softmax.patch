@@ -1,0 +1,11 @@
+--- a/fused_softmax.py
++++ b/fused_softmax.py
+@@ -2,7 +2,5 @@
+ 
+ 
+ def probabilities(logits):
+-    shifted = logits - logits.amax(dim=-1, keepdim=True)
+-    weights = shifted.exp()
+-    normalized = weights / weights.sum(dim=-1, keepdim=True)
++    normalized = torch.softmax(logits, dim=-1)
+     return normalized

@@ -155,6 +155,13 @@ class TaskRunner:
         with self.checkpoint() as saver:
             return self.describe(self.snapshot(run_id, saver))
 
+    def workbench_status(self, run_id: str) -> dict:
+        self.existing_output(run_id)
+        with self.checkpoint() as saver:
+            snapshot = self.snapshot(run_id, saver)
+            return {**self.describe(snapshot), "decisions": snapshot.values.get("decisions", []),
+                    "audit": snapshot.values.get("decision_audit", []), "verified": snapshot.values.get("verified", {})}
+
     def resume(self, run_id: str) -> dict:
         output = self.existing_output(run_id)
         with execution_lock(output / "experiment.lock"), self.checkpoint() as saver:

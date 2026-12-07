@@ -16,7 +16,6 @@ class Operator:
     source: str
     input_shapes: Callable[[tuple[int, ...]], tuple[tuple[int, ...], ...]]
     parameters: dict[str, Any]
-    aliases: str
     absolute_tolerances: dict[str, float]
     optimized: dict[str, Callable] = field(default_factory=dict)
     builtin_ids: tuple[str, ...] = ("torch_builtin", "torch_eager")
@@ -83,14 +82,13 @@ def sdpa_implementations(torch):
 REGISTRY = {
     "attention": Operator(
         sdpa_implementations, "PyTorch SDPA", attention_shapes, {"axis": None},
-        r"attention|sdpa|注意力", {}, builtin_ids=(DEFAULT, *BACKENDS),
+        {}, builtin_ids=(DEFAULT, *BACKENDS),
     ),
     "softmax": Operator(
         softmax_implementations,
         "torch.softmax",
         lambda shape: (shape,),
         {"axis": -1},
-        r"softmax",
         {},
         {"nvrtc_fused": prepare_nvrtc_softmax},
     ),
@@ -99,7 +97,6 @@ REGISTRY = {
         "torch.mm",
         matmul_shapes,
         {"axis": None, "float32_matmul_precision": "highest", "reduced_precision_reduction": False},
-        r"matmul|gemm|矩阵乘法",
         {"float32": 1e-5, "float16": 1e-3, "bfloat16": 8e-3},
     ),
     "layernorm": Operator(
@@ -107,7 +104,6 @@ REGISTRY = {
         "torch.nn.functional.layer_norm",
         lambda shape: (shape,),
         {"axis": -1, "eps": LAYER_NORM_EPS, "affine": False},
-        r"layer[\s_-]*norm|层归一化",
         {"float32": 1e-5, "float16": 1e-3, "bfloat16": 8e-3},
     ),
 }

@@ -1,0 +1,268 @@
+"""Local workbench services shared by Streamlit and its worker process."""
+
+import io
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from time import time
+from uuid import uuid4
+from zipfile import ZIP_DEFLATED, ZipFile
+
+from .experiment import load_case, load_object, save_result, save_text
+from .model_api import MODES
+from .pair import execution_lock
+from .portfolio import pack_evidence, sha256, verify_evidence
+from .rounds import candidate_for, initial_pairs, read_saved_plan
+
+REPO = Path(__file__).resolve().parents[2]
+PLANS = {"attention": REPO / "portfolio/attention/plan.json", "softmax": REPO / "portfolio/live/plan.json"}
+DEMO = REPO / "portfolio/attention"
+
+
+def validate_run_id(run_id):
+    if not re.fullmatch(r"[0-9a-f]{32}", run_id):
+        raise ValueError("run_id 应为 32 位小写十六进制字符。")
+    return run_id
+
+
+def redact(value):
+    if isinstance(value, dict):
+        return {key: redact(item) for key, item in value.items()
+                if key.lower() not in {"api_key", "authorization", "access_token", "base_url"}}
+    if isinstance(value, list):
+        return [redact(item) for item in value]
+    if isinstance(value, str):
+        for key in ("KERNALAGENT_API_KEY", "API_KEY"):
+            if secret := os.getenv(key):
+                value = value.replace(secret, "[已脱敏]")
+        return re.sub(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+", "Bearer [已脱敏]", value)
+    return value
+
+
+def preview_plan(plan_key, budget=None):
+    path = PLANS[plan_key]
+    plan, digest = read_saved_plan(path)
+    scenarios = []
+    for scene in plan["scenarios"]:
+        config, recorded = load_case(scene["config"], config_sha256=scene["config_sha256"])
+        probe = scene.get("backend_probe", {}).get("backends", {})
+        scenarios.append({"name": scene["name"], "baseline": plan["baseline"], "candidate": candidate_for(plan, scene),
+                          "shape": list(config.shape), "dtype": config.dtype,
+                          "key_shape": recorded.get("tensors", {}).get("k", {}).get("shape") if recorded else None,
+                          "input": recorded["workload"]["model"] if recorded else "合成随机输入",
+                          "input_sha256": scene["input_sha256"], "backends": probe})
+    initial = sum(sum(1 for _ in initial_pairs(plan, scene)) for scene in plan["scenarios"])
+    if budget is not None and (type(budget) is not int or budget < initial):
+        raise ValueError(f"总预算至少需要 {initial} 对，当前为 {budget} 对。")
+    return {"scenarios": scenarios, "initial": initial, "remaining": None if budget is None else budget - initial,
+            "digest": digest, "plan_path": path}
+
+
+def busy(path):
+    try:
+        with execution_lock(path):
+            return False
+    except RuntimeError:
+        return True
+
+
+class Workbench:
+    def __init__(self, root):
+        self.root = Path(root).resolve()
+        self.jobs = self.root / ".jobs"
+
+    def job_dir(self, run_id):
+        return self.jobs / validate_run_id(run_id)
+
+    def run_dir(self, run_id):
+        return self.root / validate_run_id(run_id)
+
+    def read_job(self, run_id):
+        return load_object(self.job_dir(run_id) / "job.json")
+
+    def history(self):
+        if not self.jobs.exists():
+            return []
+        return sorted((load_object(path) for path in self.jobs.glob("*/job.json")),
+                      key=lambda value: value["submitted_at"], reverse=True)
+
+    def submit(self, run_id, plan_key, goal, mode, budget):
+        folder = self.job_dir(run_id)
+        if (folder / "job.json").exists():
+            return self.read_job(run_id)
+        if not goal.strip() or mode not in MODES:
+            raise ValueError("请提供实验目标及有效策略。")
+        preview = preview_plan(plan_key, budget)
+        with execution_lock(folder / "dispatch.lock"):
+            if (folder / "job.json").exists():
+                return self.read_job(run_id)
+            if self.run_dir(run_id).exists():
+                raise ValueError("该 run_id 已被其他任务使用。")
+            job = {"run_id": run_id, "plan_key": plan_key, "plan_digest": preview["digest"], "goal": goal.strip(),
+                   "mode": mode, "budget": budget, "initial": preview["initial"], "submitted_at": time()}
+            return self._launch(folder, job, "start")
+
+    def submit_source(self, run_id, filename, source, inputs, entry, goal, mode):
+        import json
+
+        from .source_runtime import validate_inputs
+
+        folder = self.job_dir(run_id)
+        if (folder / "job.json").exists():
+            return self.read_job(run_id)
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,80}\.py", filename) or filename in {".py", "..py"}:
+            raise ValueError("source filename must be a simple .py basename")
+        if len(source.encode("utf-8")) > 128 * 1024 or len(inputs.encode("utf-8")) > 64 * 1024:
+            raise ValueError("source or input specification exceeds the size limit")
+        if mode not in MODES or not goal.strip():
+            raise ValueError("provide a goal and a supported strategy")
+        if redact(source) != source or redact(goal) != goal:
+            raise ValueError("remove model credentials from the source and goal before submitting")
+        parsed = validate_inputs(json.loads(inputs), source, entry)
+        with execution_lock(folder / "dispatch.lock"):
+            if (folder / "job.json").exists():
+                return self.read_job(run_id)
+            if self.run_dir(run_id).exists():
+                raise ValueError("run_id is already in use")
+            save_text(folder / "source.py", source)
+            save_text(folder / "inputs.json", inputs)
+            job = {"run_id": run_id, "kind": "source", "filename": filename, "entry": entry, "goal": goal.strip(),
+                   "mode": mode, "budget": len(parsed["scenarios"]) * parsed["rounds"] * 3, "submitted_at": time(),
+                   "source_sha256": sha256(folder / "source.py"), "inputs_sha256": sha256(folder / "inputs.json")}
+            return self._launch(folder, job, "start")
+
+    def _launch(self, folder, job, action):
+        attempt = uuid4().hex
+        job = {**job, "attempt": attempt, "action": action, "worker": "queued", "queued_at": time(), "error": None}
+        save_result(folder / "job.json", job)
+        try:
+            subprocess.Popen([sys.executable, "-m", "kernalagent.workbench_worker", str(self.root), job["run_id"], attempt],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                             start_new_session=os.name != "nt")
+        except OSError as error:
+            job.update(worker="failed", error=redact(str(error)))
+            save_result(folder / "job.json", job)
+        return job
+
+    def status(self, run_id):
+        folder = self.job_dir(run_id)
+        job = self.read_job(run_id)
+        active = busy(folder / "worker.lock")
+        queued = job["worker"] == "queued" and time() - job["queued_at"] < 15
+        state = None
+        directory = self.run_dir(run_id)
+        if job.get("kind") == "source":
+            return self.source_status(job, directory, active or queued)
+        if directory.exists() and (self.root / "checkpoints.sqlite3").is_file():
+            from .task import TaskRunner
+
+            try:
+                state = TaskRunner(self.root).workbench_status(run_id)
+            except ValueError:
+                if job["worker"] == "finished":
+                    raise
+        if state and state["status"] == "finished":
+            status = "finished"
+        elif active or queued:
+            status = "running"
+        elif state:
+            status = "recoverable"
+        else:
+            status = "failed"
+        committed = sum(1 for path in directory.glob("*/*/*/*/complete.json") if path.is_file())
+        return redact({"job": job, "status": status, "task": state, "committed": committed})
+
+    @staticmethod
+    def source_status(job, directory, running):
+        progress = load_object(directory / "progress.json") if (directory / "progress.json").is_file() else {}
+        committed = sum(1 for _ in (directory / "pairs").glob("*.json"))
+        if (directory / "summary.json").is_file():
+            status = "finished"
+        elif running:
+            status = "running"
+        elif progress or directory.exists():
+            status = "recoverable"
+        else:
+            status = "failed"
+        return redact({"job": job, "status": status, "task": progress, "committed": committed})
+
+    def resume(self, run_id):
+        folder = self.job_dir(run_id)
+        with execution_lock(folder / "dispatch.lock"):
+            current = self.status(run_id)
+            if current["status"] == "recoverable":
+                self._launch(folder, self.read_job(run_id), "resume")
+
+
+def read_results(source, *, verified_bundle=False):
+    check = verify_evidence(source) if verified_bundle else None
+    summary = redact(load_object(source / "summary.json"))
+    decisions = redact(load_object(source / "decisions.json"))
+    return summary, decisions, check
+
+
+def read_round(source, reference):
+    path = (source / reference).resolve()
+    if not path.is_relative_to(source.resolve()) or path.name != "complete.json":
+        raise ValueError("配对记录路径无效。")
+    record = load_object(path)
+    runs = []
+    for artifact in record["artifacts"]:
+        raw_path = (path.parent / artifact["file"]).resolve()
+        if not raw_path.is_relative_to(path.parent):
+            raise ValueError("原始样本路径无效。")
+        if sha256(raw_path) != artifact["sha256"]:
+            raise ValueError(f"原始样本 SHA-256 不匹配。{artifact['file']}")
+        runs.append(redact(load_object(raw_path)))
+    return redact(record), runs
+
+
+def export_zip(source, *, verified_bundle=False):
+    output = io.BytesIO()
+    with TemporaryDirectory(prefix="ka-") as temporary:
+        bundle = source if verified_bundle else Path(temporary) / "b"
+        if not verified_bundle:
+            pack_evidence(source, bundle)
+        verify_evidence(bundle)
+        with ZipFile(output, "w", ZIP_DEFLATED) as archive:
+            for path in sorted(bundle.rglob("*")):
+                if path.is_file():
+                    content = path.read_text(encoding="utf-8")
+                    if redact(content) != content:
+                        raise ValueError("证据包含凭据或认证字段值，无法安全导出。")
+                    archive.write(path, path.relative_to(bundle).as_posix())
+    return output.getvalue()
+
+
+def export_source_zip(source):
+    from shutil import copyfile
+
+    from .source_task import verify_source_evidence
+
+    output = io.BytesIO()
+    names = {"original.py", "candidate.py", "patch.diff", "input-spec.json", "inputs.json", "summary.json", "report.md",
+             "profile.json", "selection.json", "review.json"}
+    files = [path for path in source.iterdir() if path.name in names or path.match("check-*.json")]
+    files.extend((source / "pairs").glob("*.json"))
+    with TemporaryDirectory(prefix="ka-") as temporary:
+        bundle = Path(temporary)
+        manifest = []
+        with ZipFile(output, "w", ZIP_DEFLATED) as archive:
+            for path in sorted(files):
+                name = path.relative_to(source).as_posix()
+                content = path.read_text(encoding="utf-8")
+                if redact(content) != content:
+                    raise ValueError("evidence contains credentials and cannot be exported")
+                destination = bundle / name
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                copyfile(path, destination)
+                manifest.append(f"{sha256(destination)}  {name}")
+                archive.write(destination, name)
+            save_text(bundle / "SHA256SUMS", "\n".join(manifest) + "\n")
+            verify_source_evidence(bundle)
+            archive.write(bundle / "SHA256SUMS", "SHA256SUMS")
+    return output.getvalue()

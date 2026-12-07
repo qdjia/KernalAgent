@@ -2,6 +2,49 @@
 
 KernalAgent 在 Windows 上运行 GPU 推理算子的可复现实验。它支持 Softmax、Attention、Matmul 和 LayerNorm 的 CUDA 基准测试、离线比较、Nsight Systems 时间线和自然语言实验请求。
 
+## 从源码定位并验证优化
+
+在仓库根目录用 PowerShell 启动工作台。Agent 从 `.env` 读取模型配置。 [本地工作台](http://127.0.0.1:8501)
+
+```powershell
+uv run --locked --extra ui --extra graph --extra cuda --env-file .env kernalagent workbench
+```
+
+在 **优化源码** 上传可信的单文件 PyTorch 源码和 JSON 输入规格，填写入口函数名。可以用 `probabilities` 和仓库的 Softmax 样例复现。源码按照本机当前账户权限在独立进程执行。 [Softmax 样例](examples/source/fused_softmax.py) · [输入规格](examples/source/fused_softmax.json)
+
+工作台先从实际执行的 ATen 操作定位源码行，再由主控从可用的局部改写中选择。候选通过输出结构、数值、输入变更和随机状态校验后，才做整段函数的 A/A 和交替 A/B 计时。只有所有输入场景的整段收益超过噪声阈值才推荐补丁。当前规则覆盖末轴手写 Softmax 与显式常数 scale 的无 mask、无 dropout 拆分 Attention。带 mask 的 Attention 可用于复现保留原实现的结果。 [带 mask 的反例](examples/source/masked_attention.py) · [反例输入规格](examples/source/masked_attention.json)
+
+```powershell
+$id = [guid]::NewGuid().ToString('N')
+uv run --locked --extra cuda --env-file .env kernalagent optimize start examples/source/fused_softmax.py --entry probabilities --inputs examples/source/fused_softmax.json --run-id $id
+uv run --locked kernalagent optimize status $id
+```
+
+进程中断后可在运行记录点击 **续跑此任务**，也可运行 `uv run --locked --extra cuda --env-file .env kernalagent optimize resume $id`。完成后下载报告、推荐补丁和证据 ZIP。解压证据包后运行 `uv run --locked kernalagent optimize verify <解压目录>`，复核摘要与原始配对。
+
+Windows RTX 4060 Laptop 的实测包包含原始逐轮样本、代码、输入规格、模型决策与 SHA-256 清单。[Softmax 实测包](portfolio/source-softmax.zip) · [Softmax 推荐补丁](portfolio/source-softmax.patch) · [无 mask SDPA 实测包](portfolio/source-sdpa.zip) · [带 mask 反例证据包](portfolio/source-masked.zip)
+
+| 实测入口与输入 | 原实现中位延迟 | 候选中位延迟 | 各轮加速比中位数 |
+|---|---:|---:|---:|
+| `probabilities`，`[1024, 2048]`，float32 | 78.629 µs | 18.384 µs | 4.28× |
+| `probabilities`，`[2048, 2048]`，float32 | 376.235 µs | 42.448 µs | 9.42× |
+| `unmasked_attention`，`[1, 8, 512, 64]`，float16 | 81.976 µs | 54.384 µs | 1.51× |
+
+在仓库根目录用 `git apply --check --directory=examples/source portfolio/source-softmax.patch` 预检 Softmax 补丁。
+
+![源码工作台中的热点、整段函数延迟和推荐补丁](portfolio/source-workbench.png)
+
+## 历史实验与演示
+
+![KernalAgent 的 Prefill 和 Decode 结果页](portfolio/workbench.png)
+
+1. 点击 **打开实测演示**，查看已核验的 Attention 证据。展开 **Agent 动作与审查** 可查看第 3 轮 Decode 的补测请求、事实 ID 和原始配对。 [Attention 证据包](portfolio/attention/report.md)
+2. 在 **新建实验** 选择 Attention 或 Softmax、目标与策略。Attention 的总预算设为 `13` 时，页面预览 12 个初始配对和 1 个补测预算。点击 **启动实验** 后，保存带 `run_id` 的页面地址即可重新打开运行记录。
+3. 查看 **运行记录** 中的实际进度和决策。任务显示 **可恢复** 时，点击 **续跑此任务**。已提交的配对由原任务核验并复用。
+4. 完成后点击 **查看分场景结果**，再点击 **准备证据包** 和 **下载证据包 ZIP**。解压后运行 `uv run --locked kernalagent evidence verify <解压目录>`，核对 SHA-256 并复算统计。
+
+只演示已有证据时，启动命令可以简化为 `uv run --locked --extra ui kernalagent workbench`。默认监听 `127.0.0.1`，浏览器任务写入 `results/w`。可用 `--port` 和 `--root` 调整监听端口和任务目录。
+
 ## SmolLM2 Prefill / Decode 后端实验
 
 同一次 greedy 生成采集 `HuggingFaceTB/SmolLM2-135M-Instruct` 第 6 层的 SDPA 输入和输出。`float16` 输入有 264 个 prompt 位置，其中 8 个是左 padding。Prefill 的 Q/KV 长度是 264/264，缓存 decode 是 1/265。模型有 9 个 Q 头和 3 个 KV 头。采集保存 Transformers 送入 PyTorch 的实际张量及显式 mask，包括模型在该 mask 下展开的 9 个 KV 头。重放恢复原始 stride。采集时两个 SDPA 输出的重放最大绝对误差均为 0。 [SmolLM2 模型卡](https://huggingface.co/HuggingFaceTB/SmolLM2-135M-Instruct) · [PyTorch SDPA 文档](https://docs.pytorch.org/docs/main/generated/torch.nn.functional.scaled_dot_product_attention.html)
@@ -237,16 +280,9 @@ uv run --offline --no-sync kernalagent compare results/builtin.json results/eage
 uv run --offline --no-sync kernalagent compare examples/results/softmax-torch-builtin.json examples/results/softmax-torch-eager.json
 ```
 
-## 批量实验
+## Matmul 与 LayerNorm
 
-`suite` 配置指定 `operator`、`baseline`、`candidate` 和 `cases`。每个用例有独立的形状、dtype、预热次数、采样次数和种子。`matmul` 的形状 `[M,K,N]` 对应 `[M,K] @ [K,N]`，参考为 `torch.mm`，候选为等价的 `torch.einsum`。`layernorm` 在末维计算，固定 `eps=1e-5`，无仿射参数。
-
-```powershell
-uv run --locked --extra cuda kernalagent suite examples/matmul-suite.json --output-dir results/matmul
-uv run --locked --extra cuda kernalagent suite examples/layernorm-suite.json --output-dir results/layernorm
-```
-
-每个用例保存配置、两份原始结果和报告，根目录的 `report.md` 汇总所有形状。算子实现在 `operators.py` 中注册，配置校验、CLI 和报告流程共用。
+Matmul 和 LayerNorm 继续支持 `bench`、`compare` 和 `experiment`。Matmul 形状 `[M,K,N]` 对应 `[M,K] @ [K,N]`。LayerNorm 固定 `eps=1e-5`，在末维执行无仿射参数的归一化。
 
 ## Nsight Systems 采集和离线导入
 
@@ -262,16 +298,6 @@ uv run --offline --no-sync kernalagent report results/softmax-profile-base/run.j
 
 [Softmax 追踪报告](examples/nsight/report.md)随附两份原始 Nsight 记录、SQLite 导出和逐事件时间线。该组数据在本机 RTX 4060 Laptop GPU 的 WSL2 环境采集，并在 Windows 上完成离线导入复核。
 
-## 用一句话启动真实模型实验
+## ResNet-18 冻结证据
 
-```powershell
-uv run --locked --extra cuda --extra model kernalagent agent '用 ResNet-18 对实际图像做推理，比较分类 logits 的 Softmax，float32，预热 20 次，采样 50 次' --output-dir results/resnet18
-```
-
-实验使用 [TorchVision ResNet-18](https://docs.pytorch.org/vision/main/models/generated/torchvision.models.resnet18.html) 的 `IMAGENET1K_V1` 权重和 PyTorch Hub 的示例图像。首次运行下载并校验文件，也可用 `--image` 指定本地图像。模型实际运行 CUDA 推理，将 logits 和 workload 来源保存到 `logits.json`。Softmax 在这份实际输入上调用两种实现。报告中的性能数字描述 Softmax 后处理。
-
-`agent` 在本地用规则解析中英文请求并按意图执行。可写成 `测试 Softmax 4096x2048，基线 torch_builtin，候选 nvrtc_fused，不要采集 Nsight`。`--baseline`、`--candidate`、`--profile` 和 `--no-profile` 也可直接指定。`do not profile` 和 `不要采集 Nsight` 均会把采集开关设为关闭。用 `agent '比较已有实验' --results <baseline.json> <candidate.json>` 可离线分析历史结果，附加 `--profiles <baseline-timeline.json> <candidate-timeline.json>` 会在报告中引用时间线。
-
-模型实验会留下 `config.json`、`logits.json` 和 `experiment/` 下的执行计划、逐轮样本及报告。用保存的 `config.json` 执行 `bench` 可复跑单个实现，或者用 `experiment/plan.json` 复跑多轮实验。配置里的 `input_file` 相对于配置本身解析。批量实验、Profiler 和 Agent 输出目录需是新目录，每次运行可保留完整结果。
-
-仓库附带一次 RTX 4060 Laptop GPU 上的 [ResNet-18 实测报告](examples/resnet18/report.md)，同目录包含可直接使用的配置和真实 logits。
+历史 Softmax 实验及评估使用同目录的配置和冻结 logits。`input_file` 相对于配置文件解析。 [RTX 4060 上的 ResNet-18 实测报告](examples/resnet18/report.md)

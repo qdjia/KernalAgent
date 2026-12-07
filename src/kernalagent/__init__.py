@@ -1,5 +1,6 @@
 import argparse
 import json
+import os
 import sqlite3
 import subprocess
 import sys
@@ -11,7 +12,7 @@ from .attention_input import BACKENDS
 from .compare import compare
 from .experiment import IMPLEMENTATIONS
 from .model_api import MODES, model_settings
-from .workflow import bench, run_suite, write_report
+from .workflow import bench, write_report
 
 
 def add_model_options(parser):
@@ -46,10 +47,6 @@ def main() -> int:
     comparison.add_argument("baseline", type=Path)
     comparison.add_argument("candidate", type=Path)
 
-    suite = commands.add_parser("suite", help="run and report a batch of operator cases")
-    suite.add_argument("config", type=Path)
-    suite.add_argument("--output-dir", type=Path, required=True)
-
     profile = commands.add_parser("profile", help="collect a CUDA/NVTX trace with Nsight Systems")
     profile.add_argument("config", type=Path)
     profile.add_argument("--implementation", required=True, choices=IMPLEMENTATIONS)
@@ -67,17 +64,6 @@ def main() -> int:
     report.add_argument("--profiles", type=Path, nargs=2, metavar=("BASELINE", "CANDIDATE"))
     report.add_argument("--config", type=Path)
     report.add_argument("--output", type=Path, required=True)
-
-    agent = commands.add_parser("agent", help="run or analyze a benchmark from a natural language request")
-    agent.add_argument("request")
-    agent.add_argument("--output-dir", type=Path)
-    agent.add_argument("--results", type=Path, nargs=2, metavar=("BASELINE", "CANDIDATE"))
-    agent.add_argument("--profiles", type=Path, nargs=2, metavar=("BASELINE", "CANDIDATE"))
-    agent.add_argument("--image", type=Path)
-    agent.add_argument("--asset-cache", type=Path, default=Path("results/model-assets"))
-    agent.add_argument("--baseline", choices=IMPLEMENTATIONS)
-    agent.add_argument("--candidate", choices=IMPLEMENTATIONS)
-    agent.add_argument("--profile", action=argparse.BooleanOptionalAction, default=None)
 
     experiment = commands.add_parser("experiment", help="run interleaved A/A and A/B operator measurements")
     experiment.add_argument("plan", type=Path, nargs="?")
@@ -137,6 +123,26 @@ def main() -> int:
     verify.add_argument("bundle", type=Path)
     verify.add_argument("--output", type=Path, help="optional recomputed comparison JSON")
 
+    workbench = commands.add_parser("workbench", help="launch the local Streamlit workbench")
+    workbench.add_argument("--port", type=int, default=8501)
+    workbench.add_argument("--root", type=Path, default=Path("results/w"), help="directory for workbench runs")
+
+    optimize = commands.add_parser("optimize", help="profile and optimize a trusted PyTorch source file")
+    source_commands = optimize.add_subparsers(dest="optimize_command", required=True)
+    source_start = source_commands.add_parser("start")
+    source_start.add_argument("source", type=Path)
+    source_start.add_argument("--entry", required=True)
+    source_start.add_argument("--inputs", type=Path, required=True)
+    source_start.add_argument("--goal", default="Improve whole-function latency while preserving outputs")
+    source_start.add_argument("--mode", choices=MODES, default="adaptive")
+    source_start.add_argument("--run-id")
+    source_commands.add_parser("status").add_argument("run_id")
+    source_commands.add_parser("resume").add_argument("run_id")
+    for command in source_commands.choices.values():
+        command.add_argument("--root", type=Path, default=Path("results/w"))
+    source_verify = source_commands.add_parser("verify")
+    source_verify.add_argument("bundle", type=Path)
+
     args = parser.parse_args()
     try:
         match args.command:
@@ -144,9 +150,6 @@ def main() -> int:
                 bench(args.config, args.implementation, args.output, block_size=args.block_size)
             case "compare":
                 print(compare(args.baseline, args.candidate))
-            case "suite":
-                run_suite(args.config, args.output_dir)
-                print(f"Saved suite report to {args.output_dir / 'report.md'}")
             case "profile":
                 from .profiler import collect
 
@@ -159,14 +162,6 @@ def main() -> int:
             case "report":
                 write_report(args.baseline, args.candidate, args.output, profiles=args.profiles, config=args.config)
                 print(f"Saved report to {args.output}")
-            case "agent":
-                from .agent import run_agent
-
-                path = run_agent(
-                    args.request, args.output_dir, args.results, args.profiles, args.image, args.asset_cache,
-                    baseline=args.baseline, candidate=args.candidate, profile=args.profile,
-                )
-                print(f"Saved report to {path}")
             case "experiment":
                 from .rounds import load_plan, resume_experiment, run_experiment
 
@@ -232,7 +227,42 @@ def main() -> int:
                 else:
                     result = verify_evidence(args.bundle, args.output)
                     print(json.dumps(result, ensure_ascii=True, indent=2, allow_nan=False))
+            case "workbench":
+                from importlib.util import find_spec
+
+                if find_spec("streamlit") is None:
+                    raise RuntimeError("workbench requires the ui extra. Use `uv run --extra ui`.")
+                if not 1 <= args.port <= 65535:
+                    raise ValueError("workbench port must be between 1 and 65535")
+                app = Path(__file__).with_name("workbench_app.py")
+                env = {**os.environ, "KERNALAGENT_WORKBENCH_ROOT": str(args.root.resolve())}
+                return subprocess.run([sys.executable, "-m", "streamlit", "run", str(app),
+                                       "--server.address=127.0.0.1", f"--server.port={args.port}",
+                                       "--server.headless=true", "--server.fileWatcherType=none", "--browser.gatherUsageStats=false",
+                                       "--theme.base=light", "--theme.primaryColor=#176a80",
+                                       "--theme.secondaryBackgroundColor=#edf4f6"], env=env).returncode
+            case "optimize":
+                from .workbench import Workbench
+
+                if args.optimize_command == "verify":
+                    from .source_task import verify_source_evidence
+
+                    payload = verify_source_evidence(args.bundle)
+                else:
+                    service = Workbench(args.root)
+                    if args.optimize_command == "start":
+                        run_id = args.run_id or uuid4().hex
+                        service.submit_source(run_id, args.source.name, args.source.read_bytes().decode("utf-8-sig"),
+                                              args.inputs.read_bytes().decode("utf-8-sig"), args.entry, args.goal, args.mode)
+                    else:
+                        run_id = args.run_id
+                        if service.read_job(run_id).get("kind") != "source":
+                            raise ValueError("run_id does not refer to a source optimization")
+                        if args.optimize_command == "resume":
+                            service.resume(run_id)
+                    payload = service.status(run_id)
+                print(json.dumps(payload, ensure_ascii=True, indent=2, allow_nan=False))
         return 0
-    except (ImportError, OSError, RuntimeError, ValueError, sqlite3.Error, subprocess.CalledProcessError) as error:
+    except (ImportError, OSError, RuntimeError, ValueError, SyntaxError, sqlite3.Error, subprocess.CalledProcessError) as error:
         print(f"kernalagent: {error}", file=sys.stderr)
         return 1

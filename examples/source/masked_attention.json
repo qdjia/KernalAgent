@@ -1,0 +1,10 @@
+{
+  "scenarios": [
+    {"name": "tokens256", "seed": 901, "args": [
+      {"shape": [1, 8, 256, 64], "dtype": "float16", "device": "cuda"},
+      {"shape": [1, 8, 256, 64], "dtype": "float16", "device": "cuda"},
+      {"shape": [1, 8, 256, 64], "dtype": "float16", "device": "cuda"},
+      {"shape": [1, 1, 256, 256], "dtype": "bool", "device": "cuda"}
+    ]}
+  ]
+}

@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 from kernalagent.decision import CallJournal, DecisionContext, INCONCLUSIVE, InvalidFacts, decide, payload_for, validate_choice
 from kernalagent.facts import fact_table, reason_options
-from kernalagent.model_api import ChatBackend, ModelReply, model_settings
+from kernalagent.model_api import ChatBackend, ModelFailure, ModelReply, model_settings
 
 
 def fixture_context():
@@ -135,6 +135,28 @@ class DecisionTests(unittest.TestCase):
             _, audit = decide(self.context, self.settings("planner", planner_calls=1), backend, self.journal, turn)
             self.assertEqual(audit["calls"][0]["reason"], reason)
         self.assertEqual(backend.roles, [])
+
+    def test_remote_http_requires_the_configured_gateway_hostname(self):
+        settings = model_settings("planner", "http://gateway.example.test/v1", "one")
+        backend = ChatBackend()
+        with patch.dict(os.environ, {"KERNALAGENT_API_KEY": "test-token", "KERNALAGENT_HTTP_GATEWAY_HOST": ""}):
+            with patch("kernalagent.model_api.build_opener") as opener:
+                for host in ("", "gateway.example.test.other"):
+                    os.environ["KERNALAGENT_HTTP_GATEWAY_HOST"] = host
+                    with self.assertRaisesRegex(ModelFailure, "remote_api_requires_https_for_credentials") as error:
+                        backend.complete("planner", settings, "Return JSON", {})
+                    self.assertFalse(error.exception.attempted)
+                opener.assert_not_called()
+
+                os.environ["KERNALAGENT_HTTP_GATEWAY_HOST"] = "gateway.example.test"
+                response = opener.return_value.open.return_value.__enter__.return_value
+                response.read.return_value = b'{"choices":[{"message":{"content":"{}"}}]}'
+                self.assertEqual(backend.complete("planner", settings, "Return JSON", {}).content, "{}")
+                request = opener.return_value.open.call_args.args[0]
+                self.assertEqual(request.full_url, "http://gateway.example.test/v1/chat/completions")
+                self.assertEqual(request.get_header("Authorization"), "Bearer test-token")
+                self.assertEqual(request.get_header("Accept"), "application/json")
+                self.assertIs(json.loads(request.data)["stream"], False)
 
     def test_chat_completions_transport_with_local_http_fixture(self):
         requests = []

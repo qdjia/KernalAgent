@@ -78,11 +78,14 @@ class ChatBackend:
         key = os.getenv("KERNALAGENT_API_KEY") or (os.getenv("API_KEY") if not loopback else None)
         if not base_url or not model or (not loopback and not key):
             raise ModelFailure("api_configuration_missing", attempted=False)
-        if parsed.scheme != "https" and not loopback:
+        http_gateway = os.getenv("KERNALAGENT_HTTP_GATEWAY_HOST", "").strip().lower()
+        allowed_http_gateway = parsed.scheme == "http" and parsed.hostname == http_gateway
+        if parsed.scheme != "https" and not loopback and not allowed_http_gateway:
             raise ModelFailure("remote_api_requires_https_for_credentials", attempted=False)
         url = base_url if base_url.endswith("/chat/completions") else f"{base_url}/chat/completions"
         body = {
-            "model": model, "max_tokens": settings["max_tokens"], "response_format": {"type": "json_object"},
+            "model": model, "max_tokens": settings["max_tokens"], "stream": False,
+            "response_format": {"type": "json_object"},
             "messages": [{"role": "system", "content": prompt},
                          {"role": "user", "content": json.dumps(payload, ensure_ascii=False, allow_nan=False)}],
         }
@@ -90,7 +93,7 @@ class ChatBackend:
             body["reasoning_effort"] = settings["reasoning_effort"]
         if settings.get("json_schema"):
             body["response_format"] = decision_schema(role, payload)
-        headers = {"Content-Type": "application/json"}
+        headers = {"Content-Type": "application/json", "Accept": "application/json"}
         if key:
             headers["Authorization"] = f"Bearer {key}"
         request = Request(url, data=json.dumps(body).encode("utf-8"), headers=headers)

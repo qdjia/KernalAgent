@@ -75,7 +75,7 @@ flowchart LR
 
 `rules`、`planner`、`planner+reviewer` 和 `adaptive` 共用 `task start`。固定轮次和唯一合法执行动作由程序调度。`adaptive` 也会直接执行唯一可用的补测，并在预算耗尽且无替换建议时跳过审查。拟推荐替换、场景判定冲突或仍可补测且指标接近噪声时，审查可以调整合法动作或保留不确定结论。
 
-用 `--base-url`、`--planner-model` 和 `--reviewer-model` 指定同一 OpenAI 兼容接口上的两种模型。也可使用 `KERNALAGENT_BASE_URL`、`KERNALAGENT_PLANNER_MODEL` 和 `KERNALAGENT_REVIEWER_MODEL`。凭据读自 `KERNALAGENT_API_KEY` 或 `API_KEY`。`uv run --env-file .env` 可以载入本地配置，`BASE_URL` 和 `MODEL` 也可作为主控配置来源。远程凭据通过 HTTPS 发送，回环地址可使用 HTTP。[Chat Completions 接口](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create)
+用 `--base-url`、`--planner-model` 和 `--reviewer-model` 指定同一 OpenAI 兼容接口上的两种模型。也可使用 `KERNALAGENT_BASE_URL`、`KERNALAGENT_PLANNER_MODEL` 和 `KERNALAGENT_REVIEWER_MODEL`。凭据读自 `KERNALAGENT_API_KEY` 或 `API_KEY`。`uv run --env-file .env` 可以载入本地配置，`BASE_URL` 和 `MODEL` 也可作为主控配置来源。远程网关默认使用 HTTPS，回环地址可使用 HTTP。校园网关需要使用 HTTP 时，在 `.env` 设置 `KERNALAGENT_HTTP_GATEWAY_HOST=aigw.dlut.edu.cn`。该配置仅授权这个主机名，HTTP 请求中的凭据和请求内容以明文传输。[Chat Completions 接口](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create)
 
 ### 本机双模型演示
 

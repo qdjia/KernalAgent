@@ -1,13 +1,25 @@
 import ast
+import hashlib
+import json
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
+from kernalagent.attention_input import pack_tensor
+from kernalagent.source_replay import captured_digests, restore_capture
 from kernalagent.source_rules import find_rewrites, rewrite_source
-from kernalagent.source_runtime import guard, validate_inputs
+from kernalagent.source_runtime import check_reference, checked_call, guard, load_entry, validate_inputs
+from kernalagent.source_search import run_source_search
 from kernalagent.source_task import measure_pairs, review_results
+from kernalagent.workbench import Workbench
+
+try:
+    import torch
+except ImportError:
+    torch = None
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples" / "source"
 
@@ -30,8 +42,6 @@ class SourceTests(unittest.TestCase):
                 self.assertEqual(rules, [])
 
     def test_argument_and_sdpa_backend_constraints(self):
-        import json
-
         raw = json.loads((EXAMPLES / "unmasked_attention.json").read_text(encoding="utf-8"))
         source = (EXAMPLES / "unmasked_attention.py").read_text(encoding="utf-8")
         raw["scenarios"][0]["args"][0]["device"] = "cpu"
@@ -73,3 +83,83 @@ class SourceTests(unittest.TestCase):
             self.assertEqual(len(result["pairs"]), 6)
             self.assertEqual(len(calls), 10)
             self.assertEqual(committed[0].read_bytes(), before)
+
+
+@unittest.skipIf(torch is None, "PyTorch required to construct captures")
+class SourceReplayTests(unittest.TestCase):
+    SOURCE = "import torch\n\ndef forward(x, weight, eps):\n    return x * weight + eps\n"
+
+    def example(self):
+        hidden = torch.arange(6, dtype=torch.float32).reshape(2, 3).T
+        weight = torch.tensor([1.0, 2.0])
+        return {"format": "operator_replay_v1", "args": [{"tensor": pack_tensor(hidden)}, {"tensor": pack_tensor(weight)},
+                                                        {"scalar": 0.001}], "output": pack_tensor(hidden * weight + 0.001),
+                "workload": {"model": "fixture", "revision": "test", "stage": "decode", "layer": 6,
+                             "upstream_symbol": "fixture.forward", "upstream_url": "https://example.com/model.py",
+                             "prompt_source": "fixture", "source_sha256": hashlib.sha256(self.SOURCE.encode()).hexdigest()}}
+
+    def test_captured_scalar_and_strided_tensor_share_safe_correctness_path(self):
+        capture = self.example()
+        raw = {"scenarios": [{"name": "decode", "capture": capture}]}
+        case = validate_inputs(raw, self.SOURCE, "forward")["scenarios"][0]
+        inputs, expected = restore_capture(capture, "cpu")
+        self.assertEqual(inputs[0].stride(), (1, 3))
+        self.assertEqual(inputs[1].shape, (2,))
+        self.assertEqual(inputs[2], 0.001)
+        self.assertNotIn("data", case["args"][0])
+        with torch.no_grad():
+            fn = load_entry(self.SOURCE, Path("fixture.py"), "forward")
+            check = check_reference(checked_call(fn, inputs), expected, {"rtol": 0, "atol": 0})
+            self.assertEqual(check["max_abs_error"], 0)
+            with self.assertRaisesRegex(ValueError, "mutated an input"):
+                checked_call(lambda x, w, eps: x.add_(eps), inputs)
+
+        capture["args"][0]["tensor"] = pack_tensor(inputs[0].contiguous())
+        changed = validate_inputs(raw, self.SOURCE, "forward")["scenarios"][0]
+        self.assertNotEqual(captured_digests(case)[0], captured_digests(changed)[0])
+        with self.assertRaisesRegex(ValueError, "source fingerprint"):
+            validate_inputs(raw, self.SOURCE + "\n", "forward")
+        capture["args"][0]["tensor"]["data"] = "invalid@"
+        with self.assertRaisesRegex(ValueError, "replay tensor payload"):
+            validate_inputs(raw, self.SOURCE, "forward")
+
+    def test_source_worker_rejects_changed_sealed_capture_before_cuda(self):
+        with tempfile.TemporaryDirectory(prefix="ka-src-") as temp:
+            workbench = Workbench(temp)
+            run_id = "a" * 32
+            capture = self.example()
+            raw = {"scenarios": [{"name": "decode", "capture": capture}]}
+            with patch("kernalagent.workbench.subprocess.Popen"):
+                job = workbench.submit_source(run_id, "fixture.py", self.SOURCE, json.dumps(raw), "forward", "test", "rules")
+            folder = workbench.job_dir(run_id)
+            capture["args"][2]["scalar"] = 0.002
+            (folder / "inputs.json").write_text(json.dumps(raw), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "input specification fingerprint changed"):
+                run_source_search(workbench.run_dir(run_id), job, folder / "source.py", folder / "inputs.json", measure=None)
+
+
+class RMSNormRuleTests(unittest.TestCase):
+    def test_rms_norm_keeps_float_accumulation_and_cast_before_weight(self):
+        from kernalagent.source_capture import ENTRY, rms_norm_adapter
+
+        class Upstream:
+            def forward(self, hidden_states):
+                input_dtype = hidden_states.dtype
+                hidden_states = hidden_states.to(torch.float32)
+                variance = hidden_states.pow(2).mean(-1, keepdim=True)
+                hidden_states = hidden_states * torch.rsqrt(variance + self.variance_epsilon)
+                return self.weight * hidden_states.to(input_dtype)
+
+        source, _, _ = rms_norm_adapter(Upstream.forward)
+        [rule] = find_rewrites(source, ENTRY)
+        self.assertEqual(rule.rule, "rms_norm")
+        code = rewrite_source(source, ENTRY, rule)
+        self.assertIn("hidden_states.to(torch.float32)", code)
+        self.assertIn("eps=variance_epsilon", code)
+        self.assertIn("return weight * hidden_states.to(input_dtype)", code)
+        self.assertFalse(find_rewrites(source.replace("mean(-1", "mean(0"), ENTRY))
+        cases = [{"name": "decode", "args": [{"shape": [1, 1, 4], "dtype": "float16"}, {"shape": [4], "dtype": "float16"},
+                                             {"scalar": 1e-5}]}]
+        self.assertIsNone(guard(rule, list(rule.arguments), cases))
+        cases[0]["args"][1]["shape"] = [1, 4]
+        self.assertIn("matching 1-D weight", guard(rule, list(rule.arguments), cases))

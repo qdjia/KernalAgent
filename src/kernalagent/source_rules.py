@@ -85,6 +85,28 @@ def match_attention(first, second, final):
     return None
 
 
+def match_rms_norm(fn, source):
+    # Require the complete Llama forward expression, including cast-back before the weight.
+    args = ("hidden_states", "weight", "variance_epsilon")
+    if tuple(arg.arg for arg in (*fn.args.posonlyargs, *fn.args.args)) != args:
+        return None
+    expected = ast.parse("""input_dtype = hidden_states.dtype
+hidden_states = hidden_states.to(torch.float32)
+variance = hidden_states.pow(2).mean(-1, keepdim=True)
+hidden_states = hidden_states * torch.rsqrt(variance + variance_epsilon)
+_output = weight * hidden_states.to(input_dtype)
+""").body
+    if (len(fn.body) != len(expected) or not isinstance(fn.body[-1], ast.Return) or
+            [ast.dump(stmt) for stmt in fn.body[:-1]] != [ast.dump(stmt) for stmt in expected[:-1]] or
+            ast.dump(fn.body[-1].value) != ast.dump(expected[-1].value)):
+        return None
+    first, last = fn.body[2:4]
+    lines = source.splitlines()
+    if first.end_lineno >= last.lineno or lines[first.lineno - 1][:first.col_offset].strip() or lines[last.end_lineno - 1][last.end_col_offset:].strip():
+        return None
+    return Rewrite("rms_norm", first.lineno, last.end_lineno, args)
+
+
 def find_rewrites(source, entry):
     tree, fn = parse_entry(source, entry)
     torch_imported = any(isinstance(node, ast.Import) and any(alias.name == "torch" and alias.asname in (None, "torch")
@@ -92,6 +114,8 @@ def find_rewrites(source, entry):
     if not torch_imported or any((isinstance(node, ast.Name) and node.id == "torch" and isinstance(node.ctx, ast.Store))
                                 or (isinstance(node, ast.arg) and node.arg == "torch") for node in ast.walk(tree)):
         return []
+    if rms_norm := match_rms_norm(fn, source):
+        return [rms_norm]
     result = []
     for index, (first, second, final) in enumerate(zip(fn.body, fn.body[1:], fn.body[2:])):
         if not all(isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 and name(stmt.targets[0]) for stmt in (first, second)):
@@ -126,6 +150,8 @@ def rewrite_source(source, entry, rewrite):
     lhs = "return " if isinstance(final, ast.Return) else f"{name(final.targets[0])} = "
     if rewrite.rule == "softmax":
         expression = f"torch.softmax({rewrite.arguments[0]}, dim=-1)"
+    elif rewrite.rule == "rms_norm":
+        expression = "torch.nn.functional.rms_norm(hidden_states, (hidden_states.shape[-1],), eps=variance_epsilon)"
     else:
         args = ", ".join(rewrite.arguments)
         # The matched matmul produces a contiguous output for the supported input layout.

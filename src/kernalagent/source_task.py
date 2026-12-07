@@ -13,7 +13,7 @@ from .pair import execution_lock, fingerprint
 from .portfolio import sha256
 from .rounds import NOISE_MULTIPLIER, evaluate
 from .source_rules import find_rewrites, parse_entry, rewrite_source
-from .source_runtime import checked_call, compare_outputs, guard, inputs_for, load_entry, measure_entry, profile_entry, validate_inputs
+from .source_runtime import check_reference, checked_call, compare_outputs, guard, inputs_for, load_entry, measure_entry, profile_entry, validate_inputs
 
 PUBLIC_ENV = {"api_key", "authorization", "base_url", "access_token"}
 
@@ -63,8 +63,9 @@ def discover_candidates(rewrites, profiles, syntax, entry, settings):
                         "cuda_us": sum(row["cuda_us"] for row in relevant), "evidence": [row["id"] for row in relevant],
                         "cuda_us_by_case": by_case,
                         "applicability": {"arguments": list(rewrite.arguments), "scale": rewrite.scale,
-                                          "contract": ("last axis, floating-point input" if rewrite.rule == "softmax" else
-                                                       "contiguous B/H/L/D, no mask, noncausal, no dropout, matching heads and dtype"),
+                                          "contract": {"softmax": "last axis, floating-point input",
+                                                       "sdpa": "contiguous B/H/L/D, no mask, noncausal, no dropout, matching heads and dtype",
+                                                       "rms_norm": "last axis, FP32 reduction, captured positive epsilon, cast-back before the original weight"}[rewrite.rule],
                                           "scenarios": [case["name"] for case in settings["inputs"]["scenarios"]]},
                         "top_hotspots": [{key: row[key] for key in ("id", "operator", "line", "cuda_us")}
                                          for row in sorted(relevant, key=lambda row: -row["cuda_us"])[:3]]})
@@ -183,16 +184,25 @@ def write_report(directory, summary):
     save_text(directory / "report.md", "\n".join(lines) + "\n")
 
 
-def source_profiles(baseline, path, source, cases):
+def source_profiles(baseline, path, source, cases, *, references=None, settings=None):
     profiles = []
     lines = source.splitlines()
     for case, inputs, digests in cases:
-        checked_call(baseline, inputs)
+        name = case["name"]
+        actual = checked_call(baseline, inputs)
+        capture_check = None
+        if references and name in references:
+            try:
+                capture_check = check_reference(actual, references[name], settings)
+            except (AssertionError, ValueError) as error:
+                raise ValueError(f"{name}: baseline replay differs from captured output: {error}") from error
         profile = profile_entry(baseline, path, inputs)
         for index, row in enumerate(profile["rows"], 1):
             row["id"] = f"{case['name']}/op-{index}"
             row["expression"] = lines[row["line"] - 1].strip() if row["line"] else None
-        profiles.append({"name": case["name"], "input_sha256": digests, **profile})
+        if capture_check is not None:
+            profile["capture_check"] = capture_check
+        profiles.append({"name": name, "input_sha256": digests, **profile})
     return profiles
 
 

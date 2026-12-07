@@ -10,7 +10,7 @@ import streamlit as st
 
 from kernalagent.experiment import load_object
 from kernalagent.model_api import MODES
-from kernalagent.workbench import DEMO, Workbench, export_source_zip, export_zip, preview_plan, read_results, read_round, redact
+from kernalagent.workbench import DEMO, Workbench, export_source_zip, export_zip, preview_plan, read_results, read_rmsnorm_example, read_round, redact
 
 PAGES = {"source": "优化源码", "new": "新建实验", "runs": "运行记录", "results": "结果与证据"}
 PLAN_LABELS = {"attention": "Attention · SmolLM2", "softmax": "Softmax · 合成与 ResNet-18"}
@@ -53,15 +53,21 @@ def show_source_form(workbench):
     import json
 
     from kernalagent.source_rules import find_rewrites
+    from kernalagent.source_replay import MAX_INPUT_SPEC
     from kernalagent.source_runtime import validate_inputs
     from kernalagent.source_search import search_limits
 
     st.title("优化源码")
     st.caption("上传可信的单文件 PyTorch CUDA 推理代码。工作台会在独立进程执行该文件。")
-    cols = st.columns(2)
-    source = cols[0].file_uploader("PyTorch 源码", type="py")
-    inputs = cols[1].file_uploader("样例输入规格", type="json")
-    entry = st.text_input("入口函数名", placeholder="probabilities")
+    selection = st.radio("输入来源", ("上传源码与输入", "SmolLM2 RMSNorm 实测输入"), horizontal=True)
+    source = inputs = None
+    if selection == "上传源码与输入":
+        cols = st.columns(2)
+        source = cols[0].file_uploader("PyTorch 源码", type="py")
+        inputs = cols[1].file_uploader("样例输入规格", type="json")
+        entry = st.text_input("入口函数名", placeholder="probabilities")
+    else:
+        entry = "llama_rms_norm"
     goal = st.text_input("优化目标", "保持输出一致，降低整段入口函数的 CUDA 延迟")
     mode = st.selectbox("决策策略", MODES, index=MODES.index("adaptive"))
     budget_cols = st.columns(2)
@@ -69,22 +75,31 @@ def show_source_form(workbench):
     budget_text = budget_cols[1].text_input("配对预算", placeholder="留空则按候选上限分配")
     trusted = st.checkbox("我信任并允许运行这份源码")
     ready = False
-    if source and inputs and entry:
+    if selection != "上传源码与输入" or (source and inputs and entry):
         try:
-            syntax = source.getvalue().decode("utf-8-sig")
-            inputs_text = inputs.getvalue().decode("utf-8-sig")
+            if source:
+                if source.size > 128 * 1024 or inputs.size > MAX_INPUT_SPEC:
+                    raise ValueError("源码或输入规格超出大小限制。")
+                syntax, inputs_text = (upload.getvalue().decode("utf-8-sig") for upload in (source, inputs))
+                filename = source.name
+            else:
+                syntax, inputs_text = read_rmsnorm_example()
+                filename = "llama_rms_norm.py"
             spec = validate_inputs(json.loads(inputs_text), syntax, entry)
             limits = search_limits(spec, attempts, int(budget_text) if budget_text.strip() else None)
             regions = find_rewrites(syntax, entry)
             positions = "、".join(f"{row.rule} 第 {row.first}–{row.last} 行" for row in regions)
             st.caption(f"静态匹配 {len(regions)} 处 {positions}。每个完整候选需 {limits['pairs_per_candidate']} 对，总预算 {limits['pair_budget']} 对。"
                        "启动后结合实际热点确认候选。")
+            for case in spec["scenarios"]:
+                if record := case.get("capture"):
+                    st.caption(f"{case['name']} · {record['workload']['model']} · {case['args'][0].get('shape', '标量')}")
             ready = True
         except (SyntaxError, ValueError) as error:
             st.error(redact(str(error)))
     if st.button("开始源码优化", type="primary", disabled=not (ready and trusted)):
         try:
-            job = workbench.submit_source(st.query_params["draft"], source.name, syntax, inputs_text, entry, goal, mode,
+            job = workbench.submit_source(st.query_params["draft"], filename, syntax, inputs_text, entry, goal, mode,
                                           max_candidates=attempts, pair_budget=limits["pair_budget"])
             navigate("runs", job["run_id"])
         except (OSError, RuntimeError, SyntaxError, ValueError) as error:
@@ -373,6 +388,10 @@ def show_source_results(source, run_id):
     banner = st.success if summary["recommended"] else st.warning
     banner("推荐补丁" if summary["recommended"] else "保留原实现")
     st.caption(summary["reason"])
+    profiles = redact(load_object(source / "profile.json")["result"])
+    captures = [case for case in summary["inputs"]["scenarios"] if "capture" in case]
+    if captures:
+        show_source_captures(captures, profiles)
     if summary.get("search_version") == 2:
         show_candidate_comparison(source, summary)
     st.subheader("整段函数的正确性与延迟")
@@ -381,7 +400,8 @@ def show_source_results(source, run_id):
         name = case["name"]
         check = summary["correctness"].get(name)
         timing = summary["measurements"].get(name, {})
-        rows.append({"场景": name, "输入": ", ".join(f"{arg['shape']} {arg['dtype']}" for arg in case["args"]),
+        rows.append({"场景": name, "输入": ", ".join(f"标量 {arg['scalar']}" if "scalar" in arg else f"{arg['shape']} {arg['dtype']}"
+                                                    for arg in case["args"]),
                      "正确性": ("通过" if check["passed"] else "失败") if check else
                      "无最终推荐" if summary.get("search_version") == 2 else "未生成候选",
                      **{label: round(timing[key] * 1000, 3) if timing else None for label, key in
@@ -389,7 +409,7 @@ def show_source_results(source, run_id):
                      "加速比": round(timing["speedup"], 3) if timing else None})
     st.dataframe(rows, hide_index=True)
     st.subheader("热点与源码位置")
-    for profile in redact(load_object(source / "profile.json")["result"]):
+    for profile in profiles:
         st.markdown(f"**{profile['name']}**")
         if profile["limitation"]:
             st.caption(profile["limitation"])
@@ -412,6 +432,18 @@ def show_source_results(source, run_id):
     prepared = st.session_state.get("source_export")
     if prepared and prepared[0] == run_id:
         st.download_button("下载源码证据 ZIP", prepared[1], file_name=f"KernalAgent-source-{run_id}.zip", on_click="ignore")
+
+
+def show_source_captures(captures, profiles):
+    with st.expander("真实输入与官方参考", expanded=True):
+        for case in captures:
+            record = case["capture"]
+            meta = record["workload"]
+            reference = next(profile["capture_check"] for profile in profiles if profile["name"] == case["name"])
+            st.markdown(f"**{case['name']}** · {meta['model']} · 第 {meta['layer']} 层")
+            st.caption(f"模型版本 {meta['revision']} · 参考输出最大绝对误差 {reference['max_abs_error']:.6g}")
+            st.link_button(meta["upstream_symbol"], meta["upstream_url"])
+            st.json({"来源": meta, "参数": case["args"], "参考输出": record["output"]}, expanded=False)
 
 
 def show_candidate_comparison(source, summary):
@@ -437,6 +469,7 @@ def show_candidate_comparison(source, summary):
             check = trial["correctness"][label]["passed"] if trial else None
             rows.append({"候选": item["id"], "源码行": f"{item['lines'][0]}–{item['lines'][1]}", "场景": label, "热点 µs": round(hotspot, 3),
                          "正确性": "通过" if check else "失败" if check is False else "—",
+                         "最大绝对误差": trial["correctness"][label].get("max_abs_error") if trial else None,
                          "原实现 µs": round(result["baseline_ms"] * 1000, 3) if result else None,
                          "候选 µs": round(result["candidate_ms"] * 1000, 3) if result else None,
                          "A/A 阈值 µs": round(result["threshold_ms"] * 1000, 3) if result else None,

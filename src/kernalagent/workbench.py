@@ -1,5 +1,6 @@
 """Local workbench services shared by Streamlit and its worker process."""
 
+import hashlib
 import io
 import os
 import re
@@ -9,7 +10,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import time
 from uuid import uuid4
-from zipfile import ZIP_DEFLATED, ZipFile
+from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile
 
 from .experiment import load_case, load_object, save_result, save_text
 from .model_api import MODES
@@ -20,6 +21,26 @@ from .rounds import candidate_for, initial_pairs, read_saved_plan
 REPO = Path(__file__).resolve().parents[2]
 PLANS = {"attention": REPO / "portfolio/attention/plan.json", "softmax": REPO / "portfolio/live/plan.json"}
 DEMO = REPO / "portfolio/attention"
+RMSNORM_DEMO = REPO / "portfolio/source-rmsnorm/evidence.zip"
+
+
+def read_rmsnorm_example():
+    from .source_replay import MAX_INPUT_SPEC
+
+    try:
+        with ZipFile(RMSNORM_DEMO) as package:
+            manifest = dict(reversed(line.split("  ", 1)) for line in package.read("SHA256SUMS").decode().splitlines())
+            records = []
+            for name, limit in (("original.py", 128 * 1024), ("input-spec.json", MAX_INPUT_SPEC)):
+                if package.getinfo(name).file_size > limit:
+                    raise ValueError(f"capture fixture is too large: {name}")
+                content = package.read(name)
+                if hashlib.sha256(content).hexdigest() != manifest[name]:
+                    raise ValueError(f"capture fixture checksum differs: {name}")
+                records.append(content.decode("utf-8"))
+    except (OSError, BadZipFile, KeyError) as error:
+        raise ValueError(f"could not load the packaged RMSNorm capture: {error}") from error
+    return tuple(records)
 
 
 def validate_run_id(run_id):
@@ -109,6 +130,7 @@ class Workbench:
         import json
 
         from .source_runtime import validate_inputs
+        from .source_replay import MAX_INPUT_SPEC
         from .source_search import search_limits
 
         folder = self.job_dir(run_id)
@@ -116,7 +138,7 @@ class Workbench:
             return self.read_job(run_id)
         if not re.fullmatch(r"[A-Za-z0-9_.-]{1,80}\.py", filename) or filename in {".py", "..py"}:
             raise ValueError("source filename must be a simple .py basename")
-        if len(source.encode("utf-8")) > 128 * 1024 or len(inputs.encode("utf-8")) > 64 * 1024:
+        if len(source.encode("utf-8")) > 128 * 1024 or len(inputs.encode("utf-8")) > MAX_INPUT_SPEC:
             raise ValueError("source or input specification exceeds the size limit")
         if mode not in MODES or not goal.strip():
             raise ValueError("provide a goal and a supported strategy")

@@ -38,11 +38,11 @@ def pack_tensor(tensor):
     return {**describe(tensor), "data": base64.b64encode(zlib.compress(data, level=6)).decode("ascii")}
 
 
-def tensor_size(spec):
+def tensor_size(spec, *, ranks=range(2, 5)):
     if not isinstance(spec, dict) or set(spec) != {"shape", "stride", "dtype", "data"}:
         raise ValueError("invalid SDPA tensor descriptor")
     shape, stride = spec["shape"], spec["stride"]
-    if (not isinstance(shape, list) or not 2 <= len(shape) <= 4 or
+    if (not isinstance(shape, list) or len(shape) not in ranks or
         not isinstance(stride, list) or len(stride) != len(shape) or
         any(type(x) is not int or x <= 0 for x in shape) or
         any(type(x) is not int or x < 0 for x in stride) or
@@ -62,14 +62,22 @@ def tensor_size(spec):
     return size
 
 
-def unpack_tensor(spec, device):
+def tensor_payload(spec, *, ranks=range(2, 5)):
+    size = tensor_size(spec, ranks=ranks)
+    try:
+        stream = zlib.decompressobj()
+        content = stream.decompress(base64.b64decode(spec["data"], validate=True), size + 1)
+    except (ValueError, zlib.error) as error:
+        raise ValueError("invalid replay tensor payload") from error
+    if len(content) != size or not stream.eof or stream.unused_data:
+        raise ValueError("replay tensor payload size differs from its descriptor")
+    return content
+
+
+def unpack_tensor(spec, device, *, ranks=range(2, 5)):
     import torch
 
-    size = tensor_size(spec)
-    stream = zlib.decompressobj()
-    content = stream.decompress(base64.b64decode(spec["data"], validate=True), size + 1)
-    if len(content) != size or not stream.eof or stream.unused_data:
-        raise ValueError("SDPA tensor payload size differs from its descriptor")
+    content = tensor_payload(spec, ranks=ranks)
     dtype = getattr(torch, spec["dtype"])
     shape, stride = spec["shape"], spec["stride"]
     logical = torch.frombuffer(bytearray(content), dtype=dtype).reshape(shape)

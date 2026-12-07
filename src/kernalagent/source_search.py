@@ -11,7 +11,8 @@ from .model_api import model_settings
 from .pair import execution_lock, fingerprint
 from .portfolio import sha256
 from .source_rules import find_rewrites, rewrite_source
-from .source_runtime import inputs_for, load_entry, validate_inputs
+from .source_replay import captured_digests
+from .source_runtime import load_entry, materialize_cases, validate_inputs
 from .source_task import (audit_call, cached, check_candidate, discover_candidates, git_diff_without_final_newline,
                           measure_pairs, paired_statistics, source_profiles, sysinfo, write_report)
 
@@ -195,7 +196,8 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure):
         raise ValueError("source or input specification fingerprint changed")
     source = source_path.read_bytes().decode("utf-8")
     inputs_text = inputs_path.read_bytes().decode("utf-8")
-    inputs_settings = validate_inputs(load_object(inputs_path), source, job["entry"])
+    raw_inputs = load_object(inputs_path)
+    inputs_settings = validate_inputs(raw_inputs, source, job["entry"])
     limits = search_limits(inputs_settings, job["max_candidates"], job["budget"])
     if not torch.cuda.is_available():
         raise ValueError("CUDA is required for source measurement")
@@ -220,10 +222,11 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure):
         baseline = load_entry(source, directory / "original.py", job["entry"])
         journal = CallJournal(directory / "journal.sqlite3", job["run_id"])
         model = model_settings(job["mode"], timeout=75, max_tokens=512, planner_calls=limits["max_candidates"], reviewer_calls=1)
-        cases = [(case, *inputs_for(case)) for case in inputs_settings["scenarios"]]
-        profiles, _ = cached(directory / "profile.json", context, lambda: source_profiles(baseline, directory / "original.py", source, cases))
+        cases, references = materialize_cases(inputs_settings, raw_inputs)
+        profiles, _ = cached(directory / "profile.json", context, lambda: source_profiles(
+            baseline, directory / "original.py", source, cases, references=references, settings=inputs_settings))
         if any(case[2] != profile["input_sha256"] for case, profile in zip(cases, profiles, strict=True)):
-            raise ValueError("generated input hashes changed")
+            raise ValueError("replay input hashes changed")
         rewrites = {item.id: item for item in find_rewrites(source, job["entry"])}
         catalog, _ = cached(directory / "selection.json", context, lambda: discover_candidates(
             rewrites.values(), profiles, source, job["entry"], {"inputs": inputs_settings}))
@@ -289,14 +292,26 @@ def write_search_report(directory, summary):
     lines = [path.read_text(encoding="utf-8").rstrip(), "", "## 候选搜索", "",
              f"停止原因 `{summary['stop']}`。剩余 {summary['remaining_budget']} 个配对。"
              "排序指标为各场景配对加速比中位数中的最小值，取该指标最高的通过候选。", "",
-             "| 次序 | 候选 | 选择依据 | 场景 | 正确性 | 原实现 µs | 候选 µs | A/A 阈值 µs | 判定 |",
-             "|---:|---|---|---|---|---:|---:|---:|---|"]
+             "| 次序 | 候选 | 选择依据 | 场景 | 正确性 | 最大绝对误差 | 原实现 µs | 候选 µs | A/A 阈值 µs | 判定 |",
+             "|---:|---|---|---|---|---:|---:|---:|---:|---|"]
     for number, (choice, attempt) in enumerate(zip(summary["choices"], summary["attempts"], strict=True), 1):
         for name, check in attempt["correctness"].items():
             measurement = attempt["measurements"].get(name)
             latency = " | ".join(f"{measurement[key]*1000:.3f}" for key in ("baseline_ms", "candidate_ms", "threshold_ms")) if measurement else "— | — | —"
+            error = f"{check['max_abs_error']:.6g}" if check["passed"] else "—"
             lines.append(f"| {number} | [{attempt['candidate_id']}]({attempt['folder']}/attempt.json) | {choice['reason']} | {name} | "
-                         f"{'通过' if check['passed'] else '失败'} | {latency} | {attempt['outcome']} |")
+                         f"{'通过' if check['passed'] else '失败'} | {error} | {latency} | {attempt['outcome']} |")
+    captures = [case for case in summary["inputs"]["scenarios"] if "capture" in case]
+    if captures:
+        references = {row["name"]: row.get("capture_check") for row in load_object(directory / "profile.json")["result"]}
+        for case in captures:
+            workload = case["capture"]["workload"]
+            reference = references[case["name"]]
+            inputs = ", ".join(repr(arg["scalar"]) if "scalar" in arg else f"{arg['shape']} {arg['dtype']} stride {arg['stride']}"
+                               for arg in case["args"])
+            lines.extend(["", f"`{case['name']}` 来源为 {workload['model']} `{workload['revision']}` 第 {workload['layer']} 层 "
+                          f"{workload['stage']}。参数为 {inputs}。基线对捕获输出的最大绝对误差为 {reference['max_abs_error']:.6g}。"
+                          f"[上游算子]({workload['upstream_url']})"])
     lines.extend(["", "[完整决策和成本](summary.json) · [审查](final-review.json)"])
     save_text(path, "\n".join(lines) + "\n")
 
@@ -327,6 +342,16 @@ def verify_search(bundle, summary, names):
     cases = {profile["name"]: profile["input_sha256"] for profile in profiles}
     if set(cases) != {case["name"] for case in inputs["scenarios"]}:
         raise ValueError("profile input scenarios differ")
+    for case, profile in zip(inputs["scenarios"], profiles, strict=True):
+        if case["name"] != profile["name"]:
+            raise ValueError("profile scenario order differs from input specification")
+        if "capture" in case:
+            check = profile.get("capture_check", {})
+            error = check.get("max_abs_error")
+            if (profile["input_sha256"] != captured_digests(case) or check.get("passed") is not True or
+                    check.get("rtol") != inputs["rtol"] or check.get("atol") != inputs["atol"] or
+                    type(error) not in (float, int) or not math.isfinite(error) or error < 0):
+                raise ValueError(f"captured replay fingerprints or reference check differ: {case['name']}")
     rewrites = {item.id: item for item in find_rewrites(syntax, summary["entry"])}
     if catalog != discover_candidates(rewrites.values(), profiles, syntax, summary["entry"], {"inputs": inputs}):
         raise ValueError("source search candidates differ from source or measured hotspots")

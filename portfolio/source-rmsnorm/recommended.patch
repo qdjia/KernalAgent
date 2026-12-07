@@ -1,0 +1,10 @@
+--- a/llama_rms_norm.py
++++ b/llama_rms_norm.py
+@@ -6,6 +6,5 @@
+ def llama_rms_norm(hidden_states, weight, variance_epsilon):
+     input_dtype = hidden_states.dtype
+     hidden_states = hidden_states.to(torch.float32)
+-    variance = hidden_states.pow(2).mean(-1, keepdim=True)
+-    hidden_states = hidden_states * torch.rsqrt(variance + variance_epsilon)
++    hidden_states = torch.nn.functional.rms_norm(hidden_states, (hidden_states.shape[-1],), eps=variance_epsilon)
+     return weight * hidden_states.to(input_dtype)

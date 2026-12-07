@@ -7,6 +7,7 @@ import sys
 from ctypes import string_at
 from types import SimpleNamespace
 
+from .source_replay import capture_metadata, captured_digests, restore_capture
 from .source_rules import parse_entry
 
 DTYPES = {"float16", "bfloat16", "float32", "bool"}
@@ -29,15 +30,21 @@ def validate_inputs(raw, source, entry):
     if not isinstance(cases, list) or not 1 <= len(cases) <= 8:
         raise ValueError("scenarios must contain 1–8 input cases")
     names = set()
+    normalized = []
+    source_hash = hashlib.sha256(source.encode("utf-8")).hexdigest()
     for case in cases:
-        if not isinstance(case, dict) or set(case) != {"name", "seed", "args"}:
-            raise ValueError("each scenario requires name, seed and args")
-        label, seed, args = case["name"], case["seed"], case["args"]
+        if not isinstance(case, dict) or set(case) not in ({"name", "seed", "args"}, {"name", "capture"}):
+            raise ValueError("each scenario requires a name and either seed/args or a capture")
+        label = case["name"]
         if not isinstance(label, str) or not re.fullmatch(r"[a-z0-9_-]{1,24}", label) or label in names:
             raise ValueError("scenario names must be unique lowercase identifiers")
+        names.add(label)
+        if "capture" in case:
+            normalized.append({"name": label, **capture_metadata(case["capture"], count, source_hash)})
+            continue
+        seed, args = case["seed"], case["args"]
         if type(seed) is not int or not 0 <= seed < 2**63 or not isinstance(args, list) or len(args) != count:
             raise ValueError(f"{label}: invalid seed or positional argument count (expected {count})")
-        names.add(label)
         total = 0
         for spec in args:
             if not isinstance(spec, dict) or set(spec) != {"shape", "dtype", "device"}:
@@ -50,7 +57,20 @@ def validate_inputs(raw, source, entry):
             total += 4 * math.prod(shape)
         if total > 128 * 1024 * 1024:
             raise ValueError(f"{label}: generated inputs exceed 128 MiB")
+        normalized.append(case)
+    settings["scenarios"] = normalized
     return settings
+
+
+def materialize_cases(settings, raw):
+    cases, references = [], {}
+    for case, original in zip(settings["scenarios"], raw["scenarios"], strict=True):
+        if "capture" in case:
+            args, references[case["name"]] = restore_capture(original["capture"])
+            cases.append((case, args, captured_digests(case)))
+        else:
+            cases.append((case, *inputs_for(case)))
+    return cases, references
 
 
 def inputs_for(case):
@@ -96,17 +116,27 @@ def _tensor_output(value, input_pointers):
 def checked_call(function, inputs):
     import torch
 
-    copies = [tensor.clone() for tensor in inputs]
-    input_meta = [(tensor.shape, tensor.stride(), tensor.data_ptr(), tensor._version) for tensor in inputs]
-    cpu_rng, gpu_rng = torch.get_rng_state(), torch.cuda.get_rng_state()
+    tensors = [(index, arg) for index, arg in enumerate(inputs) if isinstance(arg, torch.Tensor)]
+    copies = [tensor.clone() for _, tensor in tensors]
+    input_meta = [(tensor.shape, tensor.stride(), tensor.data_ptr(), tensor._version) for _, tensor in tensors]
+    devices = {tensor.device for _, tensor in tensors if tensor.is_cuda}
+    cpu_rng = torch.get_rng_state()
+    gpu_rng = {device: torch.cuda.get_rng_state(device) for device in devices}
     output = function(*inputs)
-    for tensor, previous, meta in zip(inputs, copies, input_meta):
+    for (_, tensor), previous, meta in zip(tensors, copies, input_meta):
         if (tensor.shape, tensor.stride(), tensor.data_ptr(), tensor._version) != meta or not torch.equal(tensor, previous):
             raise ValueError("entry mutated an input tensor")
-    if not torch.equal(cpu_rng, torch.get_rng_state()) or not torch.equal(gpu_rng, torch.cuda.get_rng_state()):
+    if not torch.equal(cpu_rng, torch.get_rng_state()) or any(not torch.equal(state, torch.cuda.get_rng_state(device))
+                                                            for device, state in gpu_rng.items()):
         raise ValueError("entry consumed random state")
-    pointers = {tensor.untyped_storage().data_ptr(): index for index, tensor in enumerate(inputs)}
+    pointers = {tensor.untyped_storage().data_ptr(): index for index, tensor in tensors}
     return _tensor_output(output, pointers)
+
+
+def check_reference(actual, reference, settings):
+    expected = _tensor_output(reference, {})
+    return {"passed": True, "max_abs_error": compare_outputs(expected, actual, settings["rtol"], settings["atol"]),
+            "rtol": settings["rtol"], "atol": settings["atol"]}
 
 
 def compare_outputs(origin, candidate, rtol, atol):
@@ -137,7 +167,14 @@ def guard(rewrite, parameters, cases):
         return "rewrite operands must be direct input tensors"
     for case in cases:
         specs = [case["args"][parameters.index(argument)] for argument in rewrite.arguments]
-        if any(spec["dtype"] == "bool" for spec in specs):
+        if rewrite.rule == "rms_norm":
+            hidden, weight, eps = specs
+            value = eps.get("scalar")
+            if (hidden.get("dtype") not in ("float16", "bfloat16", "float32") or weight.get("dtype") != hidden["dtype"] or
+                    weight["shape"] != hidden["shape"][-1:] or type(value) not in (int, float) or not math.isfinite(value) or value <= 0):
+                return f"{case['name']}: RMSNorm requires floating-point input and matching 1-D weight with a captured positive epsilon"
+            continue
+        if any(spec.get("dtype") not in ("float16", "bfloat16", "float32") for spec in specs):
             return f"{case['name']}: fused operation requires floating-point operands"
         if rewrite.rule == "sdpa":
             q, k, v = [spec["shape"] for spec in specs]

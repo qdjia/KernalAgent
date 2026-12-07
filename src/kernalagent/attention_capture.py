@@ -24,19 +24,12 @@ PINNED_SHA256 = dict(zip(FILES, (
 )))
 
 
-def capture(model_dir, output, revision=REVISION, *, layer=6, tokens=264, padding=8, dtype="float16"):
+def load_smol(model_dir, revision, layer, dtype):
     import torch
     from transformers import AutoModelForCausalLM, AutoTokenizer, __version__ as transformers_version
-    from transformers.models.llama import modeling_llama
-
-    from .benchmark import driver_version, verify
 
     if not torch.cuda.is_available():
-        raise RuntimeError("CUDA is required for attention capture")
-    if not 0 <= padding < tokens - 1 or tokens > 1024 or tokens < 8 or padding > 64:
-        raise ValueError("capture requires 8–1024 prompt positions and at most 64 left-padding positions")
-    if output.exists():
-        raise ValueError(f"choose a new attention capture directory: {output}")
+        raise RuntimeError("CUDA is required for SmolLM2 capture")
     hashes = {}
     for name in FILES:
         with (model_dir / name).open("rb") as stream:
@@ -50,11 +43,34 @@ def capture(model_dir, output, revision=REVISION, *, layer=6, tokens=264, paddin
                                                  dtype=getattr(torch, dtype)).eval().to("cuda")
     if model.config.model_type != "llama" or not 0 <= layer < model.config.num_hidden_layers:
         raise ValueError("capture expects the Llama-style SmolLM2 architecture and an existing layer")
+    return model, tokenizer, hashes, transformers_version
+
+
+def validate_prompt_length(tokens, padding):
+    if not 0 <= padding < tokens - 1 or tokens > 1024 or tokens < 8 or padding > 64:
+        raise ValueError("capture requires 8–1024 prompt positions and at most 64 left-padding positions")
+
+
+def generation_inputs(tokenizer, tokens, padding):
     prompt_ids = tokenizer.encode(PROMPT, add_special_tokens=False)
     real_tokens = tokens - padding
     prefix = [tokenizer.bos_token_id] if tokenizer.bos_token_id is not None else []
     ids = [tokenizer.pad_token_id] * padding + (prefix + prompt_ids * (real_tokens // len(prompt_ids) + 1))[:real_tokens]
     attention_mask = [0] * padding + [1] * real_tokens
+    return ids, attention_mask
+
+
+def capture(model_dir, output, revision=REVISION, *, layer=6, tokens=264, padding=8, dtype="float16"):
+    import torch
+    from transformers.models.llama import modeling_llama
+
+    from .benchmark import driver_version, verify
+
+    validate_prompt_length(tokens, padding)
+    if output.exists():
+        raise ValueError(f"choose a new attention capture directory: {output}")
+    model, tokenizer, hashes, transformers_version = load_smol(model_dir, revision, layer, dtype)
+    ids, attention_mask = generation_inputs(tokenizer, tokens, padding)
     captured = {}
     original = torch.nn.functional.scaled_dot_product_attention
     normal_sdpa = modeling_llama.ALL_ATTENTION_FUNCTIONS["sdpa"]

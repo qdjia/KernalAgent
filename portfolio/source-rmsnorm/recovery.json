@@ -1,0 +1,15 @@
+{
+  "run_id": "ac811a7e8ce84539bda717d1efbd9dd8",
+  "exit_code": 91,
+  "committed_before_resume": 1,
+  "acknowledged_before_resume": 0,
+  "mutated_captured_argument": "prefill variance_epsilon",
+  "changed_input_result": "source or input specification fingerprint changed",
+  "committed_while_rejected": 1,
+  "unique_pairs": 18,
+  "reused_pairs": 1,
+  "remaining_pair_budget": 0,
+  "unchanged_pair": "trials/01/pairs/prefill-aa-baseline-1.json",
+  "pair_sha256": "55b02339c22c6ee60fd9899fd2f747bb812deafbaaa504129656c93986e31338",
+  "choice_sha256": "3210025052041eb144db1318464b949961a04b098301e754aa80949afb4d30c7"
+}

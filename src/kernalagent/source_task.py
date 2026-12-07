@@ -161,12 +161,15 @@ def review_results(settings, journal, correctness, timings, candidate):
                       {"candidate": candidate, "facts": facts}, validate)
 
 
-def write_report(directory, summary):
+def report_heading(summary):
     recommendation = "推荐补丁" if summary["recommended"] else "保留原实现"
-    lines = ["# 源码优化实验", "", f"入口 `{summary['entry']}`。{recommendation}。{summary['reason']}", "",
-             "最终计时使用整段入口函数的无追踪 CUDA Events，A/B 每轮执行顺序交替。", "",
-             "| 输入 | 正确性 | 原实现中位数 µs | 候选中位数 µs | A/A 阈值 µs | 配对加速比 | 整段判定 |",
-             "|---|---|---:|---:|---:|---:|---|"]
+    return ["# 源码优化实验", "", f"入口 `{summary['entry']}`。{recommendation}。{summary['reason']}", "",
+            "最终计时使用整段入口函数的无追踪 CUDA Events，A/B 每轮执行顺序交替。", ""]
+
+
+def write_report(directory, summary):
+    lines = report_heading(summary) + ["| 输入 | 正确性 | 原实现中位数 µs | 候选中位数 µs | A/A 阈值 µs | 配对加速比 | 整段判定 |",
+                                      "|---|---|---:|---:|---:|---:|---|"]
     for case in summary["inputs"]["scenarios"]:
         name = case["name"]
         checks, timing = summary["correctness"].get(name), summary["measurements"].get(name)
@@ -272,11 +275,7 @@ def run_source(directory, job, source_path, inputs_path, *, measure=measure_entr
             rewrite = next(item for item in possibilities if item.id == selected)
             code = rewrite_source(source, job["entry"], rewrite)
             save_text(directory / "candidate.py", code)
-            diff = "".join(difflib.unified_diff(source.splitlines(keepends=True), code.splitlines(keepends=True),
-                                                fromfile=f"a/{job['filename']}", tofile=f"b/{job['filename']}"))
-            if source and not source.endswith("\n"):
-                diff = git_diff_without_final_newline(source, code, job["filename"])
-            save_text(directory / "patch.diff", diff)
+            save_text(directory / "patch.diff", git_diff_without_final_newline(source, code, job["filename"]))
             candidate = load_entry(code, directory / "candidate.py", job["entry"])
             scope = fingerprint([context, selected, sha256(directory / "candidate.py")])
             progress("checking")
@@ -317,6 +316,15 @@ def git_diff_without_final_newline(source, candidate, filename):
     return "".join(line if line.endswith("\n") else line + "\n\\ No newline at end of file\n" for line in lines)
 
 
+def verify_pair_samples(pair, samples, name):
+    rows = pair["samples_ms"]
+    if len(rows) != 2 or any(len(row) != samples or
+            not all(type(value) in (float, int) and math.isfinite(value) and value > 0 for value in row) for row in rows):
+        raise ValueError(f"invalid CUDA samples: {name}")
+    if pair["medians_ms"] != [median(row) for row in rows]:
+        raise ValueError(f"CUDA sample medians differ: {name}")
+
+
 def verify_source_evidence(bundle):
     bundle = bundle.resolve()
     manifest = bundle / "SHA256SUMS"
@@ -350,12 +358,7 @@ def verify_source_evidence(bundle):
             pair = record["result"]
             if fingerprint(pair) != record["sha256"] or pair != {k: v for k, v in expected.items() if k != "evidence"}:
                 raise ValueError(f"committed pair differs: {name}")
-            if len(pair["samples_ms"]) != 2 or any(len(row) != summary["inputs"]["samples"] or
-                    not all(type(value) in (float, int) and math.isfinite(value) and value > 0 for value in row)
-                    for row in pair["samples_ms"]):
-                raise ValueError(f"invalid CUDA samples: {name}")
-            if [median(row) for row in pair["samples_ms"]] != pair["medians_ms"]:
-                raise ValueError(f"CUDA sample medians differ: {name}")
+            verify_pair_samples(pair, summary["inputs"]["samples"], name)
             records.append(pair)
         stats = paired_statistics(records)
         if any(result[key] != value for key, value in stats.items()):

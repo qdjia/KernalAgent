@@ -10,7 +10,8 @@ import streamlit as st
 
 from kernalagent.experiment import load_object
 from kernalagent.model_api import MODES
-from kernalagent.workbench import DEMO, Workbench, export_source_zip, export_zip, preview_plan, read_results, read_rmsnorm_example, read_round, redact
+from kernalagent.workbench import (DEMO, RMSNORM_CALIBRATION, Workbench, export_source_zip, export_zip, preview_plan,
+                                  read_results, read_rmsnorm_example, read_round, redact)
 
 PAGES = {"source": "优化源码", "new": "新建实验", "runs": "运行记录", "results": "结果与证据"}
 PLAN_LABELS = {"attention": "Attention · SmolLM2", "softmax": "Softmax · 合成与 ResNet-18"}
@@ -392,22 +393,36 @@ def show_source_results(source, run_id):
     captures = [case for case in summary["inputs"]["scenarios"] if "capture" in case]
     if captures:
         show_source_captures(captures, profiles)
-    if summary.get("search_version") == 2:
+    search = summary.get("search_version") == 2
+    if search:
         show_candidate_comparison(source, summary)
-    st.subheader("整段函数的正确性与延迟")
-    rows = []
-    for case in summary["inputs"]["scenarios"]:
-        name = case["name"]
-        check = summary["correctness"].get(name)
-        timing = summary["measurements"].get(name, {})
-        rows.append({"场景": name, "输入": ", ".join(f"标量 {arg['scalar']}" if "scalar" in arg else f"{arg['shape']} {arg['dtype']}"
-                                                    for arg in case["args"]),
-                     "正确性": ("通过" if check["passed"] else "失败") if check else
-                     "无最终推荐" if summary.get("search_version") == 2 else "未生成候选",
-                     **{label: round(timing[key] * 1000, 3) if timing else None for label, key in
-                        (("原实现 µs", "baseline_ms"), ("候选 µs", "candidate_ms"), ("A/A 阈值 µs", "threshold_ms"))},
-                     "加速比": round(timing["speedup"], 3) if timing else None})
-    st.dataframe(rows, hide_index=True)
+        if captures and RMSNORM_CALIBRATION.is_file():
+            calibration = load_object(RMSNORM_CALIBRATION)
+            conditions = calibration["conditions"]
+            hashes = ("source_sha256", "inputs_sha256")
+            if all(conditions[key] == summary[key] for key in hashes) and any(
+                    trial["candidate_sha256"] == conditions["candidate_sha256"] for trial in summary["attempts"]):
+                with st.expander("已发布的独立计时复测", expanded=True):
+                    st.caption(f"{conditions['runtime']['device']} · {len(calibration['run_ids'])} 次独立运行")
+                    for label, result in calibration["scenarios"].items():
+                        st.write(f"{label} · {result['verdict']}")
+                        st.dataframe([{"run_id": row["run_id"], "原实现 µs": row["baseline_ms"] * 1000,
+                                       "候选 µs": row["candidate_ms"] * 1000, "配对差 µs": row["median_delta_ms"] * 1000,
+                                       "A/A 阈值 µs": row["threshold_ms"] * 1000, "加速比": row["speedup"], "判定": row["verdict"]}
+                                      for row in result["runs"]], hide_index=True)
+    else:
+        st.subheader("整段函数的正确性与延迟")
+        rows = []
+        for case in summary["inputs"]["scenarios"]:
+            name = case["name"]
+            check = summary["correctness"].get(name)
+            timing = summary["measurements"].get(name)
+            rows.append({"场景": name, "输入": ", ".join(f"{arg['shape']} {arg['dtype']}" for arg in case["args"]),
+                         "正确性": ("通过" if check["passed"] else "失败") if check else "未生成候选",
+                         **{label: round(timing[key] * 1000, 3) if timing else None for label, key in
+                            (("原实现 µs", "baseline_ms"), ("候选 µs", "candidate_ms"), ("A/A 阈值 µs", "threshold_ms"))},
+                         "加速比": round(timing["speedup"], 3) if timing else None})
+        st.dataframe(rows, hide_index=True)
     st.subheader("热点与源码位置")
     for profile in profiles:
         st.markdown(f"**{profile['name']}**")
@@ -416,15 +431,18 @@ def show_source_results(source, run_id):
         st.dataframe([{"行": row["line"], "表达式": row["expression"], "算子": row["operator"],
                        "CUDA µs": round(row["cuda_us"], 3), "次数": row["calls"], "事实 ID": row["id"]}
                       for row in profile["rows"][:15]], hide_index=True)
-    with st.expander("主控决策与审查", expanded=True):
-        st.json({"选择": summary["selection"], "审查": summary["review"]}, expanded=False)
-    with st.expander("逐轮样本与正确性明细"):
-        st.json({"正确性": summary["correctness"], "整段计时": summary["measurements"]}, expanded=False)
-    if (source / "patch.diff").is_file():
-        st.subheader("源码改动")
-        st.code(redact((source / "patch.diff").read_text(encoding="utf-8")), language="diff")
+    if not search:
+        with st.expander("主控决策与审查", expanded=True):
+            st.json({"选择": summary["selection"], "审查": summary["review"]}, expanded=False)
+        with st.expander("逐轮样本与正确性明细"):
+            st.json({"正确性": summary["correctness"], "整段计时": summary["measurements"]}, expanded=False)
+    patch = source / "patch.diff"
+    if patch.is_file():
+        if not search:
+            st.subheader("源码改动")
+            st.code(redact(patch.read_text(encoding="utf-8")), language="diff")
         if summary["recommended"]:
-            st.download_button("下载推荐补丁", (source / "patch.diff").read_bytes(), file_name="patch.diff", on_click="ignore")
+            st.download_button("下载推荐补丁", patch.read_bytes(), file_name="patch.diff", on_click="ignore")
     st.download_button("下载实验报告", redact((source / "report.md").read_text(encoding="utf-8")),
                        file_name="report.md", on_click="ignore")
     if st.button("准备源码证据包", type="primary"):
@@ -454,6 +472,8 @@ def show_candidate_comparison(source, summary):
     st.subheader("候选对照")
     st.caption(f"{stops[summary['stop']]} · 剩余 {summary['remaining_budget']} 对 · 按各场景加速比的最小值排名")
     attempts = {row["candidate_id"]: row for row in summary["attempts"]}
+    cases = {case["name"]: ", ".join(f"标量 {arg['scalar']}" if "scalar" in arg else f"{arg['shape']} {arg['dtype']}"
+                                        for arg in case["args"]) for case in summary["inputs"]["scenarios"]}
     rows = []
     for item in summary["selection"]["eligible"]:
         trial = attempts.get(item["id"])
@@ -467,12 +487,14 @@ def show_candidate_comparison(source, summary):
         for label, hotspot in item["cuda_us_by_case"].items():
             result = trial["measurements"].get(label, {}) if trial else {}
             check = trial["correctness"][label]["passed"] if trial else None
-            rows.append({"候选": item["id"], "源码行": f"{item['lines'][0]}–{item['lines'][1]}", "场景": label, "热点 µs": round(hotspot, 3),
+            rows.append({"候选": item["id"], "源码行": f"{item['lines'][0]}–{item['lines'][1]}", "场景": label, "输入": cases[label],
+                         "热点 µs": round(hotspot, 3),
                          "正确性": "通过" if check else "失败" if check is False else "—",
                          "最大绝对误差": trial["correctness"][label].get("max_abs_error") if trial else None,
                          "原实现 µs": round(result["baseline_ms"] * 1000, 3) if result else None,
                          "候选 µs": round(result["candidate_ms"] * 1000, 3) if result else None,
                          "A/A 阈值 µs": round(result["threshold_ms"] * 1000, 3) if result else None,
+                         "加速比": round(result["speedup"], 3) if result else None,
                          "场景判定": result.get("verdict", "—"), "结论": verdict})
     st.dataframe(rows, hide_index=True)
     for choice, trial in zip(summary["choices"], summary["attempts"], strict=True):
@@ -480,8 +502,8 @@ def show_candidate_comparison(source, summary):
             st.caption(trial["folder"])
             st.json({"排序决策": choice, "正确性": trial["correctness"], "测量": trial["measurements"]}, expanded=False)
             st.code(redact((source / trial["folder"] / "patch.diff").read_text(encoding="utf-8")), language="diff")
-    with st.expander("候选成本与审查"):
-        st.json({"成本": summary["costs"], "审查": summary["review"]}, expanded=False)
+    with st.expander("候选筛选、成本与审查"):
+        st.json({"筛选": summary["selection"], "成本": summary["costs"], "审查": summary["review"]}, expanded=False)
 
 
 def main():

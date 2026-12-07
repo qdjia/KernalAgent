@@ -154,6 +154,12 @@ def main() -> int:
     source_evaluate.add_argument("bundle", type=Path)
     source_evaluate.add_argument("--output", type=Path)
     source_evaluate.add_argument("--live-models", action="store_true", help="use the configured APIs instead of scripted decisions")
+    source_summarize = source_commands.add_parser("summarize", help="compare independent, matching source evidence bundles")
+    source_summarize.add_argument("bundles", type=Path, nargs="+")
+    source_summarize.add_argument("--output", type=Path)
+    source_timing = source_commands.add_parser("profile-timing", help="inspect CUDA kernels and synchronized wall time separately")
+    source_timing.add_argument("bundle", type=Path)
+    source_timing.add_argument("--output-dir", type=Path, required=True)
 
     args = parser.parse_args()
     try:
@@ -260,6 +266,17 @@ def main() -> int:
                     from .source_task import verify_source_evidence
 
                     payload = verify_source_evidence(args.bundle)
+                elif args.optimize_command == "summarize":
+                    from .experiment import save_result
+                    from .source_calibration import summarize_runs
+
+                    payload = summarize_runs(args.bundles)
+                    if args.output:
+                        save_result(args.output, payload)
+                elif args.optimize_command == "profile-timing":
+                    from .source_calibration import profile_timing
+
+                    payload = profile_timing(args.bundle, args.output_dir)
                 elif args.optimize_command == "capture-rmsnorm":
                     from .source_capture import capture_rms_norm
 

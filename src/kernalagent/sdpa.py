@@ -125,7 +125,7 @@ def benchmark_attention(config, recorded, implementation, block_size):
             raise RuntimeError(f"{implementation} dispatched to {selected}; benchmark cannot establish backend identity")
         torch.cuda.reset_peak_memory_stats()
         start_memory = torch.cuda.memory_allocated()
-        samples = measure(call, inputs, config, block_size) if correctness["passed"] else []
+        samples = measure(call, inputs, warmup=config.warmup, samples=config.samples, block_size=block_size) if correctness["passed"] else []
         peak = torch.cuda.max_memory_allocated()
     return samples, correctness, {
         **dispatch, "requested_backend": implementation, "first_call_ms": first_call_ms,

@@ -11,7 +11,7 @@ from unittest.mock import patch
 from kernalagent.attention_input import pack_tensor
 from kernalagent.source_replay import captured_digests, restore_capture
 from kernalagent.source_rules import find_rewrites, rewrite_source
-from kernalagent.source_runtime import check_reference, checked_call, guard, load_entry, validate_inputs
+from kernalagent.source_runtime import check_reference, checked_call, guard, load_entry, materialize_cases, measure_entry, validate_inputs
 from kernalagent.source_search import run_source_search
 from kernalagent.source_task import measure_pairs, review_results
 from kernalagent.workbench import Workbench
@@ -136,6 +136,24 @@ class SourceReplayTests(unittest.TestCase):
             (folder / "inputs.json").write_text(json.dumps(raw), encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "input specification fingerprint changed"):
                 run_source_search(workbench.run_dir(run_id), job, folder / "source.py", folder / "inputs.json", measure=None)
+
+    def test_scalar_first_capture_reaches_cuda_events(self):
+        if not torch.cuda.is_available():
+            self.skipTest("CUDA required for event timing")
+        source = self.SOURCE.replace("forward(x, weight, eps)", "forward(eps, x, weight)")
+        capture = self.example()
+        x, weight, eps = capture["args"]
+        capture["args"] = [eps, x, weight]
+        capture["workload"]["source_sha256"] = hashlib.sha256(source.encode()).hexdigest()
+        raw = {"warmup": 1, "samples": 5, "block_size": 2, "scenarios": [{"name": "decode", "capture": capture}]}
+        settings = validate_inputs(raw, source, "forward")
+        [(_, inputs, _)], references = materialize_cases(settings, raw)
+        fn = load_entry(source, Path("fixture.py"), "forward")
+        with torch.no_grad():
+            self.assertEqual(check_reference(checked_call(fn, inputs), references["decode"], settings)["max_abs_error"], 0)
+            timings = measure_entry(fn, inputs, settings)
+        self.assertEqual(len(timings), 5)
+        self.assertTrue(all(sample > 0 for sample in timings))
 
 
 class RMSNormRuleTests(unittest.TestCase):

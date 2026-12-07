@@ -49,15 +49,15 @@ def verify(actual: torch.Tensor, expected: torch.Tensor, rtol: float, atol: floa
 
 
 def measure(
-    operation: Callable[..., torch.Tensor], inputs: tuple[torch.Tensor, ...], config: ExperimentConfig,
-    block_size: int,
+    operation: Callable[..., Any], inputs: tuple[Any, ...], *, warmup: int, samples: int, block_size: int,
 ) -> list[float]:
-    stream = torch.cuda.current_stream(inputs[0].device)
+    device = next(arg.device for arg in inputs if isinstance(arg, torch.Tensor) and arg.is_cuda)
+    stream = torch.cuda.current_stream(device)
     start = torch.cuda.Event(enable_timing=True)
     stop = torch.cuda.Event(enable_timing=True)
     start.record(stream)
     stop.record(stream)
-    for _ in range(config.warmup):
+    for _ in range(warmup):
         operation(*inputs)
     stream.synchronize()
 
@@ -65,7 +65,7 @@ def measure(
     repeats = range(block_size - 1)
     trace_range = os.environ.get("KERNALAGENT_NVTX_RANGE")
     with torch.cuda.nvtx.range(trace_range) if trace_range else nullcontext():
-        for _ in range(config.samples):
+        for _ in range(samples):
             start.record(stream)
             for _ in repeats:
                 operation(*inputs)
@@ -180,5 +180,5 @@ def time_operator(operator, implementation, inputs, config, block_size, rtol, at
         first_call_ms = (perf_counter() - first_call) * 1000
         correctness = verify(actual, expected, rtol, atol)
         del actual, expected
-        samples = measure(operation, inputs, config, block_size) if correctness["passed"] else []
+        samples = measure(operation, inputs, warmup=config.warmup, samples=config.samples, block_size=block_size) if correctness["passed"] else []
     return samples, correctness, {**details, "first_call_ms": first_call_ms}

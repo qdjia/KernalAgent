@@ -22,6 +22,7 @@ REPO = Path(__file__).resolve().parents[2]
 PLANS = {"attention": REPO / "portfolio/attention/plan.json", "softmax": REPO / "portfolio/live/plan.json"}
 DEMO = REPO / "portfolio/attention"
 RMSNORM_DEMO = REPO / "portfolio/source-rmsnorm/evidence.zip"
+RMSNORM_CALIBRATION = REPO / "portfolio/source-rmsnorm/calibration/summary.json"
 
 
 def read_rmsnorm_example():
@@ -266,8 +267,6 @@ def export_zip(source, *, verified_bundle=False):
 
 
 def export_source_zip(source):
-    from shutil import copyfile
-
     from .source_task import verify_source_evidence
 
     output = io.BytesIO()
@@ -282,18 +281,20 @@ def export_source_zip(source):
     with TemporaryDirectory(prefix="ka-") as temporary:
         bundle = Path(temporary)
         manifest = []
+        for path in sorted(files):
+            name = path.relative_to(source).as_posix()
+            content = path.read_bytes()
+            decoded = content.decode("utf-8")
+            if redact(decoded) != decoded:
+                raise ValueError("evidence contains credentials and cannot be exported")
+            destination = bundle / name
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes(content)
+            manifest.append(f"{hashlib.sha256(content).hexdigest()}  {name}")
+        save_text(bundle / "SHA256SUMS", "\n".join(manifest) + "\n")
+        verify_source_evidence(bundle)
         with ZipFile(output, "w", ZIP_DEFLATED) as archive:
-            for path in sorted(files):
-                name = path.relative_to(source).as_posix()
-                content = path.read_text(encoding="utf-8")
-                if redact(content) != content:
-                    raise ValueError("evidence contains credentials and cannot be exported")
-                destination = bundle / name
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                copyfile(path, destination)
-                manifest.append(f"{sha256(destination)}  {name}")
-                archive.write(destination, name)
-            save_text(bundle / "SHA256SUMS", "\n".join(manifest) + "\n")
-            verify_source_evidence(bundle)
-            archive.write(bundle / "SHA256SUMS", "SHA256SUMS")
+            for path in sorted(bundle.rglob("*")):
+                if path.is_file():
+                    archive.write(path, path.relative_to(bundle).as_posix())
     return output.getvalue()

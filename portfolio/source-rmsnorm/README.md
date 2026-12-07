@@ -1,5 +1,7 @@
 # SmolLM2 官方 LlamaRMSNorm 源码优化
 
+本页保留最初的实测和复测。后续校准用同一份捕获再运行六次，Prefill 和 Decode 均为 6/6 越过当次 A/A 阈值。[独立复测、计时边界与原始配对](calibration/README.md)
+
 基线来自 Transformers `v4.57.6` 的 `LlamaRMSNorm.forward`。发布物中的薄适配层把 `self.weight` 与 `self.variance_epsilon` 改成显式参数，其余函数体来自相同版本的官方实现。下载的 tag 源文件和安装版本的文件 SHA-256 均为 `31bf660a663259134324bc65da4e155951dc89c5ca46471d2325a9938e859e26`。[官方源码，第 62 行](https://github.com/huggingface/transformers/blob/v4.57.6/src/transformers/models/llama/modeling_llama.py#L62) · [上游许可](LICENSE-TRANSFORMERS)
 
 捕获来自 `HuggingFaceTB/SmolLM2-135M-Instruct` 在 ModelScope 的锁定版本 `c134cb42e51e0d1f29041149173377c623c99b25`，位置是第 6 层 `model.layers.6.input_layernorm`。输入使用项目公开的气象站样例句子；证据保存了原文、重复与 padding 规则、输入 token ID、padding mask 和生成 token ID。两组张量来自同一次使用 KV cache 的 greedy 生成。RMSNorm 的参数是 hidden states、权重和标量 epsilon，模型级 padding mask 记录在来源中。[SmolLM2 模型卡](https://huggingface.co/HuggingFaceTB/SmolLM2-135M-Instruct) · [项目样例输入](../../src/kernalagent/attention_capture.py)

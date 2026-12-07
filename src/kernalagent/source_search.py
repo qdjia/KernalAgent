@@ -14,7 +14,7 @@ from .source_rules import find_rewrites, rewrite_source
 from .source_replay import captured_digests
 from .source_runtime import load_entry, materialize_cases, validate_inputs
 from .source_task import (audit_call, cached, check_candidate, discover_candidates, git_diff_without_final_newline,
-                          measure_pairs, paired_statistics, source_profiles, sysinfo, write_report)
+                          measure_pairs, paired_statistics, report_heading, source_profiles, sysinfo, verify_pair_samples)
 
 FASTER = "候选更快"
 SLOWER = "候选更慢"
@@ -287,20 +287,19 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure):
 
 
 def write_search_report(directory, summary):
-    write_report(directory, summary)
-    path = directory / "report.md"
-    lines = [path.read_text(encoding="utf-8").rstrip(), "", "## 候选搜索", "",
+    lines = report_heading(summary) + ["## 候选搜索", "",
              f"停止原因 `{summary['stop']}`。剩余 {summary['remaining_budget']} 个配对。"
              "排序指标为各场景配对加速比中位数中的最小值，取该指标最高的通过候选。", "",
-             "| 次序 | 候选 | 选择依据 | 场景 | 正确性 | 最大绝对误差 | 原实现 µs | 候选 µs | A/A 阈值 µs | 判定 |",
-             "|---:|---|---|---|---|---:|---:|---:|---:|---|"]
+             "| 次序 | 候选 | 选择依据 | 场景 | 正确性 | 最大绝对误差 | 原实现 µs | 候选 µs | A/A 阈值 µs | 配对加速比 | 场景判定 | 搜索结果 |",
+             "|---:|---|---|---|---|---:|---:|---:|---:|---:|---|---|"]
     for number, (choice, attempt) in enumerate(zip(summary["choices"], summary["attempts"], strict=True), 1):
         for name, check in attempt["correctness"].items():
             measurement = attempt["measurements"].get(name)
             latency = " | ".join(f"{measurement[key]*1000:.3f}" for key in ("baseline_ms", "candidate_ms", "threshold_ms")) if measurement else "— | — | —"
+            speedup = f"{measurement['speedup']:.3f}× | {measurement['verdict']}" if measurement else "— | —"
             error = f"{check['max_abs_error']:.6g}" if check["passed"] else "—"
             lines.append(f"| {number} | [{attempt['candidate_id']}]({attempt['folder']}/attempt.json) | {choice['reason']} | {name} | "
-                         f"{'通过' if check['passed'] else '失败'} | {error} | {latency} | {attempt['outcome']} |")
+                         f"{'通过' if check['passed'] else '失败'} | {error} | {latency} | {speedup} | {attempt['outcome']} |")
     captures = [case for case in summary["inputs"]["scenarios"] if "capture" in case]
     if captures:
         references = {row["name"]: row.get("capture_check") for row in load_object(directory / "profile.json")["result"]}
@@ -312,8 +311,10 @@ def write_search_report(directory, summary):
             lines.extend(["", f"`{case['name']}` 来源为 {workload['model']} `{workload['revision']}` 第 {workload['layer']} 层 "
                           f"{workload['stage']}。参数为 {inputs}。基线对捕获输出的最大绝对误差为 {reference['max_abs_error']:.6g}。"
                           f"[上游算子]({workload['upstream_url']})"])
-    lines.extend(["", "[完整决策和成本](summary.json) · [审查](final-review.json)"])
-    save_text(path, "\n".join(lines) + "\n")
+    lines.extend(["", "[热点与源码行](profile.json) · [输入规格](input-spec.json) · [完整决策和成本](summary.json) · [审查](final-review.json)"])
+    if summary["recommended"]:
+        lines.append("[推荐候选代码](candidate.py) · [Unified diff](patch.diff)")
+    save_text(directory / "report.md", "\n".join(lines) + "\n")
 
 
 def verify_search(bundle, summary, names):
@@ -397,12 +398,7 @@ def verify_search(bundle, summary, names):
                         pair["order"] != order or pair["binding"] != binding or not math.isfinite(pair["gpu_wall_ms"]) or pair["gpu_wall_ms"] < 0 or
                         {key: value for key, value in pair.items() if key != "evidence"} != sealed(name, fingerprint([fingerprint(binding), pair_id, order]))):
                     raise ValueError(f"source trial pair binding differs: {name}")
-                samples = pair["samples_ms"]
-                if len(samples) != 2 or any(len(row) != inputs["samples"] or
-                        not all(type(value) in (float, int) and math.isfinite(value) and value > 0 for value in row) for row in samples):
-                    raise ValueError(f"invalid CUDA samples: {name}")
-                if pair["medians_ms"] != [median(row) for row in samples]:
-                    raise ValueError(f"source trial sample medians differ: {name}")
+                verify_pair_samples(pair, inputs["samples"], name)
                 pair_names.add(name)
             if any(result[key] != value for key, value in paired_statistics(result["pairs"]).items()):
                 raise ValueError(f"source trial statistics differ: {folder}/{label}")

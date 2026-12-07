@@ -5,7 +5,6 @@ import math
 import re
 import sys
 from ctypes import string_at
-from types import SimpleNamespace
 
 from .source_replay import capture_metadata, captured_digests, restore_capture
 from .source_rules import parse_entry
@@ -255,5 +254,4 @@ def measure_entry(function, inputs, settings):
     from .benchmark import measure
 
     block = settings["block_size"]
-    config = SimpleNamespace(warmup=settings["warmup"], samples=settings["samples"])
-    return [value / block for value in measure(function, inputs, config, block)]
+    return [value / block for value in measure(function, inputs, warmup=settings["warmup"], samples=settings["samples"], block_size=block)]

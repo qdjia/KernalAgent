@@ -4,6 +4,7 @@ import difflib
 import math
 from pathlib import Path
 from statistics import median
+from time import perf_counter
 
 from .decision import CallJournal
 from .experiment import load_object, save_result, save_text
@@ -39,13 +40,13 @@ def sysinfo():
             "driver": driver_version(), "matmul_precision": torch.get_float32_matmul_precision()}
 
 
-def audit_call(journal, turn, role, settings, prompt, payload, validate):
-    call = journal.call(turn, role, settings, ChatBackend(), prompt, payload, validate)
+def audit_call(journal, turn, role, settings, prompt, payload, validate, *, backend=None):
+    call = journal.call(turn, role, settings, backend if backend is not None else ChatBackend(), prompt, payload, validate)
     # Diagnostic data is restricted to identifiers and validated structured output.
     return {key: value for key, value in call.items() if key != "raw_reply" and key not in PUBLIC_ENV}
 
 
-def select_candidate(rewrites, profiles, syntax, entry, settings, journal, goal):
+def discover_candidates(rewrites, profiles, syntax, entry, settings):
     _, fn = parse_entry(syntax, entry)
     parameters = [arg.arg for arg in (*fn.args.posonlyargs, *fn.args.args)]
     allowed, rejected = [], []
@@ -56,17 +57,29 @@ def select_candidate(rewrites, profiles, syntax, entry, settings, journal, goal)
         if reason or not relevant:
             rejected.append({"id": rewrite.id, "reason": reason or "no measured CUDA hotspot at these lines"})
             continue
+        by_case = {profile["name"]: sum(row["cuda_us"] for row in relevant if row["id"].startswith(profile["name"] + "/"))
+                   for profile in profiles}
         allowed.append({"id": rewrite.id, "strategy": rewrite.rule, "lines": [rewrite.first, rewrite.last],
                         "cuda_us": sum(row["cuda_us"] for row in relevant), "evidence": [row["id"] for row in relevant],
+                        "cuda_us_by_case": by_case,
+                        "applicability": {"arguments": list(rewrite.arguments), "scale": rewrite.scale,
+                                          "contract": ("last axis, floating-point input" if rewrite.rule == "softmax" else
+                                                       "contiguous B/H/L/D, no mask, noncausal, no dropout, matching heads and dtype"),
+                                          "scenarios": [case["name"] for case in settings["inputs"]["scenarios"]]},
                         "top_hotspots": [{key: row[key] for key in ("id", "operator", "line", "cuda_us")}
                                          for row in sorted(relevant, key=lambda row: -row["cuda_us"])[:3]]})
-    allowed.sort(key=lambda choice: -choice["cuda_us"])
+    allowed.sort(key=lambda choice: (-choice["cuda_us"], choice["id"]))
     unsupported = [row["id"] for profile in profiles for row in profile["rows"] if "masked_fill" in row["operator"]]
     unmatched = ("measured masked_fill changes attention semantics; the unmasked SDPA rule is inapplicable" if unsupported else
                  "no measured region matches a supported rewrite (masked, causal, dropout and custom expressions are preserved)")
-    result = {"eligible": allowed, "rejected": rejected, "selected": allowed[0]["id"] if allowed else None,
+    return {"eligible": allowed, "rejected": rejected, "selected": allowed[0]["id"] if allowed else None,
               "reason": "highest measured CUDA time among eligible regions" if allowed else unmatched,
               "unmatched_evidence": unsupported, "audit": None}
+
+
+def select_candidate(rewrites, profiles, syntax, entry, settings, journal, goal):
+    result = discover_candidates(rewrites, profiles, syntax, entry, settings)
+    allowed = result["eligible"]
     if allowed and settings["model"]["mode"] != "rules":
         def validate(content):
             if not isinstance(content, dict) or set(content) != {"candidate_id", "evidence"}:
@@ -100,20 +113,26 @@ def paired_statistics(pairs):
             "deltas_ms": differences, "threshold_ms": threshold, "verdict": evaluate(differences, threshold)}
 
 
-def measure_pairs(directory, name, functions, inputs, settings, context, progress, *, measure=measure_entry):
+def measure_pairs(directory, name, functions, inputs, settings, context, progress, *, measure=measure_entry, binding=None):
     rounds, reused = [], 0
     for phase, roles in (("aa", ("baseline", "candidate")), ("ab", ("compare",))):
         for label in roles:
             for number in range(1, settings["rounds"] + 1):
                 order = [label, label] if phase == "aa" else (["baseline", "candidate"] if number % 2 else ["candidate", "baseline"])
                 pair_id = f"{name}-{phase}-{label}-{number}"
+                if binding is not None:
+                    pair_id = f"{binding['candidate_id']}/{pair_id}"
 
                 def benchmark():
+                    started = perf_counter()
                     samples = [measure(functions[role], inputs, settings) for role in order]
-                    return {"id": pair_id, "phase": phase, "order": order, "samples_ms": samples,
-                            "medians_ms": [median(row) for row in samples]}
+                    result = {"id": pair_id, "phase": phase, "order": order, "samples_ms": samples,
+                              "medians_ms": [median(row) for row in samples]}
+                    if binding is not None:
+                        result.update(binding=binding, gpu_wall_ms=(perf_counter() - started) * 1000)
+                    return result
 
-                path = directory / "pairs" / f"{pair_id}.json"
+                path = directory / "pairs" / f"{pair_id.rsplit('/', 1)[-1]}.json"
                 record, cached_pair = cached(path, fingerprint([context, pair_id, order]), benchmark)
                 rounds.append({**record, "evidence": path.relative_to(directory).as_posix()})
                 reused += int(cached_pair)
@@ -164,7 +183,36 @@ def write_report(directory, summary):
     save_text(directory / "report.md", "\n".join(lines) + "\n")
 
 
+def source_profiles(baseline, path, source, cases):
+    profiles = []
+    lines = source.splitlines()
+    for case, inputs, digests in cases:
+        checked_call(baseline, inputs)
+        profile = profile_entry(baseline, path, inputs)
+        for index, row in enumerate(profile["rows"], 1):
+            row["id"] = f"{case['name']}/op-{index}"
+            row["expression"] = lines[row["line"] - 1].strip() if row["line"] else None
+        profiles.append({"name": case["name"], "input_sha256": digests, **profile})
+    return profiles
+
+
+def check_candidate(baseline, candidate, inputs, settings):
+    try:
+        expected = checked_call(baseline, inputs)
+        compare_outputs(expected, checked_call(baseline, inputs), 0, 0)
+        actual = checked_call(candidate, inputs)
+        compare_outputs(actual, checked_call(candidate, inputs), 0, 0)
+        error = compare_outputs(expected, actual, settings["rtol"], settings["atol"])
+        return {"passed": True, "max_abs_error": error, "rtol": settings["rtol"], "atol": settings["atol"]}
+    except (AssertionError, RuntimeError, TypeError, ValueError) as error:
+        return {"passed": False, "reason": str(error)[:400]}
+
+
 def run_source(directory, job, source_path, inputs_path, *, measure=measure_entry):
+    if job.get("search_version") == 2:
+        from .source_search import run_source_search
+
+        return run_source_search(directory, job, source_path, inputs_path, measure=measure)
     import torch
 
     directory.mkdir(parents=True, exist_ok=True)
@@ -199,19 +247,8 @@ def run_source(directory, job, source_path, inputs_path, *, measure=measure_entr
         model = model_settings(job["mode"], timeout=75, max_tokens=512)
         cases = [(case, *inputs_for(case)) for case in settings["scenarios"]]
 
-        def gather_profiles():
-            profiles = []
-            for case, inputs, digests in cases:
-                checked_call(baseline, inputs)
-                profile = profile_entry(baseline, directory / "original.py", inputs)
-                lines = source.splitlines()
-                for index, row in enumerate(profile["rows"], 1):
-                    row["id"] = f"{case['name']}/op-{index}"
-                    row["expression"] = lines[row["line"] - 1].strip() if row["line"] else None
-                profiles.append({"name": case["name"], "input_sha256": digests, **profile})
-            return profiles
-
-        profiles, _ = cached(directory / "profile.json", context, gather_profiles)
+        profiles, _ = cached(directory / "profile.json", context, lambda: source_profiles(
+            baseline, directory / "original.py", source, cases))
         if any(case[2] != profile["input_sha256"] for case, profile in zip(cases, profiles, strict=True)):
             raise ValueError("generated input hashes changed")
         possibilities = find_rewrites(source, job["entry"])
@@ -234,18 +271,8 @@ def run_source(directory, job, source_path, inputs_path, *, measure=measure_entr
             scope = fingerprint([context, selected, sha256(directory / "candidate.py")])
             progress("checking")
             for case, inputs, _ in cases:
-                def check():
-                    try:
-                        expected = checked_call(baseline, inputs)
-                        compare_outputs(expected, checked_call(baseline, inputs), 0, 0)
-                        actual = checked_call(candidate, inputs)
-                        compare_outputs(actual, checked_call(candidate, inputs), 0, 0)
-                        error = compare_outputs(expected, actual, settings["rtol"], settings["atol"])
-                        return {"passed": True, "max_abs_error": error, "rtol": settings["rtol"], "atol": settings["atol"]}
-                    except (AssertionError, RuntimeError, TypeError, ValueError) as error:
-                        return {"passed": False, "reason": str(error)[:400]}
-
-                correctness[case["name"]], _ = cached(directory / f"check-{case['name']}.json", scope, check)
+                correctness[case["name"]], _ = cached(directory / f"check-{case['name']}.json", scope,
+                                                       lambda: check_candidate(baseline, candidate, inputs, settings))
             if all(item["passed"] for item in correctness.values()):
                 progress("benchmarking")
                 for case, inputs, _ in cases:
@@ -296,6 +323,10 @@ def verify_source_evidence(bundle):
     for path, key in (("original.py", "source_sha256"), ("input-spec.json", "inputs_sha256")):
         if sha256(bundle / path) != summary[key]:
             raise ValueError(f"sealed input fingerprint differs: {path}")
+    if summary.get("search_version") == 2:
+        from .source_search import verify_search
+
+        return verify_search(bundle, summary, names)
     count = 0
     pair_names = set()
     for label, result in summary["measurements"].items():

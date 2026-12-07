@@ -1,0 +1,407 @@
+"""Budgeted one-site source search and its portable evidence format."""
+
+import math
+from pathlib import Path
+from statistics import median
+from time import perf_counter
+
+from .decision import CallJournal, call_metrics
+from .experiment import load_object, save_result, save_text
+from .model_api import model_settings
+from .pair import execution_lock, fingerprint
+from .portfolio import sha256
+from .source_rules import find_rewrites, rewrite_source
+from .source_runtime import inputs_for, load_entry, validate_inputs
+from .source_task import (audit_call, cached, check_candidate, discover_candidates, git_diff_without_final_newline,
+                          measure_pairs, paired_statistics, source_profiles, sysinfo, write_report)
+
+FASTER = "候选更快"
+SLOWER = "候选更慢"
+METRIC = "max_min_scene_median_speedup"
+
+
+def search_limits(settings, max_candidates, pair_budget):
+    pairs_per_candidate = 3 * settings["rounds"] * len(settings["scenarios"])
+    if type(max_candidates) is not int or not 1 <= max_candidates <= 16:
+        raise ValueError("candidate limit must be an integer between 1 and 16")
+    budget = pairs_per_candidate * max_candidates if pair_budget is None else pair_budget
+    if type(budget) is not int or not 0 <= budget <= 3072:
+        raise ValueError("pair budget must be an integer between 0 and 3072")
+    return {"max_candidates": max_candidates, "pair_budget": budget, "pairs_per_candidate": pairs_per_candidate,
+            "metric": METRIC}
+
+
+def score(correctness, measurements):
+    if not correctness or not all(check["passed"] for check in correctness.values()):
+        return None, "correctness_failed"
+    if any(result["verdict"] == SLOWER for result in measurements.values()):
+        return None, "regression"
+    if set(correctness) != set(measurements) or any(row["verdict"] != FASTER for row in measurements.values()):
+        return None, "within_noise"
+    return min(row["speedup"] for row in measurements.values()), "passed"
+
+
+def trial_pairs(trial):
+    return [pair for result in trial["measurements"].values() for pair in result["pairs"]]
+
+
+def search_costs(attempts, choices, review):
+    pairs = [pair for trial in attempts for pair in trial_pairs(trial)]
+    planner = [{**item["audit"], "action_changed": item["changed_order"]} for item in choices if item["audit"]]
+    reviewer = [{**review["audit"], "conclusion_changed": bool(review["withheld"])}] if review["audit"] else []
+    return {"candidate_attempts": len(attempts), "gpu_pairs": len(pairs), "gpu_wall_ms": sum(pair["gpu_wall_ms"] for pair in pairs),
+            "models": call_metrics(planner + reviewer), "planner": call_metrics(planner), "reviewer": call_metrics(reviewer)}
+
+
+def choose(remaining, previous, goal, budget, settings, journal, turn, backend):
+    first = remaining[0]
+    decision = {"candidate_id": first["id"], "reason": "highest_measured_hotspot", "audit": None,
+                "evidence": [first["top_hotspots"][0]["id"]], "legal": [row["id"] for row in remaining], "changed_order": False}
+    if len(remaining) == 1 or settings["mode"] == "rules":
+        if len(remaining) == 1:
+            decision["reason"] = "only_legal_candidate"
+        return decision
+
+    previous_facts = {f"attempt/{trial['candidate_id']}": trial["outcome"] for trial in previous}
+
+    def validate(content):
+        if isinstance(content, dict) and set(content) == {"candidate_id", "fact_id"}:
+            content = {"candidate_id": content["candidate_id"], "evidence": [content["fact_id"]]}
+        if not isinstance(content, dict) or set(content) != {"candidate_id", "evidence"}:
+            raise ValueError("planner must return a candidate and exact fact ID")
+        selected = next((item for item in remaining if item["id"] == content["candidate_id"]), None)
+        refs = content["evidence"]
+        if (selected is None or not isinstance(refs, list) or not refs or
+                not all(isinstance(ref, str) and (ref in selected["evidence"] or ref in previous_facts) for ref in refs) or
+                not any(ref in selected["evidence"] for ref in refs)):
+            raise ValueError("planner cited irrelevant evidence or a candidate outside the remaining legal set")
+        return content
+
+    payload = {"goal": goal, "remaining_pair_budget": budget, "previous_results": previous_facts,
+               "candidates": [{**{key: row[key] for key in ("id", "strategy", "lines", "cuda_us_by_case", "top_hotspots")},
+                               "fact_ids": [fact["id"] for fact in row["top_hotspots"]]}
+                              for row in remaining]}
+    decision["audit"] = audit_call(journal, turn, "planner", settings,
+                                  "Choose the first single-site optimization to measure given the goal, scenario hotspots and budget. "
+                                  'Output only {"candidate_id":"<id>","fact_id":"<fact_id>"}. Copy one exact string '
+                                  "from the selected candidate's fact_ids. No explanation or extra text in the strings.",
+                                  payload, validate, backend=backend)
+    if decision["audit"]["status"] == "validated":
+        output = decision["audit"]["output"]
+        decision.update(**output, reason="model_selected", changed_order=output["candidate_id"] != first["id"])
+    else:
+        decision["reason"] = "model_fallback_hotspot_order"
+    return decision
+
+
+def podium(attempts):
+    return sorted((row for row in attempts if row["score"] is not None), key=lambda row: (-row["score"], row["candidate_id"]))
+
+
+def stop_reason(catalog, remaining, attempted, limits):
+    if not catalog["eligible"]:
+        return "no_eligible_candidate"
+    if not remaining:
+        return "all_candidates_attempted"
+    if attempted >= limits["max_candidates"]:
+        return "candidate_limit"
+    return "pair_budget"
+
+
+def ranking_noise(trial):
+    worst = min(trial["measurements"].values(), key=lambda result: result["speedup"])
+    return worst["threshold_ms"] / worst["candidate_ms"]
+
+
+def review_podium(ranked, goal, mode, settings, journal, backend):
+    best = ranked[0] if ranked else None
+    if not best:
+        return {"reason": "no_candidate_passed", "audit": None, "withheld": None}
+    close = any(median(result["deltas_ms"]) <= 2 * result["threshold_ms"] for result in best["measurements"].values())
+    contested = len(ranked) > 1 and best["score"] - ranked[1]["score"] <= ranking_noise(best) + ranking_noise(ranked[1])
+    reason = "close_to_noise_gate" if close else "competing_passing_candidates" if contested else "clear_winner"
+    result = {"reason": reason, "audit": None, "withheld": None}
+    if reason == "clear_winner" or mode not in ("adaptive", "planner+reviewer"):
+        if mode not in ("adaptive", "planner+reviewer"):
+            result["reason"] = "review_disabled"
+        return result
+
+    def observations(item):
+        return {f"performance/{item['candidate_id']}/{name}": {key: row[key] for key in ("speedup", "deltas_ms", "threshold_ms", "verdict")}
+                for name, row in item["measurements"].items()}
+
+    winner_facts = observations(best)
+    facts = {ref: value for item in ranked[:2] for ref, value in observations(item).items()}
+
+    def validate(content):
+        if isinstance(content, dict) and set(content) == {"verdict", "fact_id"}:
+            content = {"verdict": content["verdict"], "evidence": [content["fact_id"]]}
+        if (not isinstance(content, dict) or set(content) != {"verdict", "evidence"} or
+                content["verdict"] not in ("accept", "reject") or not isinstance(content["evidence"], list) or
+                not all(isinstance(ref, str) and ref in facts for ref in content["evidence"]) or
+                not any(ref in winner_facts for ref in content["evidence"])):
+            raise ValueError("review must cite a measured result for the proposed candidate")
+        return content
+
+    call = audit_call(journal, 1, "reviewer", settings,
+                      'Review the proposed CUDA patch. Reply only {"verdict":"accept or reject","fact_id":"<fact_id>"}. '
+                      "Copy exactly one string from proposed_fact_ids; no explanation in the string. "
+                      "Accept if the cited performance supports the recommendation. Reject only to withhold it given the cited result.",
+                      {"goal": goal, "trigger": reason, "proposed": best["candidate_id"], "ranking_metric": METRIC,
+                       "proposed_fact_ids": list(winner_facts), "facts": facts},
+                      validate, backend=backend)
+    result["audit"] = call
+    if call["status"] == "validated" and call["output"]["verdict"] == "reject":
+        result["withheld"] = best["candidate_id"]
+    return result
+
+
+def search(directory, catalog, limits, settings, goal, context, journal, attempt, progress, *, backend=None):
+    attempts, choices = [], []
+    remaining = list(catalog["eligible"])
+    budget = limits["pair_budget"]
+    while remaining and len(attempts) < limits["max_candidates"] and budget >= limits["pairs_per_candidate"]:
+        number = len(attempts) + 1
+        folder = directory / "trials" / f"{number:02d}"
+        turn_identity = fingerprint([context, number, budget, [row["candidate_id"] for row in attempts]])
+        progress("selecting", None, attempts)
+        action, _ = cached(folder / "choice.json", turn_identity,
+                           lambda: choose(remaining, attempts, goal, budget, settings, journal, number, backend))
+        candidate = next(row for row in remaining if row["id"] == action["candidate_id"])
+        progress("checking", candidate["id"], attempts)
+        trial, _ = cached(folder / "attempt.json", fingerprint([turn_identity, candidate["id"]]),
+                          lambda: attempt(folder, candidate, lambda stage: progress(stage, candidate["id"], attempts)))
+        budget -= len(trial_pairs(trial))
+        remaining.remove(candidate)
+        attempts.append(trial)
+        choices.append(action)
+    stop = stop_reason(catalog, remaining, len(attempts), limits)
+    progress("reviewing", None, attempts)
+    ranked = podium(attempts)
+    review, _ = cached(directory / "final-review.json", fingerprint([context, attempts, stop]),
+                       lambda: review_podium(ranked, goal, settings["mode"], settings, journal, backend))
+    # Withholding a winner preserves the original. The reviewer only assessed the proposed winner.
+    winner = ranked[0] if ranked and not review["withheld"] else None
+    return {"attempts": attempts, "choices": choices, "review": review, "stop": stop, "remaining_budget": budget,
+            "selected": winner["candidate_id"] if winner else None}
+
+
+def run_source_search(directory, job, source_path, inputs_path, *, measure):
+    import torch
+
+    started = perf_counter()
+    directory.mkdir(parents=True, exist_ok=True)
+    if sha256(source_path) != job["source_sha256"] or sha256(inputs_path) != job["inputs_sha256"]:
+        raise ValueError("source or input specification fingerprint changed")
+    source = source_path.read_bytes().decode("utf-8")
+    inputs_text = inputs_path.read_bytes().decode("utf-8")
+    inputs_settings = validate_inputs(load_object(inputs_path), source, job["entry"])
+    limits = search_limits(inputs_settings, job["max_candidates"], job["budget"])
+    if not torch.cuda.is_available():
+        raise ValueError("CUDA is required for source measurement")
+    with execution_lock(directory / "optimization.lock"), execution_lock(Path.home() / ".kernalagent/gpu-benchmark.lock"), torch.no_grad():
+        runtime = sysinfo()
+        conditions = {"source_sha256": job["source_sha256"], "inputs_sha256": job["inputs_sha256"], "runtime": runtime,
+                      "entry": job["entry"], "mode": job["mode"], "goal": job["goal"], "limits": limits, "contract": 2}
+        context = fingerprint(conditions)
+        cached(directory / "plan.json", context, lambda: conditions)
+        present = {path.relative_to(directory).as_posix() for path in directory.glob("trials/*/pairs/*.json")}
+        committed = set(present)
+
+        def progress(stage, current=None, attempts=()):
+            save_result(directory / "progress.json", {"stage": stage, "current_candidate": current, "attempted_candidates": len(attempts),
+                        "validated_candidates": [trial["candidate_id"] for trial in podium(attempts)],
+                        "completed_pairs": len(committed), "remaining_budget": limits["pair_budget"] - len(committed),
+                        "total_pairs": limits["pair_budget"], "reused_pairs": len(present)})
+
+        progress("profiling")
+        save_text(directory / "original.py", source)
+        save_text(directory / "input-spec.json", inputs_text)
+        baseline = load_entry(source, directory / "original.py", job["entry"])
+        journal = CallJournal(directory / "journal.sqlite3", job["run_id"])
+        model = model_settings(job["mode"], timeout=75, max_tokens=512, planner_calls=limits["max_candidates"], reviewer_calls=1)
+        cases = [(case, *inputs_for(case)) for case in inputs_settings["scenarios"]]
+        profiles, _ = cached(directory / "profile.json", context, lambda: source_profiles(baseline, directory / "original.py", source, cases))
+        if any(case[2] != profile["input_sha256"] for case, profile in zip(cases, profiles, strict=True)):
+            raise ValueError("generated input hashes changed")
+        rewrites = {item.id: item for item in find_rewrites(source, job["entry"])}
+        catalog, _ = cached(directory / "selection.json", context, lambda: discover_candidates(
+            rewrites.values(), profiles, source, job["entry"], {"inputs": inputs_settings}))
+
+        def attempt(folder, item, update):
+            code = rewrite_source(source, job["entry"], rewrites[item["id"]])
+            saved = folder / "candidate.py"
+            save_text(saved, code)
+            save_text(folder / "patch.diff", git_diff_without_final_newline(source, code, job["filename"]))
+            candidate = load_entry(code, saved, job["entry"])
+            code_hash = sha256(saved)
+            checks, measurements = {}, {}
+            for case, inputs, digests in cases:
+                check_id = fingerprint([context, item["id"], code_hash, case["name"], digests])
+                checks[case["name"]], _ = cached(folder / f"check-{case['name']}.json", check_id,
+                                                lambda: check_candidate(baseline, candidate, inputs, inputs_settings))
+            if all(check["passed"] for check in checks.values()):
+                update("benchmarking")
+                for case, inputs, digests in cases:
+                    binding = {"candidate_id": item["id"], "candidate_sha256": code_hash,
+                               "input_sha256": digests, "condition_sha256": context, "scenario": case["name"]}
+
+                    def on_pair(pair_id, reused):
+                        committed.add((folder / "pairs" / f"{pair_id.split('/', 1)[1]}.json").relative_to(directory).as_posix())
+                        update("benchmarking")
+
+                    measurements[case["name"]] = measure_pairs(folder, case["name"], {"baseline": baseline, "candidate": candidate},
+                                                               inputs, inputs_settings, fingerprint(binding), on_pair,
+                                                               measure=measure, binding=binding)
+                    for pair in measurements[case["name"]]["pairs"]:
+                        pair["evidence"] = (folder / pair["evidence"]).relative_to(directory).as_posix()
+            value, outcome = score(checks, measurements)
+            return {"candidate_id": item["id"], "candidate_sha256": code_hash, "folder": folder.relative_to(directory).as_posix(),
+                    "correctness": checks, "measurements": measurements, "score": value, "outcome": outcome}
+
+        result = search(directory, catalog, limits, model, job["goal"], context, journal, attempt, progress)
+        attempts = result["attempts"]
+        pairs = [pair for item in attempts for pair in trial_pairs(item)]
+        if {pair["evidence"] for pair in pairs} != committed:
+            raise ValueError("committed pairs differ from the completed candidate attempts")
+        winner = next((item for item in attempts if item["candidate_id"] == result["selected"]), None)
+        if winner:
+            for name in ("candidate.py", "patch.diff"):
+                save_text(directory / name, (directory / winner["folder"] / name).read_bytes().decode("utf-8"))
+        summary = {**result, "search_version": 2, "run_id": job["run_id"], "entry": job["entry"], "source_sha256": job["source_sha256"],
+                   "inputs_sha256": job["inputs_sha256"], "inputs": inputs_settings, "runtime": runtime, "limits": limits,
+                   "selection": catalog, "correctness": winner["correctness"] if winner else {},
+                   "measurements": winner["measurements"] if winner else {}, "recommended": winner is not None,
+                   "reason": (f"{winner['candidate_id']} maximized the minimum measured scenario speedup" if winner else
+                              "review withheld the proposed patch" if result["review"]["withheld"] else
+                              catalog["reason"] if not catalog["eligible"] else "no attempted candidate passed all acceptance gates"),
+                   "completed_pairs": len(pairs), "reused_pairs": len(present),
+                   "elapsed_current_process_ms": (perf_counter() - started) * 1000,
+                   "costs": search_costs(attempts, result["choices"], result["review"])}
+        write_search_report(directory, summary)
+        verify_search(directory, summary, {path.relative_to(directory).as_posix() for path in directory.rglob("*") if path.is_file()})
+        save_result(directory / "summary.json", summary)
+
+
+def write_search_report(directory, summary):
+    write_report(directory, summary)
+    path = directory / "report.md"
+    lines = [path.read_text(encoding="utf-8").rstrip(), "", "## 候选搜索", "",
+             f"停止原因 `{summary['stop']}`。剩余 {summary['remaining_budget']} 个配对。"
+             "排序指标为各场景配对加速比中位数中的最小值，取该指标最高的通过候选。", "",
+             "| 次序 | 候选 | 选择依据 | 场景 | 正确性 | 原实现 µs | 候选 µs | A/A 阈值 µs | 判定 |",
+             "|---:|---|---|---|---|---:|---:|---:|---|"]
+    for number, (choice, attempt) in enumerate(zip(summary["choices"], summary["attempts"], strict=True), 1):
+        for name, check in attempt["correctness"].items():
+            measurement = attempt["measurements"].get(name)
+            latency = " | ".join(f"{measurement[key]*1000:.3f}" for key in ("baseline_ms", "candidate_ms", "threshold_ms")) if measurement else "— | — | —"
+            lines.append(f"| {number} | [{attempt['candidate_id']}]({attempt['folder']}/attempt.json) | {choice['reason']} | {name} | "
+                         f"{'通过' if check['passed'] else '失败'} | {latency} | {attempt['outcome']} |")
+    lines.extend(["", "[完整决策和成本](summary.json) · [审查](final-review.json)"])
+    save_text(path, "\n".join(lines) + "\n")
+
+
+def verify_search(bundle, summary, names):
+    def sealed(name, identity=None):
+        record = load_object(bundle / name)
+        if (record["sha256"] != fingerprint(record["result"]) or
+                (identity is not None and identity != record["identity"])):
+            raise ValueError(f"search checkpoint identity differs: {name}")
+        return record["result"]
+
+    plan = sealed("plan.json")
+    context = fingerprint(plan)
+    sealed("plan.json", context)
+    if any(plan[key] != summary[key] for key in ("source_sha256", "inputs_sha256", "entry", "runtime", "limits")):
+        raise ValueError("source search plan differs from summary")
+    catalog = sealed("selection.json", context)
+    if catalog != summary["selection"]:
+        raise ValueError("source search catalog differs")
+    profiles = sealed("profile.json", context)
+    inputs = summary["inputs"]
+    syntax = (bundle / "original.py").read_bytes().decode("utf-8")
+    validated_inputs = validate_inputs(load_object(bundle / "input-spec.json"), syntax, summary["entry"])
+    limits = summary["limits"]
+    if inputs != validated_inputs or limits != search_limits(inputs, limits["max_candidates"], limits["pair_budget"]):
+        raise ValueError("source search limits or input specification differ")
+    cases = {profile["name"]: profile["input_sha256"] for profile in profiles}
+    if set(cases) != {case["name"] for case in inputs["scenarios"]}:
+        raise ValueError("profile input scenarios differ")
+    rewrites = {item.id: item for item in find_rewrites(syntax, summary["entry"])}
+    if catalog != discover_candidates(rewrites.values(), profiles, syntax, summary["entry"], {"inputs": inputs}):
+        raise ValueError("source search candidates differ from source or measured hotspots")
+    attempts = summary["attempts"]
+    budget = limits["pair_budget"]
+    checked, pair_names = [], set()
+    remaining = [item["id"] for item in catalog["eligible"]]
+    for number, (trial, choice) in enumerate(zip(attempts, summary["choices"], strict=True), 1):
+        candidate = trial["candidate_id"]
+        folder = f"trials/{number:02d}"
+        turn = fingerprint([context, number, budget, checked])
+        if (trial["folder"] != folder or candidate not in remaining or candidate != choice["candidate_id"] or
+                choice["legal"] != remaining or number > limits["max_candidates"] or budget < limits["pairs_per_candidate"] or
+                choice != sealed(f"{folder}/choice.json", turn) or
+                trial != sealed(f"{folder}/attempt.json", fingerprint([turn, candidate])) or
+                trial["candidate_sha256"] != sha256(bundle / folder / "candidate.py")):
+            raise ValueError(f"invalid source trial order, code or budget: {folder}")
+        if (bundle / folder / "candidate.py").read_bytes().decode("utf-8") != rewrite_source(syntax, summary["entry"], rewrites[candidate]):
+            raise ValueError(f"source trial applied an unexpected rewrite: {folder}")
+        measurements, checks = trial["measurements"], trial["correctness"]
+        if set(checks) != set(cases) or set(measurements) != (set(cases) if all(row["passed"] for row in checks.values()) else set()):
+            raise ValueError(f"source trial scenario coverage differs: {folder}")
+        for label, digests in cases.items():
+            check_id = fingerprint([context, candidate, trial["candidate_sha256"], label, digests])
+            if checks[label] != sealed(f"{folder}/check-{label}.json", check_id):
+                raise ValueError(f"source trial correctness differs: {folder}/{label}")
+            if label not in measurements:
+                continue
+            binding = {"candidate_id": candidate, "candidate_sha256": trial["candidate_sha256"], "input_sha256": digests,
+                       "condition_sha256": context, "scenario": label}
+            result = measurements[label]
+            rounds = inputs["rounds"]
+            if len(result["pairs"]) != rounds * 3:
+                raise ValueError(f"source trial pair count differs: {folder}/{label}")
+            for index, pair in enumerate(result["pairs"]):
+                group, offset = divmod(index, rounds)
+                phase, role = (("aa", "baseline"), ("aa", "candidate"), ("ab", "compare"))[group]
+                batch = f"{label}-{phase}-{role}-{offset + 1}"
+                pair_id = f"{candidate}/{batch}"
+                order = [role, role] if phase == "aa" else (["candidate", "baseline"] if offset % 2 else ["baseline", "candidate"])
+                name = f"{folder}/pairs/{batch}.json"
+                if (name in pair_names or pair["id"] != pair_id or pair["evidence"] != name or pair["phase"] != phase or
+                        pair["order"] != order or pair["binding"] != binding or not math.isfinite(pair["gpu_wall_ms"]) or pair["gpu_wall_ms"] < 0 or
+                        {key: value for key, value in pair.items() if key != "evidence"} != sealed(name, fingerprint([fingerprint(binding), pair_id, order]))):
+                    raise ValueError(f"source trial pair binding differs: {name}")
+                samples = pair["samples_ms"]
+                if len(samples) != 2 or any(len(row) != inputs["samples"] or
+                        not all(type(value) in (float, int) and math.isfinite(value) and value > 0 for value in row) for row in samples):
+                    raise ValueError(f"invalid CUDA samples: {name}")
+                if pair["medians_ms"] != [median(row) for row in samples]:
+                    raise ValueError(f"source trial sample medians differ: {name}")
+                pair_names.add(name)
+            if any(result[key] != value for key, value in paired_statistics(result["pairs"]).items()):
+                raise ValueError(f"source trial statistics differ: {folder}/{label}")
+        if score(checks, measurements) != (trial["score"], trial["outcome"]):
+            raise ValueError(f"source trial verdict differs: {folder}")
+        checked.append(candidate)
+        remaining.remove(candidate)
+        budget -= len(trial_pairs(trial))
+    if remaining and len(attempts) < limits["max_candidates"] and budget >= limits["pairs_per_candidate"]:
+        raise ValueError("source search stopped with an affordable candidate")
+    expected_stop = stop_reason(catalog, remaining, len(attempts), limits)
+    review = sealed("final-review.json", fingerprint([context, attempts, expected_stop]))
+    ranked = podium(attempts)
+    winner = ranked[0] if ranked and not review["withheld"] else None
+    if (summary["stop"] != expected_stop or review != summary["review"] or summary["recommended"] != bool(winner) or
+            summary["selected"] != (winner["candidate_id"] if winner else None) or summary["remaining_budget"] != budget or
+            summary["completed_pairs"] != len(pair_names) or pair_names != {name for name in names if "/pairs/" in name} or
+            summary["costs"] != search_costs(attempts, summary["choices"], review)):
+        raise ValueError("final source search decision or cost differs")
+    if winner and any(sha256(bundle / name) != sha256(bundle / winner["folder"] / name) for name in ("candidate.py", "patch.diff")):
+        raise ValueError("recommended files differ from winning candidate")
+    if (summary["correctness"], summary["measurements"]) != ((winner["correctness"], winner["measurements"]) if winner else ({}, {})):
+        raise ValueError("source search winning measurements differ from their trial")
+    if not winner and {"candidate.py", "patch.diff"} & names:
+        raise ValueError("source search has deployable files without a recommendation")
+    return {"run_id": summary["run_id"], "pairs": len(pair_names), "verified_files": len(names), "attempts": len(attempts),
+            "selected": summary["selected"], "recommended": summary["recommended"]}

@@ -50,6 +50,12 @@ def job_label(job):
 
 
 def show_source_form(workbench):
+    import json
+
+    from kernalagent.source_rules import find_rewrites
+    from kernalagent.source_runtime import validate_inputs
+    from kernalagent.source_search import search_limits
+
     st.title("优化源码")
     st.caption("上传可信的单文件 PyTorch CUDA 推理代码。工作台会在独立进程执行该文件。")
     cols = st.columns(2)
@@ -58,11 +64,28 @@ def show_source_form(workbench):
     entry = st.text_input("入口函数名", placeholder="probabilities")
     goal = st.text_input("优化目标", "保持输出一致，降低整段入口函数的 CUDA 延迟")
     mode = st.selectbox("决策策略", MODES, index=MODES.index("adaptive"))
+    budget_cols = st.columns(2)
+    attempts = budget_cols[0].number_input("最多尝试候选", min_value=1, max_value=16, value=2)
+    budget_text = budget_cols[1].text_input("配对预算", placeholder="留空则按候选上限分配")
     trusted = st.checkbox("我信任并允许运行这份源码")
-    if st.button("开始源码优化", type="primary", disabled=not (source and inputs and entry and trusted)):
+    ready = False
+    if source and inputs and entry:
         try:
-            job = workbench.submit_source(st.query_params["draft"], source.name, source.getvalue().decode("utf-8-sig"),
-                                          inputs.getvalue().decode("utf-8-sig"), entry, goal, mode)
+            syntax = source.getvalue().decode("utf-8-sig")
+            inputs_text = inputs.getvalue().decode("utf-8-sig")
+            spec = validate_inputs(json.loads(inputs_text), syntax, entry)
+            limits = search_limits(spec, attempts, int(budget_text) if budget_text.strip() else None)
+            regions = find_rewrites(syntax, entry)
+            positions = "、".join(f"{row.rule} 第 {row.first}–{row.last} 行" for row in regions)
+            st.caption(f"静态匹配 {len(regions)} 处 {positions}。每个完整候选需 {limits['pairs_per_candidate']} 对，总预算 {limits['pair_budget']} 对。"
+                       "启动后结合实际热点确认候选。")
+            ready = True
+        except (SyntaxError, ValueError) as error:
+            st.error(redact(str(error)))
+    if st.button("开始源码优化", type="primary", disabled=not (ready and trusted)):
+        try:
+            job = workbench.submit_source(st.query_params["draft"], source.name, syntax, inputs_text, entry, goal, mode,
+                                          max_candidates=attempts, pair_budget=limits["pair_budget"])
             navigate("runs", job["run_id"])
         except (OSError, RuntimeError, SyntaxError, ValueError) as error:
             st.error(redact(str(error)))
@@ -210,6 +233,9 @@ def show_run_state(workbench, run_id, value):
     if job.get("kind") == "source":
         if task:
             st.write(f"已复用配对 · {task.get('reused_pairs', 0)}")
+            if job.get("search_version") == 2:
+                validated = "、".join(task.get("validated_candidates", [])) or "暂无"
+                st.write(f"当前候选 · {task.get('current_candidate') or '—'} · 已尝试 {task.get('attempted_candidates', 0)}/{job['max_candidates']} · 通过验收 {validated}")
         for file, title in (("profile.json", "热点证据"), ("selection.json", "策略与主控审计")):
             path = workbench.run_dir(run_id) / file
             if path.is_file():
@@ -347,6 +373,8 @@ def show_source_results(source, run_id):
     banner = st.success if summary["recommended"] else st.warning
     banner("推荐补丁" if summary["recommended"] else "保留原实现")
     st.caption(summary["reason"])
+    if summary.get("search_version") == 2:
+        show_candidate_comparison(source, summary)
     st.subheader("整段函数的正确性与延迟")
     rows = []
     for case in summary["inputs"]["scenarios"]:
@@ -354,7 +382,8 @@ def show_source_results(source, run_id):
         check = summary["correctness"].get(name)
         timing = summary["measurements"].get(name, {})
         rows.append({"场景": name, "输入": ", ".join(f"{arg['shape']} {arg['dtype']}" for arg in case["args"]),
-                     "正确性": ("通过" if check["passed"] else "失败") if check else "未生成候选",
+                     "正确性": ("通过" if check["passed"] else "失败") if check else
+                     "无最终推荐" if summary.get("search_version") == 2 else "未生成候选",
                      **{label: round(timing[key] * 1000, 3) if timing else None for label, key in
                         (("原实现 µs", "baseline_ms"), ("候选 µs", "candidate_ms"), ("A/A 阈值 µs", "threshold_ms"))},
                      "加速比": round(timing["speedup"], 3) if timing else None})
@@ -383,6 +412,43 @@ def show_source_results(source, run_id):
     prepared = st.session_state.get("source_export")
     if prepared and prepared[0] == run_id:
         st.download_button("下载源码证据 ZIP", prepared[1], file_name=f"KernalAgent-source-{run_id}.zip", on_click="ignore")
+
+
+def show_candidate_comparison(source, summary):
+    outcomes = {"passed": "通过验收", "within_noise": "收益未超过波动", "regression": "场景性能回退",
+                "correctness_failed": "正确性失败", "untried": "未尝试"}
+    stops = {"candidate_limit": "达到候选上限", "pair_budget": "剩余预算不足以完成另一候选", "all_candidates_attempted": "候选已全部尝试",
+             "no_eligible_candidate": "没有合法候选"}
+    st.subheader("候选对照")
+    st.caption(f"{stops[summary['stop']]} · 剩余 {summary['remaining_budget']} 对 · 按各场景加速比的最小值排名")
+    attempts = {row["candidate_id"]: row for row in summary["attempts"]}
+    rows = []
+    for item in summary["selection"]["eligible"]:
+        trial = attempts.get(item["id"])
+        verdict = outcomes[trial["outcome"] if trial else "untried"]
+        if item["id"] == summary["selected"]:
+            verdict = "推荐补丁"
+        elif item["id"] == summary["review"]["withheld"]:
+            verdict = "审查暂缓推荐"
+        elif trial and trial["outcome"] == "passed" and summary["selected"]:
+            verdict = "通过验收，排序靠后"
+        for label, hotspot in item["cuda_us_by_case"].items():
+            result = trial["measurements"].get(label, {}) if trial else {}
+            check = trial["correctness"][label]["passed"] if trial else None
+            rows.append({"候选": item["id"], "源码行": f"{item['lines'][0]}–{item['lines'][1]}", "场景": label, "热点 µs": round(hotspot, 3),
+                         "正确性": "通过" if check else "失败" if check is False else "—",
+                         "原实现 µs": round(result["baseline_ms"] * 1000, 3) if result else None,
+                         "候选 µs": round(result["candidate_ms"] * 1000, 3) if result else None,
+                         "A/A 阈值 µs": round(result["threshold_ms"] * 1000, 3) if result else None,
+                         "场景判定": result.get("verdict", "—"), "结论": verdict})
+    st.dataframe(rows, hide_index=True)
+    for choice, trial in zip(summary["choices"], summary["attempts"], strict=True):
+        with st.expander(f"候选证据 · {trial['candidate_id']}"):
+            st.caption(trial["folder"])
+            st.json({"排序决策": choice, "正确性": trial["correctness"], "测量": trial["measurements"]}, expanded=False)
+            st.code(redact((source / trial["folder"] / "patch.diff").read_text(encoding="utf-8")), language="diff")
+    with st.expander("候选成本与审查"):
+        st.json({"成本": summary["costs"], "审查": summary["review"]}, expanded=False)
 
 
 def main():

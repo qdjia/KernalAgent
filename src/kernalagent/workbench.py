@@ -105,10 +105,11 @@ class Workbench:
                    "mode": mode, "budget": budget, "initial": preview["initial"], "submitted_at": time()}
             return self._launch(folder, job, "start")
 
-    def submit_source(self, run_id, filename, source, inputs, entry, goal, mode):
+    def submit_source(self, run_id, filename, source, inputs, entry, goal, mode, *, max_candidates=2, pair_budget=None):
         import json
 
         from .source_runtime import validate_inputs
+        from .source_search import search_limits
 
         folder = self.job_dir(run_id)
         if (folder / "job.json").exists():
@@ -122,6 +123,7 @@ class Workbench:
         if redact(source) != source or redact(goal) != goal:
             raise ValueError("remove model credentials from the source and goal before submitting")
         parsed = validate_inputs(json.loads(inputs), source, entry)
+        limits = search_limits(parsed, max_candidates, pair_budget)
         with execution_lock(folder / "dispatch.lock"):
             if (folder / "job.json").exists():
                 return self.read_job(run_id)
@@ -130,7 +132,8 @@ class Workbench:
             save_text(folder / "source.py", source)
             save_text(folder / "inputs.json", inputs)
             job = {"run_id": run_id, "kind": "source", "filename": filename, "entry": entry, "goal": goal.strip(),
-                   "mode": mode, "budget": len(parsed["scenarios"]) * parsed["rounds"] * 3, "submitted_at": time(),
+                   "mode": mode, "search_version": 2, "budget": limits["pair_budget"], "max_candidates": max_candidates,
+                   "pairs_per_candidate": limits["pairs_per_candidate"], "submitted_at": time(),
                    "source_sha256": sha256(folder / "source.py"), "inputs_sha256": sha256(folder / "inputs.json")}
             return self._launch(folder, job, "start")
 
@@ -180,6 +183,8 @@ class Workbench:
     def source_status(job, directory, running):
         progress = load_object(directory / "progress.json") if (directory / "progress.json").is_file() else {}
         committed = sum(1 for _ in (directory / "pairs").glob("*.json"))
+        if job.get("search_version") == 2:
+            committed = sum(1 for _ in directory.glob("trials/*/pairs/*.json"))
         if (directory / "summary.json").is_file():
             status = "finished"
         elif running:
@@ -245,9 +250,13 @@ def export_source_zip(source):
 
     output = io.BytesIO()
     names = {"original.py", "candidate.py", "patch.diff", "input-spec.json", "inputs.json", "summary.json", "report.md",
-             "profile.json", "selection.json", "review.json"}
+             "profile.json", "selection.json", "review.json", "plan.json", "final-review.json"}
     files = [path for path in source.iterdir() if path.name in names or path.match("check-*.json")]
     files.extend((source / "pairs").glob("*.json"))
+    for trial in (source / "trials").glob("[0-9][0-9]"):
+        files.extend(path for path in trial.iterdir() if path.name in {"candidate.py", "patch.diff", "choice.json", "attempt.json"}
+                     or path.match("check-*.json"))
+        files.extend((trial / "pairs").glob("*.json"))
     with TemporaryDirectory(prefix="ka-") as temporary:
         bundle = Path(temporary)
         manifest = []

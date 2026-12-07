@@ -1,0 +1,16 @@
+{
+  "run_id": "1dbb757b4e774d41b0620677e5344a7d",
+  "source": "real_cuda_and_api",
+  "interrupt_exit_code": 91,
+  "committed_before_resume": 1,
+  "acknowledged_before_resume": 0,
+  "reused_pairs": 1,
+  "unique_pairs": 36,
+  "remaining_pair_budget": 0,
+  "selected": "softmax:L9",
+  "planner_calls": 1,
+  "unchanged_pair": "trials/01/pairs/primary_large-aa-baseline-1.json",
+  "pair_sha256": "afc3b427df21210f6b356ff2cfe4ad8e900988d3ac8f1f3fd584c017e2d7f641",
+  "unchanged_choice": "trials/01/choice.json",
+  "choice_sha256": "594dfa7fed471f3ec44d4d7bda8a13e147a89bba3c3a2bdd7349cfe49cd40f15"
+}

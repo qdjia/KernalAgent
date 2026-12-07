@@ -1,0 +1,1181 @@
+{
+  "measurement_source": "frozen_cuda_pairs",
+  "decision_source": "real_api",
+  "reference": {
+    "run_id": "132f15aa52534de085c7e043fbfdd590",
+    "pairs": 36,
+    "verified_files": 58,
+    "attempts": 2,
+    "selected": "softmax:L5",
+    "recommended": true
+  },
+  "gpu_measurements_executed": 0,
+  "rows": [
+    {
+      "case": "one_candidate",
+      "policy": "rules",
+      "goal": "Maximize the worst-scene speedup with correct output.",
+      "label_basis": "highest worst-scene speedup among frozen passing candidates",
+      "max_candidates": 1,
+      "pair_budget": 18,
+      "expected": "softmax:L5",
+      "first": "softmax:L5",
+      "first_hit": true,
+      "selected": "softmax:L5",
+      "final_hit": true,
+      "worst_scene_speedup": 1.3411637946619037,
+      "correctness_failures": 0,
+      "attempt_order": [
+        "softmax:L5"
+      ],
+      "decisions": [
+        {
+          "candidate_id": "softmax:L5",
+          "reason": "highest_measured_hotspot",
+          "audit": null,
+          "evidence": [
+            "primary_large/op-1"
+          ],
+          "legal": [
+            "softmax:L5",
+            "softmax:L9"
+          ],
+          "changed_order": false
+        }
+      ],
+      "review": {
+        "reason": "review_disabled",
+        "audit": null,
+        "withheld": null
+      },
+      "costs": {
+        "candidate_attempts": 1,
+        "gpu_pairs": 18,
+        "gpu_wall_ms": 15372.023100004299,
+        "models": {
+          "model_calls": 0,
+          "model_ms": 0,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "planner": {
+          "model_calls": 0,
+          "model_ms": 0,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "reviewer": {
+          "model_calls": 0,
+          "model_ms": 0,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        }
+      },
+      "replay_elapsed_ms": 10.763300000689924
+    },
+    {
+      "case": "one_candidate",
+      "policy": "planner",
+      "goal": "Maximize the worst-scene speedup with correct output.",
+      "label_basis": "highest worst-scene speedup among frozen passing candidates",
+      "max_candidates": 1,
+      "pair_budget": 18,
+      "expected": "softmax:L5",
+      "first": "softmax:L5",
+      "first_hit": true,
+      "selected": "softmax:L5",
+      "final_hit": true,
+      "worst_scene_speedup": 1.3411637946619037,
+      "correctness_failures": 0,
+      "attempt_order": [
+        "softmax:L5"
+      ],
+      "decisions": [
+        {
+          "candidate_id": "softmax:L5",
+          "reason": "model_selected",
+          "audit": {
+            "turn": 1,
+            "role": "planner",
+            "model": "Qwen3.5-122B-A10B",
+            "source": "real_api",
+            "status": "validated",
+            "attempted": true,
+            "elapsed_ms": 5243.503199999395,
+            "usage": {
+              "prompt_tokens": 597,
+              "completion_tokens": 18,
+              "total_tokens": 615
+            },
+            "output": {
+              "candidate_id": "softmax:L5",
+              "evidence": [
+                "primary_large/op-1"
+              ]
+            }
+          },
+          "evidence": [
+            "primary_large/op-1"
+          ],
+          "legal": [
+            "softmax:L5",
+            "softmax:L9"
+          ],
+          "changed_order": false
+        }
+      ],
+      "review": {
+        "reason": "review_disabled",
+        "audit": null,
+        "withheld": null
+      },
+      "costs": {
+        "candidate_attempts": 1,
+        "gpu_pairs": 18,
+        "gpu_wall_ms": 15372.023100004299,
+        "models": {
+          "model_calls": 1,
+          "model_ms": 5243.503199999395,
+          "fallbacks": {},
+          "tokens": {
+            "completion_tokens": 18,
+            "prompt_tokens": 597,
+            "total_tokens": 615
+          },
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "planner": {
+          "model_calls": 1,
+          "model_ms": 5243.503199999395,
+          "fallbacks": {},
+          "tokens": {
+            "completion_tokens": 18,
+            "prompt_tokens": 597,
+            "total_tokens": 615
+          },
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "reviewer": {
+          "model_calls": 0,
+          "model_ms": 0,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        }
+      },
+      "replay_elapsed_ms": 5264.142100000754
+    },
+    {
+      "case": "one_candidate",
+      "policy": "adaptive",
+      "goal": "Maximize the worst-scene speedup with correct output.",
+      "label_basis": "highest worst-scene speedup among frozen passing candidates",
+      "max_candidates": 1,
+      "pair_budget": 18,
+      "expected": "softmax:L5",
+      "first": "softmax:L9",
+      "first_hit": false,
+      "selected": "softmax:L9",
+      "final_hit": false,
+      "worst_scene_speedup": 1.3409489510266517,
+      "correctness_failures": 0,
+      "attempt_order": [
+        "softmax:L9"
+      ],
+      "decisions": [
+        {
+          "candidate_id": "softmax:L9",
+          "reason": "model_selected",
+          "audit": {
+            "turn": 1,
+            "role": "planner",
+            "model": "Qwen3.5-122B-A10B",
+            "source": "real_api",
+            "status": "validated",
+            "attempted": true,
+            "elapsed_ms": 5667.030199998408,
+            "usage": {
+              "prompt_tokens": 597,
+              "completion_tokens": 18,
+              "total_tokens": 615
+            },
+            "output": {
+              "candidate_id": "softmax:L9",
+              "evidence": [
+                "secondary_large/op-1"
+              ]
+            }
+          },
+          "evidence": [
+            "secondary_large/op-1"
+          ],
+          "legal": [
+            "softmax:L5",
+            "softmax:L9"
+          ],
+          "changed_order": true
+        }
+      ],
+      "review": {
+        "reason": "clear_winner",
+        "audit": null,
+        "withheld": null
+      },
+      "costs": {
+        "candidate_attempts": 1,
+        "gpu_pairs": 18,
+        "gpu_wall_ms": 15384.460600005696,
+        "models": {
+          "model_calls": 1,
+          "model_ms": 5667.030199998408,
+          "fallbacks": {},
+          "tokens": {
+            "completion_tokens": 18,
+            "prompt_tokens": 597,
+            "total_tokens": 615
+          },
+          "action_changes": 1,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "planner": {
+          "model_calls": 1,
+          "model_ms": 5667.030199998408,
+          "fallbacks": {},
+          "tokens": {
+            "completion_tokens": 18,
+            "prompt_tokens": 597,
+            "total_tokens": 615
+          },
+          "action_changes": 1,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "reviewer": {
+          "model_calls": 0,
+          "model_ms": 0,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        }
+      },
+      "replay_elapsed_ms": 5687.365600002522
+    },
+    {
+      "case": "all_frozen_candidates",
+      "policy": "rules",
+      "goal": "Maximize the worst-scene speedup with correct output.",
+      "label_basis": "highest worst-scene speedup among frozen passing candidates",
+      "max_candidates": 2,
+      "pair_budget": 36,
+      "expected": "softmax:L5",
+      "first": "softmax:L5",
+      "first_hit": true,
+      "selected": "softmax:L5",
+      "final_hit": true,
+      "worst_scene_speedup": 1.3411637946619037,
+      "correctness_failures": 0,
+      "attempt_order": [
+        "softmax:L5",
+        "softmax:L9"
+      ],
+      "decisions": [
+        {
+          "candidate_id": "softmax:L5",
+          "reason": "highest_measured_hotspot",
+          "audit": null,
+          "evidence": [
+            "primary_large/op-1"
+          ],
+          "legal": [
+            "softmax:L5",
+            "softmax:L9"
+          ],
+          "changed_order": false
+        },
+        {
+          "candidate_id": "softmax:L9",
+          "reason": "only_legal_candidate",
+          "audit": null,
+          "evidence": [
+            "secondary_large/op-1"
+          ],
+          "legal": [
+            "softmax:L9"
+          ],
+          "changed_order": false
+        }
+      ],
+      "review": {
+        "reason": "review_disabled",
+        "audit": null,
+        "withheld": null
+      },
+      "costs": {
+        "candidate_attempts": 2,
+        "gpu_pairs": 36,
+        "gpu_wall_ms": 30756.483700009994,
+        "models": {
+          "model_calls": 0,
+          "model_ms": 0,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "planner": {
+          "model_calls": 0,
+          "model_ms": 0,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "reviewer": {
+          "model_calls": 0,
+          "model_ms": 0,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        }
+      },
+      "replay_elapsed_ms": 17.145799996796995
+    },
+    {
+      "case": "all_frozen_candidates",
+      "policy": "planner",
+      "goal": "Maximize the worst-scene speedup with correct output.",
+      "label_basis": "highest worst-scene speedup among frozen passing candidates",
+      "max_candidates": 2,
+      "pair_budget": 36,
+      "expected": "softmax:L5",
+      "first": "softmax:L5",
+      "first_hit": true,
+      "selected": "softmax:L5",
+      "final_hit": true,
+      "worst_scene_speedup": 1.3411637946619037,
+      "correctness_failures": 0,
+      "attempt_order": [
+        "softmax:L5",
+        "softmax:L9"
+      ],
+      "decisions": [
+        {
+          "candidate_id": "softmax:L5",
+          "reason": "model_selected",
+          "audit": {
+            "turn": 1,
+            "role": "planner",
+            "model": "Qwen3.5-122B-A10B",
+            "source": "real_api",
+            "status": "validated",
+            "attempted": true,
+            "elapsed_ms": 6468.908799994097,
+            "usage": {
+              "prompt_tokens": 597,
+              "completion_tokens": 18,
+              "total_tokens": 615
+            },
+            "output": {
+              "candidate_id": "softmax:L5",
+              "evidence": [
+                "primary_large/op-1"
+              ]
+            }
+          },
+          "evidence": [
+            "primary_large/op-1"
+          ],
+          "legal": [
+            "softmax:L5",
+            "softmax:L9"
+          ],
+          "changed_order": false
+        },
+        {
+          "candidate_id": "softmax:L9",
+          "reason": "only_legal_candidate",
+          "audit": null,
+          "evidence": [
+            "secondary_large/op-1"
+          ],
+          "legal": [
+            "softmax:L9"
+          ],
+          "changed_order": false
+        }
+      ],
+      "review": {
+        "reason": "review_disabled",
+        "audit": null,
+        "withheld": null
+      },
+      "costs": {
+        "candidate_attempts": 2,
+        "gpu_pairs": 36,
+        "gpu_wall_ms": 30756.483700009994,
+        "models": {
+          "model_calls": 1,
+          "model_ms": 6468.908799994097,
+          "fallbacks": {},
+          "tokens": {
+            "completion_tokens": 18,
+            "prompt_tokens": 597,
+            "total_tokens": 615
+          },
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "planner": {
+          "model_calls": 1,
+          "model_ms": 6468.908799994097,
+          "fallbacks": {},
+          "tokens": {
+            "completion_tokens": 18,
+            "prompt_tokens": 597,
+            "total_tokens": 615
+          },
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "reviewer": {
+          "model_calls": 0,
+          "model_ms": 0,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        }
+      },
+      "replay_elapsed_ms": 6498.513700003969
+    },
+    {
+      "case": "all_frozen_candidates",
+      "policy": "adaptive",
+      "goal": "Maximize the worst-scene speedup with correct output.",
+      "label_basis": "highest worst-scene speedup among frozen passing candidates",
+      "max_candidates": 2,
+      "pair_budget": 36,
+      "expected": "softmax:L5",
+      "first": "softmax:L5",
+      "first_hit": true,
+      "selected": "softmax:L5",
+      "final_hit": true,
+      "worst_scene_speedup": 1.3411637946619037,
+      "correctness_failures": 0,
+      "attempt_order": [
+        "softmax:L5",
+        "softmax:L9"
+      ],
+      "decisions": [
+        {
+          "candidate_id": "softmax:L5",
+          "reason": "model_selected",
+          "audit": {
+            "turn": 1,
+            "role": "planner",
+            "model": "Qwen3.5-122B-A10B",
+            "source": "real_api",
+            "status": "validated",
+            "attempted": true,
+            "elapsed_ms": 2532.7986999982386,
+            "usage": {
+              "prompt_tokens": 597,
+              "completion_tokens": 18,
+              "total_tokens": 615
+            },
+            "output": {
+              "candidate_id": "softmax:L5",
+              "evidence": [
+                "primary_large/op-1"
+              ]
+            }
+          },
+          "evidence": [
+            "primary_large/op-1"
+          ],
+          "legal": [
+            "softmax:L5",
+            "softmax:L9"
+          ],
+          "changed_order": false
+        },
+        {
+          "candidate_id": "softmax:L9",
+          "reason": "only_legal_candidate",
+          "audit": null,
+          "evidence": [
+            "secondary_large/op-1"
+          ],
+          "legal": [
+            "softmax:L9"
+          ],
+          "changed_order": false
+        }
+      ],
+      "review": {
+        "reason": "competing_passing_candidates",
+        "audit": {
+          "turn": 1,
+          "role": "reviewer",
+          "model": "DeepSeek-V4-Flash-0731-W8A8",
+          "source": "real_api",
+          "status": "validated",
+          "attempted": true,
+          "elapsed_ms": 711.1521999977413,
+          "usage": {
+            "prompt_tokens": 489,
+            "completion_tokens": 21,
+            "total_tokens": 510
+          },
+          "output": {
+            "verdict": "accept",
+            "evidence": [
+              "performance/softmax:L5/primary_large"
+            ]
+          }
+        },
+        "withheld": null
+      },
+      "costs": {
+        "candidate_attempts": 2,
+        "gpu_pairs": 36,
+        "gpu_wall_ms": 30756.483700009994,
+        "models": {
+          "model_calls": 2,
+          "model_ms": 3243.95089999598,
+          "fallbacks": {},
+          "tokens": {
+            "completion_tokens": 39,
+            "prompt_tokens": 1086,
+            "total_tokens": 1125
+          },
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "planner": {
+          "model_calls": 1,
+          "model_ms": 2532.7986999982386,
+          "fallbacks": {},
+          "tokens": {
+            "completion_tokens": 18,
+            "prompt_tokens": 597,
+            "total_tokens": 615
+          },
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "reviewer": {
+          "model_calls": 1,
+          "model_ms": 711.1521999977413,
+          "fallbacks": {},
+          "tokens": {
+            "completion_tokens": 21,
+            "prompt_tokens": 489,
+            "total_tokens": 510
+          },
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        }
+      },
+      "replay_elapsed_ms": 3293.872199996258
+    },
+    {
+      "case": "prioritize_primary_large",
+      "policy": "rules",
+      "goal": "Only one candidate can be measured. Prioritize lowering latency in primary_large. Use that scenario's hotspot first.",
+      "label_basis": "highest measured speedup in primary_large among frozen passing candidates",
+      "max_candidates": 1,
+      "pair_budget": 18,
+      "expected": "softmax:L5",
+      "first": "softmax:L5",
+      "first_hit": true,
+      "selected": "softmax:L5",
+      "final_hit": true,
+      "worst_scene_speedup": 1.3411637946619037,
+      "correctness_failures": 0,
+      "attempt_order": [
+        "softmax:L5"
+      ],
+      "decisions": [
+        {
+          "candidate_id": "softmax:L5",
+          "reason": "highest_measured_hotspot",
+          "audit": null,
+          "evidence": [
+            "primary_large/op-1"
+          ],
+          "legal": [
+            "softmax:L5",
+            "softmax:L9"
+          ],
+          "changed_order": false
+        }
+      ],
+      "review": {
+        "reason": "review_disabled",
+        "audit": null,
+        "withheld": null
+      },
+      "costs": {
+        "candidate_attempts": 1,
+        "gpu_pairs": 18,
+        "gpu_wall_ms": 15372.023100004299,
+        "models": {
+          "model_calls": 0,
+          "model_ms": 0,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "planner": {
+          "model_calls": 0,
+          "model_ms": 0,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "reviewer": {
+          "model_calls": 0,
+          "model_ms": 0,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        }
+      },
+      "replay_elapsed_ms": 9.738299995660782
+    },
+    {
+      "case": "prioritize_primary_large",
+      "policy": "planner",
+      "goal": "Only one candidate can be measured. Prioritize lowering latency in primary_large. Use that scenario's hotspot first.",
+      "label_basis": "highest measured speedup in primary_large among frozen passing candidates",
+      "max_candidates": 1,
+      "pair_budget": 18,
+      "expected": "softmax:L5",
+      "first": "softmax:L5",
+      "first_hit": true,
+      "selected": "softmax:L5",
+      "final_hit": true,
+      "worst_scene_speedup": 1.3411637946619037,
+      "correctness_failures": 0,
+      "attempt_order": [
+        "softmax:L5"
+      ],
+      "decisions": [
+        {
+          "candidate_id": "softmax:L5",
+          "reason": "model_selected",
+          "audit": {
+            "turn": 1,
+            "role": "planner",
+            "model": "Qwen3.5-122B-A10B",
+            "source": "real_api",
+            "status": "validated",
+            "attempted": true,
+            "elapsed_ms": 4821.165200002724,
+            "usage": {
+              "prompt_tokens": 607,
+              "completion_tokens": 18,
+              "total_tokens": 625
+            },
+            "output": {
+              "candidate_id": "softmax:L5",
+              "evidence": [
+                "primary_large/op-1"
+              ]
+            }
+          },
+          "evidence": [
+            "primary_large/op-1"
+          ],
+          "legal": [
+            "softmax:L5",
+            "softmax:L9"
+          ],
+          "changed_order": false
+        }
+      ],
+      "review": {
+        "reason": "review_disabled",
+        "audit": null,
+        "withheld": null
+      },
+      "costs": {
+        "candidate_attempts": 1,
+        "gpu_pairs": 18,
+        "gpu_wall_ms": 15372.023100004299,
+        "models": {
+          "model_calls": 1,
+          "model_ms": 4821.165200002724,
+          "fallbacks": {},
+          "tokens": {
+            "completion_tokens": 18,
+            "prompt_tokens": 607,
+            "total_tokens": 625
+          },
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "planner": {
+          "model_calls": 1,
+          "model_ms": 4821.165200002724,
+          "fallbacks": {},
+          "tokens": {
+            "completion_tokens": 18,
+            "prompt_tokens": 607,
+            "total_tokens": 625
+          },
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "reviewer": {
+          "model_calls": 0,
+          "model_ms": 0,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        }
+      },
+      "replay_elapsed_ms": 4840.193899995938
+    },
+    {
+      "case": "prioritize_primary_large",
+      "policy": "adaptive",
+      "goal": "Only one candidate can be measured. Prioritize lowering latency in primary_large. Use that scenario's hotspot first.",
+      "label_basis": "highest measured speedup in primary_large among frozen passing candidates",
+      "max_candidates": 1,
+      "pair_budget": 18,
+      "expected": "softmax:L5",
+      "first": "softmax:L5",
+      "first_hit": true,
+      "selected": "softmax:L5",
+      "final_hit": true,
+      "worst_scene_speedup": 1.3411637946619037,
+      "correctness_failures": 0,
+      "attempt_order": [
+        "softmax:L5"
+      ],
+      "decisions": [
+        {
+          "candidate_id": "softmax:L5",
+          "reason": "model_selected",
+          "audit": {
+            "turn": 1,
+            "role": "planner",
+            "model": "Qwen3.5-122B-A10B",
+            "source": "real_api",
+            "status": "validated",
+            "attempted": true,
+            "elapsed_ms": 6092.644299998938,
+            "usage": {
+              "prompt_tokens": 607,
+              "completion_tokens": 18,
+              "total_tokens": 625
+            },
+            "output": {
+              "candidate_id": "softmax:L5",
+              "evidence": [
+                "primary_large/op-1"
+              ]
+            }
+          },
+          "evidence": [
+            "primary_large/op-1"
+          ],
+          "legal": [
+            "softmax:L5",
+            "softmax:L9"
+          ],
+          "changed_order": false
+        }
+      ],
+      "review": {
+        "reason": "clear_winner",
+        "audit": null,
+        "withheld": null
+      },
+      "costs": {
+        "candidate_attempts": 1,
+        "gpu_pairs": 18,
+        "gpu_wall_ms": 15372.023100004299,
+        "models": {
+          "model_calls": 1,
+          "model_ms": 6092.644299998938,
+          "fallbacks": {},
+          "tokens": {
+            "completion_tokens": 18,
+            "prompt_tokens": 607,
+            "total_tokens": 625
+          },
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "planner": {
+          "model_calls": 1,
+          "model_ms": 6092.644299998938,
+          "fallbacks": {},
+          "tokens": {
+            "completion_tokens": 18,
+            "prompt_tokens": 607,
+            "total_tokens": 625
+          },
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "reviewer": {
+          "model_calls": 0,
+          "model_ms": 0,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        }
+      },
+      "replay_elapsed_ms": 6119.6708000061335
+    },
+    {
+      "case": "prioritize_secondary_large",
+      "policy": "rules",
+      "goal": "Only one candidate can be measured. Prioritize lowering latency in secondary_large. Use that scenario's hotspot first.",
+      "label_basis": "highest measured speedup in secondary_large among frozen passing candidates",
+      "max_candidates": 1,
+      "pair_budget": 18,
+      "expected": "softmax:L9",
+      "first": "softmax:L5",
+      "first_hit": false,
+      "selected": "softmax:L5",
+      "final_hit": false,
+      "worst_scene_speedup": 1.3411637946619037,
+      "correctness_failures": 0,
+      "attempt_order": [
+        "softmax:L5"
+      ],
+      "decisions": [
+        {
+          "candidate_id": "softmax:L5",
+          "reason": "highest_measured_hotspot",
+          "audit": null,
+          "evidence": [
+            "primary_large/op-1"
+          ],
+          "legal": [
+            "softmax:L5",
+            "softmax:L9"
+          ],
+          "changed_order": false
+        }
+      ],
+      "review": {
+        "reason": "review_disabled",
+        "audit": null,
+        "withheld": null
+      },
+      "costs": {
+        "candidate_attempts": 1,
+        "gpu_pairs": 18,
+        "gpu_wall_ms": 15372.023100004299,
+        "models": {
+          "model_calls": 0,
+          "model_ms": 0,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "planner": {
+          "model_calls": 0,
+          "model_ms": 0,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "reviewer": {
+          "model_calls": 0,
+          "model_ms": 0,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        }
+      },
+      "replay_elapsed_ms": 11.071500004618429
+    },
+    {
+      "case": "prioritize_secondary_large",
+      "policy": "planner",
+      "goal": "Only one candidate can be measured. Prioritize lowering latency in secondary_large. Use that scenario's hotspot first.",
+      "label_basis": "highest measured speedup in secondary_large among frozen passing candidates",
+      "max_candidates": 1,
+      "pair_budget": 18,
+      "expected": "softmax:L9",
+      "first": "softmax:L9",
+      "first_hit": true,
+      "selected": "softmax:L9",
+      "final_hit": true,
+      "worst_scene_speedup": 1.3409489510266517,
+      "correctness_failures": 0,
+      "attempt_order": [
+        "softmax:L9"
+      ],
+      "decisions": [
+        {
+          "candidate_id": "softmax:L9",
+          "reason": "model_selected",
+          "audit": {
+            "turn": 1,
+            "role": "planner",
+            "model": "Qwen3.5-122B-A10B",
+            "source": "real_api",
+            "status": "validated",
+            "attempted": true,
+            "elapsed_ms": 3752.358199999435,
+            "usage": {
+              "prompt_tokens": 607,
+              "completion_tokens": 18,
+              "total_tokens": 625
+            },
+            "output": {
+              "candidate_id": "softmax:L9",
+              "evidence": [
+                "secondary_large/op-1"
+              ]
+            }
+          },
+          "evidence": [
+            "secondary_large/op-1"
+          ],
+          "legal": [
+            "softmax:L5",
+            "softmax:L9"
+          ],
+          "changed_order": true
+        }
+      ],
+      "review": {
+        "reason": "review_disabled",
+        "audit": null,
+        "withheld": null
+      },
+      "costs": {
+        "candidate_attempts": 1,
+        "gpu_pairs": 18,
+        "gpu_wall_ms": 15384.460600005696,
+        "models": {
+          "model_calls": 1,
+          "model_ms": 3752.358199999435,
+          "fallbacks": {},
+          "tokens": {
+            "completion_tokens": 18,
+            "prompt_tokens": 607,
+            "total_tokens": 625
+          },
+          "action_changes": 1,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "planner": {
+          "model_calls": 1,
+          "model_ms": 3752.358199999435,
+          "fallbacks": {},
+          "tokens": {
+            "completion_tokens": 18,
+            "prompt_tokens": 607,
+            "total_tokens": 625
+          },
+          "action_changes": 1,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "reviewer": {
+          "model_calls": 0,
+          "model_ms": 0,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        }
+      },
+      "replay_elapsed_ms": 3770.5522999967798
+    },
+    {
+      "case": "prioritize_secondary_large",
+      "policy": "adaptive",
+      "goal": "Only one candidate can be measured. Prioritize lowering latency in secondary_large. Use that scenario's hotspot first.",
+      "label_basis": "highest measured speedup in secondary_large among frozen passing candidates",
+      "max_candidates": 1,
+      "pair_budget": 18,
+      "expected": "softmax:L9",
+      "first": "softmax:L9",
+      "first_hit": true,
+      "selected": "softmax:L9",
+      "final_hit": true,
+      "worst_scene_speedup": 1.3409489510266517,
+      "correctness_failures": 0,
+      "attempt_order": [
+        "softmax:L9"
+      ],
+      "decisions": [
+        {
+          "candidate_id": "softmax:L9",
+          "reason": "model_selected",
+          "audit": {
+            "turn": 1,
+            "role": "planner",
+            "model": "Qwen3.5-122B-A10B",
+            "source": "real_api",
+            "status": "validated",
+            "attempted": true,
+            "elapsed_ms": 2660.5055999971228,
+            "usage": {
+              "prompt_tokens": 607,
+              "completion_tokens": 18,
+              "total_tokens": 625
+            },
+            "output": {
+              "candidate_id": "softmax:L9",
+              "evidence": [
+                "secondary_large/op-1"
+              ]
+            }
+          },
+          "evidence": [
+            "secondary_large/op-1"
+          ],
+          "legal": [
+            "softmax:L5",
+            "softmax:L9"
+          ],
+          "changed_order": true
+        }
+      ],
+      "review": {
+        "reason": "clear_winner",
+        "audit": null,
+        "withheld": null
+      },
+      "costs": {
+        "candidate_attempts": 1,
+        "gpu_pairs": 18,
+        "gpu_wall_ms": 15384.460600005696,
+        "models": {
+          "model_calls": 1,
+          "model_ms": 2660.5055999971228,
+          "fallbacks": {},
+          "tokens": {
+            "completion_tokens": 18,
+            "prompt_tokens": 607,
+            "total_tokens": 625
+          },
+          "action_changes": 1,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "planner": {
+          "model_calls": 1,
+          "model_ms": 2660.5055999971228,
+          "fallbacks": {},
+          "tokens": {
+            "completion_tokens": 18,
+            "prompt_tokens": 607,
+            "total_tokens": 625
+          },
+          "action_changes": 1,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "reviewer": {
+          "model_calls": 0,
+          "model_ms": 0,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        }
+      },
+      "replay_elapsed_ms": 2680.336500001431
+    }
+  ]
+}

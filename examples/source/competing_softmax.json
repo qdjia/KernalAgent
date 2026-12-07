@@ -1,0 +1,16 @@
+{
+  "warmup": 20,
+  "samples": 45,
+  "block_size": 6,
+  "rounds": 3,
+  "scenarios": [
+    {"name": "primary_large", "seed": 41, "args": [
+      {"shape": [2048, 4096], "dtype": "float32", "device": "cuda"},
+      {"shape": [1536, 4096], "dtype": "float32", "device": "cuda"}
+    ]},
+    {"name": "secondary_large", "seed": 42, "args": [
+      {"shape": [1536, 4096], "dtype": "float32", "device": "cuda"},
+      {"shape": [2048, 4096], "dtype": "float32", "device": "cuda"}
+    ]}
+  ]
+}

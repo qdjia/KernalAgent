@@ -135,6 +135,8 @@ def main() -> int:
     source_start.add_argument("--inputs", type=Path, required=True)
     source_start.add_argument("--goal", default="Improve whole-function latency while preserving outputs")
     source_start.add_argument("--mode", choices=MODES, default="adaptive")
+    source_start.add_argument("--max-candidates", type=int, default=2)
+    source_start.add_argument("--pair-budget", type=int, help="defaults to a full comparison for each allowed attempt")
     source_start.add_argument("--run-id")
     source_commands.add_parser("status").add_argument("run_id")
     source_commands.add_parser("resume").add_argument("run_id")
@@ -142,6 +144,10 @@ def main() -> int:
         command.add_argument("--root", type=Path, default=Path("results/w"))
     source_verify = source_commands.add_parser("verify")
     source_verify.add_argument("bundle", type=Path)
+    source_evaluate = source_commands.add_parser("evaluate", help="replay source strategies against a verified multi-candidate evidence directory")
+    source_evaluate.add_argument("bundle", type=Path)
+    source_evaluate.add_argument("--output", type=Path)
+    source_evaluate.add_argument("--live-models", action="store_true", help="use the configured APIs instead of scripted decisions")
 
     args = parser.parse_args()
     try:
@@ -248,12 +254,21 @@ def main() -> int:
                     from .source_task import verify_source_evidence
 
                     payload = verify_source_evidence(args.bundle)
+                elif args.optimize_command == "evaluate":
+                    from .source_evaluation import evaluate_source
+
+                    payload = evaluate_source(args.bundle, live_models=args.live_models)
+                    if args.output:
+                        from .experiment import save_result
+
+                        save_result(args.output, payload)
                 else:
                     service = Workbench(args.root)
                     if args.optimize_command == "start":
                         run_id = args.run_id or uuid4().hex
                         service.submit_source(run_id, args.source.name, args.source.read_bytes().decode("utf-8-sig"),
-                                              args.inputs.read_bytes().decode("utf-8-sig"), args.entry, args.goal, args.mode)
+                                              args.inputs.read_bytes().decode("utf-8-sig"), args.entry, args.goal, args.mode,
+                                              max_candidates=args.max_candidates, pair_budget=args.pair_budget)
                     else:
                         run_id = args.run_id
                         if service.read_job(run_id).get("kind") != "source":

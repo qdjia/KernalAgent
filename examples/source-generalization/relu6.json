@@ -1,0 +1,12 @@
+{
+  "warmup": 20,
+  "samples": 35,
+  "block_size": 4,
+  "rounds": 3,
+  "rtol": 0.001,
+  "atol": 0.0001,
+  "scenarios": [
+    {"name": "visible", "seed": 19, "args": [{"shape": [1024, 2048], "dtype": "float32", "device": "cuda"}]},
+    {"name": "held_out", "seed": 67, "args": [{"shape": [255, 1536], "dtype": "float16", "device": "cuda"}]}
+  ]
+}

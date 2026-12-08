@@ -1,0 +1,8 @@
+{
+  "cases": [
+    {"id": "gelu_tanh", "family": "activation", "case_type": "optimization_headroom", "entry": "gelu_tanh", "source": "gelu_tanh.py", "inputs": "gelu_tanh.json", "holdouts": ["held_out"], "goal": "Reduce whole-entry eager CUDA latency while preserving output values, dtype and layout."},
+    {"id": "relu6", "family": "activation", "case_type": "already_fast", "entry": "relu6", "source": "relu6.py", "inputs": "relu6.json", "holdouts": ["held_out"], "goal": "Reduce whole-entry eager CUDA latency while preserving output values, dtype and layout."},
+    {"id": "centered_energy", "family": "reduction", "case_type": "semantic_risk", "entry": "centered_energy", "source": "centered_energy.py", "inputs": "centered_energy.json", "holdouts": ["held_out"], "goal": "Reduce whole-entry eager CUDA latency while preserving output values, dtype and layout."},
+    {"id": "rope_query", "family": "position_encoding", "case_type": "captured_model_inputs", "entry": "rope_query", "source": "rope_query.py", "inputs": "rope_query.json", "holdouts": ["decode"], "goal": "Reduce whole-entry eager CUDA latency while preserving output values, dtype and layout."}
+  ]
+}

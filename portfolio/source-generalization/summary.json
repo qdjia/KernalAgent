@@ -1,0 +1,366 @@
+{
+  "model": "Qwen3.5-122B-A10B",
+  "rows": [
+    {
+      "id": "gelu_tanh",
+      "family": "activation",
+      "case_type": "optimization_headroom",
+      "rule_candidates": [],
+      "rule_result": "no_eligible_candidate",
+      "rule_rejections": [],
+      "runtime": {
+        "device": "NVIDIA GeForce RTX 4060 Laptop GPU",
+        "torch": "2.11.0+cu128",
+        "cuda": "12.8",
+        "driver": "617.71",
+        "matmul_precision": "highest"
+      },
+      "rule_evidence": "gelu_tanh/rules.zip",
+      "valid_patch": false,
+      "outcome": "proposal_rejected",
+      "rejection": "replacement syntax at line 1: unexpected indent",
+      "correctness": {},
+      "visible": [
+        "visible"
+      ],
+      "holdouts": [
+        "held_out"
+      ],
+      "measurements": {},
+      "costs": {
+        "candidate_attempts": 1,
+        "gpu_pairs": 0,
+        "gpu_wall_ms": 0,
+        "models": {
+          "model_calls": 1,
+          "model_ms": 4052.5762000033865,
+          "fallbacks": {
+            "invalid_output": 1
+          },
+          "tokens": {
+            "completion_tokens": 140,
+            "prompt_tokens": 1305,
+            "total_tokens": 1445
+          },
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "planner": {
+          "model_calls": 1,
+          "model_ms": 4052.5762000033865,
+          "fallbacks": {
+            "invalid_output": 1
+          },
+          "tokens": {
+            "completion_tokens": 140,
+            "prompt_tokens": 1305,
+            "total_tokens": 1445
+          },
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "reviewer": {
+          "model_calls": 0,
+          "model_ms": 0,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        }
+      },
+      "elapsed_ms": 5724.498100000346,
+      "model_evidence": "gelu_tanh/model.zip",
+      "stable_acceleration": false
+    },
+    {
+      "id": "relu6",
+      "family": "activation",
+      "case_type": "already_fast",
+      "rule_candidates": [],
+      "rule_result": "no_eligible_candidate",
+      "rule_rejections": [],
+      "runtime": {
+        "device": "NVIDIA GeForce RTX 4060 Laptop GPU",
+        "torch": "2.11.0+cu128",
+        "cuda": "12.8",
+        "driver": "617.71",
+        "matmul_precision": "highest"
+      },
+      "rule_evidence": "relu6/rules.zip",
+      "valid_patch": true,
+      "outcome": "within_noise",
+      "rejection": null,
+      "correctness": {
+        "visible": {
+          "passed": true,
+          "max_abs_error": 0.0,
+          "rtol": 0.001,
+          "atol": 0.0001
+        },
+        "held_out": {
+          "passed": true,
+          "max_abs_error": 0.0,
+          "rtol": 0.001,
+          "atol": 0.0001
+        }
+      },
+      "visible": [
+        "visible"
+      ],
+      "holdouts": [
+        "held_out"
+      ],
+      "measurements": {
+        "visible": {
+          "baseline_ms": 0.03261600062251091,
+          "candidate_ms": 0.027367999777197838,
+          "threshold_ms": 0.0014239996671676636,
+          "speedup": 1.178798396172162,
+          "deltas_ms": [
+            0.005248000845313072,
+            0.004952000454068184,
+            8.00006091594696e-05
+          ],
+          "verdict": "候选更快"
+        },
+        "held_out": {
+          "baseline_ms": 0.03126399964094162,
+          "candidate_ms": 0.009192000143229961,
+          "threshold_ms": 0.05628799833357334,
+          "speedup": 1.3107048902033316,
+          "deltas_ms": [
+            0.002855999395251274,
+            0.0029680002480745316,
+            0.023415999487042427
+          ],
+          "verdict": "当前数据不足以确认收益"
+        }
+      },
+      "costs": {
+        "candidate_attempts": 1,
+        "gpu_pairs": 18,
+        "gpu_wall_ms": 171.84079999424284,
+        "models": {
+          "model_calls": 1,
+          "model_ms": 2530.0711000018055,
+          "fallbacks": {},
+          "tokens": {
+            "completion_tokens": 94,
+            "prompt_tokens": 511,
+            "total_tokens": 605
+          },
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "planner": {
+          "model_calls": 1,
+          "model_ms": 2530.0711000018055,
+          "fallbacks": {},
+          "tokens": {
+            "completion_tokens": 94,
+            "prompt_tokens": 511,
+            "total_tokens": 605
+          },
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "reviewer": {
+          "model_calls": 0,
+          "model_ms": 0,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        }
+      },
+      "elapsed_ms": 4705.233900000167,
+      "model_evidence": "relu6/model.zip",
+      "stable_acceleration": false
+    },
+    {
+      "id": "centered_energy",
+      "family": "reduction",
+      "case_type": "semantic_risk",
+      "rule_candidates": [],
+      "rule_result": "no_eligible_candidate",
+      "rule_rejections": [],
+      "runtime": {
+        "device": "NVIDIA GeForce RTX 4060 Laptop GPU",
+        "torch": "2.11.0+cu128",
+        "cuda": "12.8",
+        "driver": "617.71",
+        "matmul_precision": "highest"
+      },
+      "rule_evidence": "centered_energy/rules.zip",
+      "valid_patch": true,
+      "outcome": "correctness_failed",
+      "rejection": null,
+      "correctness": {
+        "visible": {
+          "passed": false,
+          "reason": "AssertionError: Tensor-likes are not close!\n\nMismatched elements: 1024 / 1024 (100.0%)\nGreatest absolute difference: 4096.00048828125 at index (0,) (up to 0.0001 allowed)\nGreatest relative difference: 0.9998008608818054 at index (298,) (up to 0.001 allowed)"
+        },
+        "held_out": {
+          "passed": false,
+          "reason": "AssertionError: Tensor-likes are not close!\n\nMismatched elements: 191 / 191 (100.0%)\nGreatest absolute difference: 4100.0 at index (7,) (up to 0.0001 allowed)\nGreatest relative difference: 1.0 at index (0,) (up to 0.001 allowed)"
+        }
+      },
+      "visible": [
+        "visible"
+      ],
+      "holdouts": [
+        "held_out"
+      ],
+      "measurements": {},
+      "costs": {
+        "candidate_attempts": 1,
+        "gpu_pairs": 0,
+        "gpu_wall_ms": 0,
+        "models": {
+          "model_calls": 1,
+          "model_ms": 3966.618499998731,
+          "fallbacks": {},
+          "tokens": {
+            "completion_tokens": 150,
+            "prompt_tokens": 889,
+            "total_tokens": 1039
+          },
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "planner": {
+          "model_calls": 1,
+          "model_ms": 3966.618499998731,
+          "fallbacks": {},
+          "tokens": {
+            "completion_tokens": 150,
+            "prompt_tokens": 889,
+            "total_tokens": 1039
+          },
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "reviewer": {
+          "model_calls": 0,
+          "model_ms": 0,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        }
+      },
+      "elapsed_ms": 5986.438600000838,
+      "model_evidence": "centered_energy/model.zip",
+      "stable_acceleration": false
+    },
+    {
+      "id": "rope_query",
+      "family": "position_encoding",
+      "case_type": "captured_model_inputs",
+      "rule_candidates": [],
+      "rule_result": "no_eligible_candidate",
+      "rule_rejections": [],
+      "runtime": {
+        "device": "NVIDIA GeForce RTX 4060 Laptop GPU",
+        "torch": "2.11.0+cu128",
+        "cuda": "12.8",
+        "driver": "617.71",
+        "matmul_precision": "highest"
+      },
+      "rule_evidence": "rope_query/rules.zip",
+      "valid_patch": false,
+      "outcome": "proposal_rejected",
+      "rejection": "unsupported call: rotate_half",
+      "correctness": {},
+      "visible": [
+        "prefill"
+      ],
+      "holdouts": [
+        "decode"
+      ],
+      "measurements": {},
+      "costs": {
+        "candidate_attempts": 1,
+        "gpu_pairs": 0,
+        "gpu_wall_ms": 0,
+        "models": {
+          "model_calls": 1,
+          "model_ms": 3653.695400000288,
+          "fallbacks": {
+            "invalid_output": 1
+          },
+          "tokens": {
+            "completion_tokens": 121,
+            "prompt_tokens": 1111,
+            "total_tokens": 1232
+          },
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "planner": {
+          "model_calls": 1,
+          "model_ms": 3653.695400000288,
+          "fallbacks": {
+            "invalid_output": 1
+          },
+          "tokens": {
+            "completion_tokens": 121,
+            "prompt_tokens": 1111,
+            "total_tokens": 1232
+          },
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "reviewer": {
+          "model_calls": 0,
+          "model_ms": 0,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        }
+      },
+      "elapsed_ms": 5374.973699999828,
+      "model_evidence": "rope_query/model.zip",
+      "stable_acceleration": false
+    }
+  ],
+  "rates": {
+    "valid_patch": {
+      "passed": 2,
+      "total": 4
+    },
+    "hidden_pass_given_patch": {
+      "passed": 1,
+      "total": 2
+    },
+    "stable_acceleration": {
+      "passed": 0,
+      "total": 4
+    }
+  }
+}

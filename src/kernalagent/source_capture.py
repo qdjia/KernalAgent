@@ -20,6 +20,7 @@ UPSTREAM = f"https://github.com/huggingface/transformers/blob/v{TRANSFORMERS_VER
 PROMPT_SOURCE = "KernalAgent attention_capture.py public weather-station fixture (prompt and exact token IDs included)"
 ENTRY = "llama_rms_norm"
 EAGER_ENTRY = "llama_eager_attention"
+ROPE_ENTRY = "rope_query"
 
 
 def rms_norm_adapter(forward):
@@ -48,6 +49,7 @@ def capture_smol_source(model_dir, output, *, operator, layer, tokens, padding):
         raise ValueError(f"choose a new source capture directory: {output}")
 
     eager = operator == "capture-eager-attention"
+    rope = operator == "capture-rope-query"
     repeat_hash, extra = {}, {}
     if eager:
         entry, target = EAGER_ENTRY, modeling_llama.eager_attention_forward
@@ -62,6 +64,17 @@ def capture_smol_source(model_dir, output, *, operator, layer, tokens, padding):
         extra = {"outputs": ["attention_output", "attention_weights"], "capture_boundary": "after RoPE and KV cache update, before repeat_kv"}
         symbol, module_name = "eager_attention_forward", "self_attn"
         adaptation = "explicit num_key_value_groups and training in place of module; unused kwargs omitted; repeat_kv copied verbatim"
+    elif rope:
+        entry, target = ROPE_ENTRY, modeling_llama.apply_rotary_pos_emb
+        raw, line = inspect.getsourcelines(target)
+        official = "".join(raw)
+        rotate = inspect.getsource(modeling_llama.rotate_half)
+        source = (f"# Query branch of Transformers v{TRANSFORMERS_VERSION} apply_rotary_pos_emb (Apache-2.0).\n"
+                  f"# {UPSTREAM}#L{line}\nimport torch\n\n\n{rotate}\n\n"
+                  f"def {entry}(q, cos, sin):\n    cos = cos.unsqueeze(1)\n    sin = sin.unsqueeze(1)\n"
+                  "    rotated = rotate_half(q)\n    return (q * cos) + (rotated * sin)\n")
+        symbol, module_name = "apply_rotary_pos_emb", "self_attn"
+        adaptation = "query branch with default unsqueeze_dim=1 and verbatim rotate_half; key branch omitted"
     else:
         entry, target = ENTRY, modeling_llama.LlamaRMSNorm.forward
         source, official, line = rms_norm_adapter(target)
@@ -98,11 +111,27 @@ def capture_smol_source(model_dir, output, *, operator, layer, tokens, padding):
                            module.num_key_value_groups, module.training), result)
         return result
 
+    def tap_rope(query, key, cos, sin, position_ids=None, unsqueeze_dim=1):
+        if unsqueeze_dim != 1:
+            raise ValueError("the query replay expects the official default unsqueeze_dim=1")
+        result = target(query, key, cos, sin, position_ids, unsqueeze_dim)
+        record({tokens: "prefill", 1: "decode"}.get(query.shape[-2]), (query, cos, sin), result[0])
+        return result
+
     with execution_lock(Path.home() / ".kernalagent/gpu-benchmark.lock"):
         model, tokenizer, hashes, _ = load_smol(model_dir, REVISION, layer, "float16", attention="eager" if eager else "sdpa")
         ids, attention_mask = generation_inputs(tokenizer, tokens, padding)
         if eager:
             hook = patch.object(modeling_llama, "eager_attention_forward", tap_eager)
+        elif rope:
+            attention = model.model.layers[layer].self_attn
+            forward = attention.forward
+
+            def tap_layer(*args, **kwargs):
+                with patch.object(modeling_llama, "apply_rotary_pos_emb", tap_rope):
+                    return forward(*args, **kwargs)
+
+            hook = patch.object(attention, "forward", tap_layer)
         else:
             module = model.model.layers[layer].input_layernorm
             if type(module) is not modeling_llama.LlamaRMSNorm:
@@ -128,6 +157,8 @@ def capture_smol_source(model_dir, output, *, operator, layer, tokens, padding):
                 document["workload"] = {**common, "stage": stage, "adapter_equivalence": check}
     spec = {"warmup": 20, "samples": 40, "block_size": 16, "rounds": 3, "rtol": 0.001, "atol": 0.0001,
             "scenarios": [{"name": stage, "capture": captures[stage]} for stage in ("prefill", "decode")]}
+    if rope:
+        spec.update(samples=35, block_size=4)
     settings = validate_inputs(spec, source, entry)
     output.mkdir(parents=True, exist_ok=False)
     save_text(path, source)

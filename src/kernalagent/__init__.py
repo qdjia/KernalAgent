@@ -148,8 +148,9 @@ def main() -> int:
         command.add_argument("--root", type=Path, default=Path("results/w"))
     source_verify = source_commands.add_parser("verify")
     source_verify.add_argument("bundle", type=Path)
-    for operator, tokens in (("rmsnorm", 264), ("eager-attention", 128)):
-        source_capture = source_commands.add_parser(f"capture-{operator}", help=f"capture official {operator} during pinned SmolLM2 generation")
+    source_captures = {"capture-rmsnorm": 264, "capture-eager-attention": 128, "capture-rope-query": 64}
+    for command, tokens in source_captures.items():
+        source_capture = source_commands.add_parser(command, help="capture official operator inputs during pinned SmolLM2 generation")
         source_capture.add_argument("model_dir", type=Path)
         source_capture.add_argument("--output-dir", type=Path, required=True)
         source_capture.add_argument("--layer", type=int, default=6)
@@ -159,6 +160,11 @@ def main() -> int:
     source_evaluate.add_argument("bundle", type=Path)
     source_evaluate.add_argument("--output", type=Path)
     source_evaluate.add_argument("--live-models", action="store_true", help="use the configured APIs instead of scripted decisions")
+    source_batch = source_commands.add_parser("proposal-batch", help="run rules and a single live proposal per frozen source case")
+    source_batch.add_argument("suite", type=Path)
+    source_batch.add_argument("--output-dir", type=Path, required=True)
+    source_batch_summary = source_commands.add_parser("proposal-summary", help="recompute batch results from verified ZIP evidence")
+    source_batch_summary.add_argument("directory", type=Path)
     source_summarize = source_commands.add_parser("summarize", help="compare independent, matching source evidence bundles")
     source_summarize.add_argument("bundles", type=Path, nargs="+")
     source_summarize.add_argument("--output", type=Path)
@@ -282,7 +288,7 @@ def main() -> int:
                     from .source_calibration import profile_timing
 
                     payload = profile_timing(args.bundle, args.output_dir)
-                elif args.optimize_command in ("capture-rmsnorm", "capture-eager-attention"):
+                elif args.optimize_command in source_captures:
                     from .source_capture import capture_smol_source
 
                     payload = capture_smol_source(args.model_dir, args.output_dir, operator=args.optimize_command,
@@ -295,6 +301,11 @@ def main() -> int:
                         from .experiment import save_result
 
                         save_result(args.output, payload)
+                elif args.optimize_command in ("proposal-batch", "proposal-summary"):
+                    from .source_generalization import run_suite, summarize_suite
+
+                    payload = (run_suite(args.suite, args.output_dir) if args.optimize_command == "proposal-batch"
+                               else summarize_suite(args.directory))
                 else:
                     service = Workbench(args.root)
                     if args.optimize_command == "start":

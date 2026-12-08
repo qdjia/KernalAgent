@@ -1,0 +1,125 @@
+{
+  "identity": "decdc8e167628ab3867769a9da175a10bcd469b7572ce610fe038832a1138a7b",
+  "sha256": "3fc94e5c8f32fc3129d532f720e48d23237ace02e8e2825fd6edd920ae5e6524",
+  "result": {
+    "protocol": 1,
+    "model": "Qwen3.5-122B-A10B",
+    "api_config_sha256": "08067daa7c89942f78003674d13f75653610e3c6e5d5bf0ced996e113d6002cc",
+    "cases": [
+      {
+        "id": "gelu_tanh",
+        "family": "activation",
+        "case_type": "optimization_headroom",
+        "entry": "gelu_tanh",
+        "source": "gelu_tanh.py",
+        "inputs": "gelu_tanh.json",
+        "holdouts": [
+          "held_out"
+        ],
+        "goal": "Reduce whole-entry eager CUDA latency while preserving output values, dtype and layout.",
+        "max_candidates": 1,
+        "pair_budget": 18,
+        "pairs_per_candidate": 18,
+        "metric": "max_min_scene_median_speedup",
+        "visible": [
+          "visible"
+        ],
+        "source_sha256": "a069455c9b1a82bed0aaee27a99df7e58458328533c3ce85cb8fa107245e9484",
+        "inputs_sha256": "14e83bcfa769ce63c4c84a7fa22acc0b737a322d70fbe3fbd83263036a4faed8"
+      },
+      {
+        "id": "relu6",
+        "family": "activation",
+        "case_type": "already_fast",
+        "entry": "relu6",
+        "source": "relu6.py",
+        "inputs": "relu6.json",
+        "holdouts": [
+          "held_out"
+        ],
+        "goal": "Reduce whole-entry eager CUDA latency while preserving output values, dtype and layout.",
+        "max_candidates": 1,
+        "pair_budget": 18,
+        "pairs_per_candidate": 18,
+        "metric": "max_min_scene_median_speedup",
+        "visible": [
+          "visible"
+        ],
+        "source_sha256": "66bcf71bc89971fed13cae349930f63f9136c9cb627f60965e1e5c6ac9a1dfbe",
+        "inputs_sha256": "8b927aa4702757a3f5a5d13c05abf94d63c9a57509ed1800421f6c8b03bac227"
+      },
+      {
+        "id": "centered_energy",
+        "family": "reduction",
+        "case_type": "semantic_risk",
+        "entry": "centered_energy",
+        "source": "centered_energy.py",
+        "inputs": "centered_energy.json",
+        "holdouts": [
+          "held_out"
+        ],
+        "goal": "Reduce whole-entry eager CUDA latency while preserving output values, dtype and layout.",
+        "max_candidates": 1,
+        "pair_budget": 18,
+        "pairs_per_candidate": 18,
+        "metric": "max_min_scene_median_speedup",
+        "visible": [
+          "visible"
+        ],
+        "source_sha256": "75ad1a9d0ba23f8cfb38a536bb31015e347bc466678f8feab9d4712e8f5d70e2",
+        "inputs_sha256": "e74a47fd751b93e65d8fd5a64fc15c3ba6a00280f60455c3f1fb70a4a23ebf88"
+      },
+      {
+        "id": "rope_query",
+        "family": "position_encoding",
+        "case_type": "captured_model_inputs",
+        "entry": "rope_query",
+        "source": "rope_query.py",
+        "inputs": "rope_query.json",
+        "holdouts": [
+          "decode"
+        ],
+        "goal": "Reduce whole-entry eager CUDA latency while preserving output values, dtype and layout.",
+        "max_candidates": 1,
+        "pair_budget": 18,
+        "pairs_per_candidate": 18,
+        "metric": "max_min_scene_median_speedup",
+        "visible": [
+          "prefill"
+        ],
+        "source_sha256": "c5f5a741a661de4b2d024a0174f53b4c915aeb0c75894711db0ac0d3b8e04605",
+        "inputs_sha256": "0f4878f069157a8287b4e1bb6dd71066ba51bed790a0af21859681e8387788ee"
+      }
+    ],
+    "run_ids": {
+      "gelu_tanh": {
+        "rules": "2e6d339d8f9248c1a721f7ab3304b62a",
+        "model": "553cd73c3ea24e1586a95046b491d50c",
+        "repeat-1": "e92f6195369a4f53b01b2582e30180b7",
+        "repeat-2": "42c3f8aff4794542a780b873d6e0451e",
+        "repeat-3": "d34df0ef655244c9bbb3a07ed6e005ac"
+      },
+      "relu6": {
+        "rules": "f1f5195b41b0492da9e1415a9714db4c",
+        "model": "feb507db8f25423fb7605a082e67d0ce",
+        "repeat-1": "0611df49782c4140836aa158508011be",
+        "repeat-2": "16458f2fa77b4cf9920a57ec00960b00",
+        "repeat-3": "ce738a9ef10b47128acc6bafea92e534"
+      },
+      "centered_energy": {
+        "rules": "4d8dcdb665cd41f8b855b49a8cecaff3",
+        "model": "d93bacc947044fee95db1c8b93bbc954",
+        "repeat-1": "28ae8c8c630a4ef1955d174c5d573545",
+        "repeat-2": "732693f4d5dc48b7bf2845f145b72922",
+        "repeat-3": "db46a211505049949a26af8b5c013961"
+      },
+      "rope_query": {
+        "rules": "4133b3dea31d4e408f3d5895e7494108",
+        "model": "8fb2add1f4314d6188380f774288499c",
+        "repeat-1": "c3abdfe5394e4e279c5bbb598e4ca19f",
+        "repeat-2": "213a05d9e7644bb68af1e959a66d6d0b",
+        "repeat-3": "b9b0e8ff12b84ad7a767769e5a35c290"
+      }
+    }
+  }
+}

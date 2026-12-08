@@ -63,7 +63,7 @@ def profile_timing(bundle, output):
               "profile_blocks": 1, "warmup_calls": settings["warmup"], "scenarios": {}}
     with execution_lock(Path.home() / ".kernalagent/gpu-benchmark.lock"), torch.no_grad():
         result["runtime"] = sysinfo()
-        cases, _ = materialize_cases(settings, raw)
+        cases, _ = materialize_cases(settings, raw, include_references=False)
         for case, inputs, _ in cases:
             device = next(arg.device for arg in inputs if isinstance(arg, torch.Tensor) and arg.is_cuda)
             stream = torch.cuda.current_stream(device)

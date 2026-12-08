@@ -6,7 +6,7 @@ import re
 import sys
 from ctypes import string_at
 
-from .source_replay import capture_metadata, captured_digests, restore_capture
+from .source_replay import capture_metadata, captured_digests, restore_arguments, restore_capture
 from .source_rules import parse_entry
 
 DTYPES = {"float16", "bfloat16", "float32", "bool"}
@@ -61,11 +61,14 @@ def validate_inputs(raw, source, entry):
     return settings
 
 
-def materialize_cases(settings, raw):
+def materialize_cases(settings, raw, *, include_references=True):
     cases, references = [], {}
     for case, original in zip(settings["scenarios"], raw["scenarios"], strict=True):
         if "capture" in case:
-            args, references[case["name"]] = restore_capture(original["capture"])
+            if include_references:
+                args, references[case["name"]] = restore_capture(original["capture"])
+            else:
+                args = restore_arguments(original["capture"])
             cases.append((case, args, captured_digests(case)))
         else:
             cases.append((case, *inputs_for(case)))

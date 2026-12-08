@@ -253,6 +253,7 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
             baseline, directory / "original.py", source, cases, references=references, settings=inputs_settings))
         if any(case[2] != profile["input_sha256"] for case, profile in zip(cases, profiles, strict=True)):
             raise ValueError("replay input hashes changed")
+        del cases, references
         rewrites = {item.id: item for item in find_rewrites(source, job["entry"])}
         catalog, _ = cached(directory / "selection.json", context, lambda: proposal_catalog(discover_candidates(
             rewrites.values(), profiles, source, job["entry"], inputs_settings["scenarios"]), proposal_plan, limits["max_candidates"]))
@@ -273,6 +274,7 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
             save_text(folder / "patch.diff", git_diff_without_final_newline(source, code, job["filename"]))
             candidate = load_entry(code, saved, job["entry"])
             code_hash = sha256(saved)
+            cases, _ = materialize_cases(inputs_settings, raw_inputs, include_references=False)
             checks, measurements = {}, {}
             for case, inputs, digests in cases:
                 check_id = fingerprint([context, item["id"], code_hash, case["name"], digests])

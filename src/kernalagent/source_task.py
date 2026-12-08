@@ -215,14 +215,14 @@ def source_profiles(baseline, path, source, cases, *, references=None, settings=
 
 
 def check_candidate(baseline, candidate, inputs, settings):
+    expected = checked_call(baseline, inputs)
+    compare_outputs(expected, checked_call(baseline, inputs), 0, 0)
     try:
-        expected = checked_call(baseline, inputs)
-        compare_outputs(expected, checked_call(baseline, inputs), 0, 0)
         actual = checked_call(candidate, inputs)
         compare_outputs(actual, checked_call(candidate, inputs), 0, 0)
         return compare_result(expected, actual, settings)
-    except (AssertionError, RuntimeError, TypeError, ValueError, AttributeError, NameError) as error:
-        return {"passed": False, "reason": str(error)[:400]}
+    except (AssertionError, RuntimeError, TypeError, ValueError, AttributeError, NameError, ZeroDivisionError) as error:
+        return {"passed": False, "reason": f"{type(error).__name__}: {error}"[:400]}
 
 
 def run_source(directory, job, source_path, inputs_path, *, measure=measure_entry):

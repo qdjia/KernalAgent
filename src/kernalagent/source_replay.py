@@ -71,9 +71,13 @@ def captured_digests(case):
     return [fingerprint(spec) for spec in case["args"]]
 
 
-def restore_capture(document, device="cuda"):
-    args = tuple(unpack_tensor(arg["tensor"], device, ranks=RANKS) if "tensor" in arg else arg["scalar"]
+def restore_arguments(document, device="cuda"):
+    return tuple(unpack_tensor(arg["tensor"], device, ranks=RANKS) if "tensor" in arg else arg["scalar"]
                  for arg in document["args"])
+
+
+def restore_capture(document, device="cuda"):
+    args = restore_arguments(document, device)
     output = document["output"]
     reference = (tuple(unpack_tensor(spec, device, ranks=RANKS) for spec in output["tuple"])
                  if "tuple" in output else unpack_tensor(output, device, ranks=RANKS))

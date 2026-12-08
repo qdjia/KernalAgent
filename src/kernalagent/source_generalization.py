@@ -43,8 +43,9 @@ def suite_plan(suite):
     return {"protocol": 1, "model": model["planner_model"], "api_config_sha256": fingerprint(model), "cases": cases}, documents
 
 
-def run_suite(suite, output):
+def run_suite(suite, output, *, strategy="contextual"):
     plan, documents = suite_plan(suite)
+    plan.update(protocol=2, proposal_strategy=strategy)
     sealed, _ = cached(output / "plan.json", fingerprint(plan), lambda: {
         **plan, "run_ids": {item["id"]: {phase: uuid4().hex for phase in ("rules", "model", *REPEATS)}
                             for item in plan["cases"]}})
@@ -73,9 +74,13 @@ def run_suite(suite, output):
 
     by_rules = {item["id"]: run(item, "rules") for item in sealed["cases"]}
     for item in sealed["cases"]:
-        if by_rules[item["id"]]["selection"]["eligible"]:
+        baseline = by_rules[item["id"]]
+        if baseline["selection"]["eligible"]:
+            if baseline["recommended"]:
+                for phase in REPEATS:
+                    run(item, phase)
             continue
-        primary = run(item, "model", model_proposal=True, holdouts=item["holdouts"])
+        primary = run(item, "model", model_proposal=True, holdouts=item["holdouts"], proposal_strategy=strategy)
         if primary["recommended"]:
             with TemporaryDirectory(prefix="ka-g-") as temporary:
                 with ZipFile(output / item["id"] / "model.zip") as archive:
@@ -107,13 +112,28 @@ def summarize_suite(output):
                     raise ValueError(f"suite evidence differs from frozen case: {name}/{phase}")
                 return folder, run
 
+            def calibration_fields(folder, primary, *, model):
+                repeats = [unpack(phase) for phase in REPEATS]
+                calibration = summarize_runs([folder, *(location for location, _ in repeats)])
+                if model and any(run["proposal"]["frozen"]["run_id"] != primary["run_id"] or run["costs"]["models"]["model_calls"]
+                                 for _, run in repeats):
+                    raise ValueError(f"{name}: a repeat did not use the sealed primary proposal")
+                return {"calibration": calibration, "repeat_evidence": [f"{name}/{phase}.zip" for phase in REPEATS],
+                        "repeat_elapsed_ms": [run["elapsed_current_process_ms"] for _, run in repeats],
+                        "repeat_costs": [run["costs"] for _, run in repeats],
+                        "stable_acceleration": all(measured["verdict"] == FASTER
+                                                   for scene in calibration["scenarios"].values() for measured in scene["runs"])}
+
             folder, baseline = unpack("rules")
-            verify_source_evidence(folder)
             row = {"id": name, "family": item["family"], "case_type": item["case_type"],
                    "rule_candidates": baseline["selection"]["eligible"], "rule_result": baseline["stop"],
                    "rule_rejections": baseline["selection"]["rejected"], "runtime": baseline["runtime"],
                    "rule_evidence": f"{name}/rules.zip"}
             rows.append(row)
+            if row["rule_candidates"] and plan["protocol"] >= 2 and baseline["recommended"]:
+                row.update(calibration_fields(folder, baseline, model=False))
+            else:
+                verify_source_evidence(folder)
             if row["rule_candidates"]:
                 continue
             folder, primary = unpack("model")
@@ -122,6 +142,7 @@ def summarize_suite(output):
             audit = choice["audit"]
             if (baseline["runtime"] != primary["runtime"] or primary["proposal"]["frozen"] is not None or
                     primary["proposal"]["holdouts"] != sorted(item["holdouts"]) or
+                    primary["proposal"].get("strategy", "legacy") != plan.get("proposal_strategy", "legacy") or
                     (audit["source"], audit["model"]) != ("real_api", plan["model"])):
                 raise ValueError(f"{name}: API, holdouts or runtime differ from the frozen suite")
             row.update(valid_patch=choice["proposal"] is not None, outcome=trial["outcome"],
@@ -133,22 +154,22 @@ def summarize_suite(output):
                        costs=primary["costs"], elapsed_ms=primary["elapsed_current_process_ms"],
                        model_evidence=f"{name}/model.zip", stable_acceleration=False)
             if primary["recommended"]:
-                repeats = [unpack(phase) for phase in REPEATS]
-                calibration = summarize_runs([folder, *(location for location, _ in repeats)])
-                if any(run["proposal"]["frozen"]["run_id"] != primary["run_id"] or run["costs"]["models"]["model_calls"]
-                       for _, run in repeats):
-                    raise ValueError(f"{name}: a repeat did not use the sealed primary proposal")
-                row.update(calibration=calibration, repeat_evidence=[f"{name}/{phase}.zip" for phase in REPEATS],
-                           repeat_elapsed_ms=[run["elapsed_current_process_ms"] for _, run in repeats],
-                           repeat_costs=[run["costs"] for _, run in repeats],
-                           stable_acceleration=all(measured["verdict"] == FASTER
-                                                   for scene in calibration["scenarios"].values() for measured in scene["runs"]))
+                row.update(calibration_fields(folder, primary, model=True))
             else:
                 verify_source_evidence(folder)
 
-    patched = [row for row in rows if row.get("valid_patch")]
-    return {"model": plan["model"], "rows": rows, "rates": {
-        "valid_patch": {"passed": len(patched), "total": len(rows)},
+    return {"model": plan["model"], "proposal_strategy": plan.get("proposal_strategy", "legacy"),
+            "rows": rows, **suite_metrics(rows)}
+
+
+def suite_metrics(rows):
+    attempted = [row for row in rows if row.get("costs", {}).get("models", {}).get("model_calls")]
+    patched = [row for row in attempted if row["valid_patch"]]
+    return {"counts": {"cases": len(rows), "rule_covered": sum(bool(row["rule_candidates"]) for row in rows),
+                       "model_attempted": len(attempted)}, "rates": {
+        "valid_patch": {"passed": len(patched), "total": len(attempted)},
         "hidden_pass_given_patch": {"passed": sum(all(row["correctness"][label]["passed"] for label in row["holdouts"])
                                                  for row in patched), "total": len(patched)},
-        "stable_acceleration": {"passed": sum(row.get("stable_acceleration", False) for row in rows), "total": len(rows)}}}
+        "stable_acceleration": {"passed": sum(row.get("stable_acceleration", False) for row in rows), "total": len(rows)},
+        "stable_acceleration_given_model": {"passed": sum(row["stable_acceleration"] for row in attempted),
+                                            "total": len(attempted)}}}

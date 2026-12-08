@@ -127,6 +127,8 @@ def main() -> int:
     workbench.add_argument("--port", type=int, default=8501)
     workbench.add_argument("--root", type=Path, default=Path("results/w"), help="directory for workbench runs")
 
+    from .source_proposals import STRATEGIES
+
     optimize = commands.add_parser("optimize", help="profile and optimize a trusted PyTorch source file")
     source_commands = optimize.add_subparsers(dest="optimize_command", required=True)
     source_start = source_commands.add_parser("start")
@@ -141,6 +143,7 @@ def main() -> int:
     proposal_options = source_start.add_mutually_exclusive_group()
     proposal_options.add_argument("--model-proposal", action="store_true", help="request a local PyTorch patch from the configured planner")
     proposal_options.add_argument("--proposal-from", type=Path, help="repeat a winning proposal from an unpacked verified bundle without an API call")
+    source_start.add_argument("--proposal-strategy", choices=STRATEGIES, default="contextual")
     source_start.add_argument("--holdout", action="append", default=[], help="scenario excluded from model prompts; repeat for multiple scenarios")
     source_commands.add_parser("status").add_argument("run_id")
     source_commands.add_parser("resume").add_argument("run_id")
@@ -163,6 +166,7 @@ def main() -> int:
     source_batch = source_commands.add_parser("proposal-batch", help="run rules and a single live proposal per frozen source case")
     source_batch.add_argument("suite", type=Path)
     source_batch.add_argument("--output-dir", type=Path, required=True)
+    source_batch.add_argument("--proposal-strategy", choices=STRATEGIES, default="contextual")
     source_batch_summary = source_commands.add_parser("proposal-summary", help="recompute batch results from verified ZIP evidence")
     source_batch_summary.add_argument("directory", type=Path)
     source_summarize = source_commands.add_parser("summarize", help="compare independent, matching source evidence bundles")
@@ -304,7 +308,7 @@ def main() -> int:
                 elif args.optimize_command in ("proposal-batch", "proposal-summary"):
                     from .source_generalization import run_suite, summarize_suite
 
-                    payload = (run_suite(args.suite, args.output_dir) if args.optimize_command == "proposal-batch"
+                    payload = (run_suite(args.suite, args.output_dir, strategy=args.proposal_strategy) if args.optimize_command == "proposal-batch"
                                else summarize_suite(args.directory))
                 else:
                     service = Workbench(args.root)
@@ -313,7 +317,7 @@ def main() -> int:
                         service.submit_source(run_id, args.source.name, args.source.read_bytes().decode("utf-8-sig"),
                                               args.inputs.read_bytes().decode("utf-8-sig"), args.entry, args.goal, args.mode,
                                               max_candidates=args.max_candidates, pair_budget=args.pair_budget, model_proposal=args.model_proposal,
-                                              holdouts=args.holdout, proposal_from=args.proposal_from)
+                                              holdouts=args.holdout, proposal_from=args.proposal_from, proposal_strategy=args.proposal_strategy)
                     else:
                         run_id = args.run_id
                         if service.read_job(run_id).get("kind") != "source":

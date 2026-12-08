@@ -3,3 +3,4 @@ portfolio/live/** -text
 portfolio/frozen/** -text
 portfolio/attention/** -text
 examples/source-generalization/* text eol=lf
+examples/source-proposal-quality/* text eol=lf

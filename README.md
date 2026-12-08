@@ -8,6 +8,8 @@ KernalAgent 在 Windows 上运行 GPU 推理算子的可复现实验。它支持
 
 四个新算子的单次提案评测覆盖激活、归约和位置编码。RTX 4060 实测有效补丁 2/4，隐藏输入通过 1/2，稳定加速 0/4。批量运行与离线复算共用既有源码任务和证据核验入口。[评测集、逐算子结果与复跑命令](portfolio/source-generalization/README.md)
 
+后续三例同预算对照中，上下文版的首轮有效补丁仍为 2/3，隐藏输入通过率从 1/2 提高到 2/2，两版的稳定加速均为 0/3。通过 `--proposal-strategy legacy` 可复跑原策略。[两组原始证据、成本与复跑命令](portfolio/source-proposal-quality/README.md)
+
 同一个入口有多处可改写时，KernalAgent 在候选与配对预算内逐个验证，每次从同一份原始源码生成一处改写。两处 Softmax 的实测演示、候选对照、模型成本、可应用补丁与恢复记录见作品集。[多候选实测与复跑](portfolio/source-search/README.md)
 
 来源也可以是一次真实推理。**优化源码 → SmolLM2 RMSNorm 实测输入** 会恢复同一层的 Prefill 和单 token Decode 张量，并在计时前核对官方参考输出。作品集包含无需模型权重即可回放的数据、源码和实测结果。[官方 Llama RMSNorm 采集、回放与核验](portfolio/source-rmsnorm/README.md)

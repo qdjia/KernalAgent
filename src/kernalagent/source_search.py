@@ -221,6 +221,7 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
     inputs_settings = validate_inputs(raw_inputs, source, job["entry"])
     limits = search_limits(inputs_settings, job["max_candidates"], job["budget"])
     proposal_plan = job.get("proposal")
+    proposal_strategy = proposal_plan.get("strategy", "legacy") if proposal_plan else "legacy"
     if not torch.cuda.is_available():
         raise ValueError("CUDA is required for source measurement")
     with execution_lock(directory / "optimization.lock"), execution_lock(Path.home() / ".kernalagent/gpu-benchmark.lock"), torch.no_grad():
@@ -267,7 +268,7 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
         def attempt(folder, item, update):
             if proposal_plan and item["proposal"] is None:
                 return rejected_trial(item["id"], folder.relative_to(directory).as_posix())
-            code = (apply_proposal(source, job["entry"], item["proposal"], facts) if proposal_plan else
+            code = (apply_proposal(source, job["entry"], item["proposal"], facts, strategy=proposal_strategy) if proposal_plan else
                     rewrite_source(source, job["entry"], rewrites[item["id"]]))
             saved = folder / "candidate.py"
             save_text(saved, code)
@@ -379,8 +380,8 @@ def write_search_report(directory, summary):
 def verify_search(bundle, summary, names):
     def sealed(name, identity=None):
         record = load_object(bundle / name)
-        if (record["sha256"] != fingerprint(record["result"]) or
-                (identity is not None and identity != record["identity"])):
+        digest = fingerprint(record["result"])
+        if record["sha256"] != digest or record["identity"] != (digest if identity is None else identity):
             raise ValueError(f"search checkpoint identity differs: {name}")
         return record["result"]
 
@@ -394,7 +395,6 @@ def verify_search(bundle, summary, names):
 
     plan = sealed("plan.json")
     context = fingerprint(plan)
-    sealed("plan.json", context)
     if any(plan[key] != summary[key] for key in ("source_sha256", "inputs_sha256", "entry", "runtime", "limits")):
         raise ValueError("source search plan differs from summary")
     proposal_plan = plan.get("proposal")
@@ -455,7 +455,7 @@ def verify_search(bundle, summary, names):
                 checked.append(candidate)
                 remaining.remove(candidate)
                 continue
-            code = apply_proposal(syntax, summary["entry"], sealed_proposal, facts)
+            code = apply_proposal(syntax, summary["entry"], sealed_proposal, facts, strategy=proposal_plan.get("strategy", "legacy"))
             diff = git_diff_without_final_newline(syntax, code, proposal_plan["filename"])
             if (bundle / folder / "patch.diff").read_bytes().decode("utf-8") != diff:
                 raise ValueError(f"diff differs from sealed proposal: {folder}")

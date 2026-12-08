@@ -136,7 +136,7 @@ class Workbench:
             return self._launch(folder, job, "start")
 
     def submit_source(self, run_id, filename, source, inputs, entry, goal, mode, *, max_candidates=2, pair_budget=None,
-                      model_proposal=False, holdouts=(), proposal_from=None):
+                      model_proposal=False, holdouts=(), proposal_from=None, proposal_strategy="contextual"):
         import json
 
         from .source_runtime import validate_inputs
@@ -170,6 +170,7 @@ class Workbench:
                     raise ValueError("replay requires a verified winning proposal with the same source, entry and inputs")
                 choice = next(choice for choice in previous["choices"] if choice["candidate_id"] == previous["selected"])
                 holdouts = previous["proposal"]["holdouts"]
+                proposal_strategy = previous["proposal"].get("strategy", "legacy")
                 frozen = previous["proposal"]["frozen"]
                 if not frozen:
                     profiles = load_object(proposal_from / "profile.json")["result"]
@@ -182,7 +183,8 @@ class Workbench:
                 raise ValueError("model proposals require a named holdout and at least one visible scenario")
             if max_candidates not in (1, 2):
                 raise ValueError("model proposal mode allows one initial proposal and at most one revision")
-            proposal = {"holdouts": sorted(set(holdouts)), "frozen": frozen, "filename": filename}
+            proposal = {"holdouts": sorted(set(holdouts)), "frozen": frozen, "filename": filename,
+                        "strategy": proposal_strategy}
         limits = search_limits(parsed, max_candidates, pair_budget)
         with execution_lock(folder / "dispatch.lock"):
             if (folder / "job.json").exists():

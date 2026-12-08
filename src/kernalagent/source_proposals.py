@@ -1,7 +1,8 @@
 """Sealed, local PyTorch edits proposed from visible profiling evidence."""
 
 import ast
-from textwrap import indent
+from collections import Counter
+from textwrap import dedent, indent
 
 from .source_rules import parse_entry
 from .source_task import audit_call
@@ -10,6 +11,7 @@ TORCH_OPS = ("abs", "add", "addcmul", "clamp", "exp", "gelu", "maximum", "minimu
              "silu", "softmax", "sqrt", "square", "sub", "tanh", "where")
 METHODS = ("abs", "clamp", "contiguous", "exp", "float", "mean", "reshape", "sigmoid", "square", "sum", "tanh", "to")
 TORCH_CALLS = {f"torch{ns}.{op}" for ns in ("", ".nn.functional") for op in TORCH_OPS}
+STRATEGIES = ("legacy", "contextual")
 EXPRESSIONS = (ast.Expression, ast.Name, ast.Load, ast.Constant, ast.Call, ast.Attribute, ast.keyword, ast.Tuple, ast.List,
                ast.BinOp, ast.UnaryOp, ast.Add, ast.Sub, ast.Mult, ast.Div, ast.Pow, ast.UAdd, ast.USub)
 
@@ -22,7 +24,80 @@ def attribute_path(node):
     return ""
 
 
-def apply_proposal(source, entry, proposal, facts):
+def local_names(function):
+    return {arg.arg for arg in (*function.args.posonlyargs, *function.args.args)}
+
+
+def assigned_names(statements):
+    return {stmt.targets[0].id for stmt in statements if isinstance(stmt, ast.Assign)
+            and len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name)}
+
+
+def tensor_body(statements, names, retained=(), *, protected=(), helper=False):
+    calls_left = Counter(map(ast.dump, retained))
+    extra_nodes = (ast.Subscript, ast.Slice, ast.FloorDiv) if helper else ()
+    ops = TORCH_CALLS | {"torch.cat"} if helper else TORCH_CALLS
+    for index, stmt in enumerate(statements):
+        if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name):
+            target = stmt.targets[0].id
+            if target == "torch" or target.startswith("_") or target in protected:
+                raise ValueError(f"unsupported assignment target: {target}")
+        elif isinstance(stmt, ast.Return) and index == len(statements) - 1 and stmt.value is not None:
+            target = None
+        else:
+            raise ValueError("replacement allows only local assignments and a final return")
+        nodes = tuple(ast.walk(stmt.value))
+        attributes = {id(node.func) for node in nodes if isinstance(node, ast.Call)}
+        attributes.update(id(node.value) for node in nodes if isinstance(node, ast.Attribute)
+                          and attribute_path(node.value) in ("torch.nn", "torch.nn.functional"))
+        kept = set()
+        for node in nodes:
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+                key = ast.dump(node)
+                if calls_left[key]:
+                    calls_left[key] -= 1
+                    kept.add(id(node.func))
+        for node in nodes:
+            if (not isinstance(node, EXPRESSIONS + extra_nodes) or
+                    (isinstance(node, ast.Name) and node.id not in names and id(node) not in kept)):
+                raise ValueError(f"unsupported expression or non-local name: {ast.unparse(node)}")
+            if isinstance(node, ast.Call):
+                path = attribute_path(node.func)
+                if path not in ops and id(node.func) not in kept and not (
+                        isinstance(node.func, ast.Attribute) and node.func.attr in METHODS
+                        and isinstance(node.func.value, (ast.Name, ast.Call, ast.BinOp))
+                        and attribute_path(node.func.value) != "torch"):
+                    raise ValueError(f"unsupported call: {path}")
+            if isinstance(node, ast.Attribute) and id(node) not in attributes and node.attr not in ("shape", "dtype"):
+                raise ValueError(f"unsupported tensor attribute: {node.attr}")
+        if target:
+            names.add(target)
+
+
+def retained_helpers(tree, function):
+    rebound = local_names(function) | assigned_names(function.body) | assigned_names(tree.body)
+    direct = [node for stmt in function.body if isinstance(stmt, (ast.Assign, ast.Return))
+              for node in ast.walk(stmt) if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)]
+    helpers = {}
+    for definition in tree.body:
+        if not isinstance(definition, ast.FunctionDef) or definition.name in rebound or definition is function:
+            continue
+        calls = [call for call in direct if call.func.id == definition.name]
+        args = definition.args
+        if not calls or definition.decorator_list or args.vararg or args.kwarg or args.kwonlyargs or args.defaults:
+            continue
+        body = definition.body[1:] if ast.get_docstring(definition) is not None else definition.body
+        if not body or not isinstance(body[-1], ast.Return):
+            continue
+        try:
+            tensor_body(body, local_names(definition) | {"torch"}, helper=True)
+        except ValueError:
+            continue
+        helpers[definition.name] = (definition, calls)
+    return helpers
+
+
+def apply_proposal(source, entry, proposal, facts, *, strategy="contextual"):
     if not isinstance(proposal, dict) or proposal.keys() != {"start_line", "end_line", "replacement", "hypothesis", "fact_ids"}:
         raise ValueError("expected start_line, end_line, replacement, hypothesis, fact_ids")
     start, end, text = (proposal[key] for key in ("start_line", "end_line", "replacement"))
@@ -39,6 +114,8 @@ def apply_proposal(source, entry, proposal, facts):
     lines = source.splitlines(keepends=True)
     if not touched or touched[0].lineno != start or touched[-1].end_lineno != end or lines[start - 1][:touched[0].col_offset].strip():
         raise ValueError("change complete statements directly inside the entry function")
+    if strategy == "contextual":
+        text = dedent(text)
     try:
         replacement = ast.parse(text).body
     except SyntaxError as error:
@@ -47,39 +124,13 @@ def apply_proposal(source, entry, proposal, facts):
         raise ValueError("replacement must preserve the return boundary")
 
     # Permit straight-line tensor calculations over local inputs, without arbitrary Python execution.
-    locals_ = {arg.arg for arg in (*fn.args.posonlyargs, *fn.args.args)}
-    locals_.update(stmt.targets[0].id for stmt in fn.body if stmt.end_lineno < start and isinstance(stmt, ast.Assign)
-                   and len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name))
+    locals_ = local_names(fn) | assigned_names(stmt for stmt in fn.body if stmt.end_lineno < start)
     if any(isinstance(stmt, ast.Import) and any(alias.name == "torch" and alias.asname in (None, "torch") for alias in stmt.names)
            for stmt in tree.body) and "torch" not in locals_:
         locals_.add("torch")
-    for index, stmt in enumerate(replacement):
-        if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name):
-            target = stmt.targets[0].id
-            if target == "torch" or target.startswith("_"):
-                raise ValueError(f"unsupported assignment target: {target}")
-        elif isinstance(stmt, ast.Return) and index == len(replacement) - 1 and stmt.value is not None:
-            target = None
-        else:
-            raise ValueError("replacement allows only local assignments and a final return")
-        nodes = tuple(ast.walk(stmt.value))
-        call_attributes = {id(node.func) for node in nodes if isinstance(node, ast.Call)}
-        namespace_attributes = {id(node.value) for node in nodes if isinstance(node, ast.Attribute)
-                                and attribute_path(node.value) in ("torch.nn", "torch.nn.functional")}
-        attributes = call_attributes | namespace_attributes
-        for node in nodes:
-            if not isinstance(node, EXPRESSIONS) or (isinstance(node, ast.Name) and node.id not in locals_):
-                raise ValueError(f"unsupported expression or non-local name: {ast.unparse(node)}")
-            if isinstance(node, ast.Call):
-                path = attribute_path(node.func)
-                if path not in TORCH_CALLS and not (isinstance(node.func, ast.Attribute) and node.func.attr in METHODS
-                                        and isinstance(node.func.value, (ast.Name, ast.Call, ast.BinOp))
-                                        and attribute_path(node.func.value) != "torch"):
-                    raise ValueError(f"unsupported call: {path}")
-            if isinstance(node, ast.Attribute) and id(node) not in attributes and node.attr not in ("shape", "dtype"):
-                raise ValueError(f"unsupported tensor attribute: {node.attr}")
-        if target:
-            locals_.add(target)
+    helpers = retained_helpers(tree, fn) if strategy == "contextual" else {}
+    retained = [call for _, calls in helpers.values() for call in calls if start <= call.lineno <= end]
+    tensor_body(replacement, locals_, retained, protected=helpers)
     prefix = lines[start - 1][:touched[0].col_offset]
     code = "".join(lines[:start - 1]) + indent(text.rstrip(), prefix) + "\n" + "".join(lines[end:])
     try:
@@ -101,10 +152,11 @@ def visible_evidence(profiles, inputs, holdouts, frozen=None):
 
 def propose(source, entry, goal, previous, choices, slot, plan, facts, layouts, journal, model, turn, backend):
     frozen = plan["frozen"]
+    strategy = plan.get("strategy", "legacy")
     action = {"candidate_id": slot, "reason": "sealed_proposal_replay" if frozen else "model_proposal",
               "changed_order": False, "audit": None, "proposal": frozen["proposal"] if frozen else None}
     if frozen:
-        apply_proposal(source, entry, action["proposal"], facts)
+        apply_proposal(source, entry, action["proposal"], facts, strategy=strategy)
         return action
     feedback = []
     for trial, choice in zip(previous, choices, strict=True):
@@ -115,8 +167,8 @@ def propose(source, entry, goal, previous, choices, slot, plan, facts, layouts, 
                          "correctness": visible, "performance": perf})
 
     def validate(value):
-        code = apply_proposal(source, entry, value, facts)
-        if any(row["proposal"] and apply_proposal(source, entry, row["proposal"], facts) == code for row in feedback):
+        code = apply_proposal(source, entry, value, facts, strategy=strategy)
+        if any(row["proposal"] and apply_proposal(source, entry, row["proposal"], facts, strategy=strategy) == code for row in feedback):
             raise ValueError("revision repeated the previous proposal")
         return value
 
@@ -134,6 +186,22 @@ def propose(source, entry, goal, previous, choices, slot, plan, facts, layouts, 
                "primitive_contracts": {"torch.addcmul(a,b,c)": "a + b*c", "torch.nn.functional.silu(x)": "x*sigmoid(x)",
                                        "torch.rsqrt(x)": "1/sqrt(x)", "torch.square(x)": "x*x"},
                "previous_attempts": feedback}
+    if strategy == "contextual":
+        tree, function = parse_entry(source, entry)
+        payload["parameter_order"] = [arg.arg for arg in (*function.args.posonlyargs, *function.args.args)]
+        values = local_names(function) | assigned_names(function.body)
+        payload["entry_flow"] = [{"lines": [stmt.lineno, stmt.end_lineno], "defines": sorted(assigned_names((stmt,))),
+                                  "reads": sorted({node.id for node in ast.walk(stmt)
+                                                   if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load)} & values)}
+                                 for stmt in function.body]
+        payload["retained_helpers"] = [{"definition_lines": [definition.lineno, definition.end_lineno],
+                                        "existing_calls": [{"line": call.lineno, "expression": ast.unparse(call)} for call in calls]}
+                                       for definition, calls in retained_helpers(tree, function).values()]
+        prompt += (" Follow entry_flow and source_lines to track each value across the changed range, including values read later. "
+                   "Preserve the operands and axes of reductions, dtype conversions, broadcast dimensions, and output layout. "
+                   "In hypothesis briefly name the preserved computation relationship and how the patch saves work. "
+                   "You may keep an existing helper call exactly as listed in retained_helpers when its line is in the changed range. "
+                   "Leave the helper definition untouched.")
     action["audit"] = audit_call(journal, turn, "planner", model, prompt, payload, validate, backend=backend)
     action["proposal"] = action["audit"].get("output")
     return action

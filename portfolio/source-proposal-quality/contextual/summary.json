@@ -1,0 +1,328 @@
+{
+  "model": "Qwen3.5-122B-A10B",
+  "proposal_strategy": "contextual",
+  "rows": [
+    {
+      "id": "squareplus",
+      "family": "activation",
+      "case_type": "synthetic",
+      "rule_candidates": [],
+      "rule_result": "no_eligible_candidate",
+      "rule_rejections": [],
+      "runtime": {
+        "device": "NVIDIA GeForce RTX 4060 Laptop GPU",
+        "torch": "2.11.0+cu128",
+        "cuda": "12.8",
+        "driver": "617.71",
+        "matmul_precision": "highest"
+      },
+      "rule_evidence": "squareplus/rules.zip",
+      "valid_patch": true,
+      "outcome": "within_noise",
+      "rejection": null,
+      "correctness": {
+        "visible": {
+          "passed": true,
+          "max_abs_error": 0.0,
+          "rtol": 0.001,
+          "atol": 0.0001
+        },
+        "held_out": {
+          "passed": true,
+          "max_abs_error": 0.0,
+          "rtol": 0.001,
+          "atol": 0.0001
+        }
+      },
+      "visible": [
+        "visible"
+      ],
+      "holdouts": [
+        "held_out"
+      ],
+      "measurements": {
+        "visible": {
+          "baseline_ms": 0.23848000168800354,
+          "candidate_ms": 0.24359199404716492,
+          "threshold_ms": 0.01563200354576111,
+          "speedup": 0.979789404998246,
+          "deltas_ms": [
+            -0.005111992359161377,
+            -0.0031199902296066284,
+            -0.0049439966678619385
+          ],
+          "verdict": "当前数据不足以确认收益"
+        },
+        "held_out": {
+          "baseline_ms": 0.12291999906301498,
+          "candidate_ms": 0.14075200259685516,
+          "threshold_ms": 0.1868319883942604,
+          "speedup": 0.9683097464830289,
+          "deltas_ms": [
+            -0.005415990948677063,
+            -0.01783200353384018,
+            -0.001232001930475235
+          ],
+          "verdict": "当前数据不足以确认收益"
+        }
+      },
+      "costs": {
+        "candidate_attempts": 1,
+        "gpu_pairs": 18,
+        "gpu_wall_ms": 1275.2322999986063,
+        "models": {
+          "model_calls": 1,
+          "model_ms": 9947.9573000026,
+          "fallbacks": {},
+          "tokens": {
+            "completion_tokens": 133,
+            "prompt_tokens": 1039,
+            "total_tokens": 1172
+          },
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "planner": {
+          "model_calls": 1,
+          "model_ms": 9947.9573000026,
+          "fallbacks": {},
+          "tokens": {
+            "completion_tokens": 133,
+            "prompt_tokens": 1039,
+            "total_tokens": 1172
+          },
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "reviewer": {
+          "model_calls": 0,
+          "model_ms": 0,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        }
+      },
+      "elapsed_ms": 13739.625899997918,
+      "model_evidence": "squareplus/model.zip",
+      "stable_acceleration": false
+    },
+    {
+      "id": "l1_distance",
+      "family": "reduction",
+      "case_type": "synthetic",
+      "rule_candidates": [],
+      "rule_result": "no_eligible_candidate",
+      "rule_rejections": [],
+      "runtime": {
+        "device": "NVIDIA GeForce RTX 4060 Laptop GPU",
+        "torch": "2.11.0+cu128",
+        "cuda": "12.8",
+        "driver": "617.71",
+        "matmul_precision": "highest"
+      },
+      "rule_evidence": "l1_distance/rules.zip",
+      "valid_patch": true,
+      "outcome": "within_noise",
+      "rejection": null,
+      "correctness": {
+        "visible": {
+          "passed": true,
+          "max_abs_error": 0.0,
+          "rtol": 0.001,
+          "atol": 0.0001
+        },
+        "held_out": {
+          "passed": true,
+          "max_abs_error": 0.0,
+          "rtol": 0.001,
+          "atol": 0.0001
+        }
+      },
+      "visible": [
+        "visible"
+      ],
+      "holdouts": [
+        "held_out"
+      ],
+      "measurements": {
+        "visible": {
+          "baseline_ms": 0.2776719927787781,
+          "candidate_ms": 0.20898400247097015,
+          "threshold_ms": 0.027135998010635376,
+          "speedup": 1.3416699006757218,
+          "deltas_ms": [
+            0.06746400892734528,
+            0.07234399020671844,
+            0.07071200013160706
+          ],
+          "verdict": "候选更快"
+        },
+        "held_out": {
+          "baseline_ms": 0.050064001232385635,
+          "candidate_ms": 0.033904001116752625,
+          "threshold_ms": 0.14345598965883255,
+          "speedup": 1.476639912203402,
+          "deltas_ms": [
+            0.02147199586033821,
+            0.0028319992125034332,
+            0.01616000011563301
+          ],
+          "verdict": "当前数据不足以确认收益"
+        }
+      },
+      "costs": {
+        "candidate_attempts": 1,
+        "gpu_pairs": 18,
+        "gpu_wall_ms": 1030.9395999975095,
+        "models": {
+          "model_calls": 1,
+          "model_ms": 3359.0535999974236,
+          "fallbacks": {},
+          "tokens": {
+            "completion_tokens": 115,
+            "prompt_tokens": 979,
+            "total_tokens": 1094
+          },
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "planner": {
+          "model_calls": 1,
+          "model_ms": 3359.0535999974236,
+          "fallbacks": {},
+          "tokens": {
+            "completion_tokens": 115,
+            "prompt_tokens": 979,
+            "total_tokens": 1094
+          },
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "reviewer": {
+          "model_calls": 0,
+          "model_ms": 0,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        }
+      },
+      "elapsed_ms": 6941.40089999928,
+      "model_evidence": "l1_distance/model.zip",
+      "stable_acceleration": false
+    },
+    {
+      "id": "logit_softcap",
+      "family": "logit_postprocessing",
+      "case_type": "captured_model_inputs",
+      "rule_candidates": [],
+      "rule_result": "no_eligible_candidate",
+      "rule_rejections": [],
+      "runtime": {
+        "device": "NVIDIA GeForce RTX 4060 Laptop GPU",
+        "torch": "2.11.0+cu128",
+        "cuda": "12.8",
+        "driver": "617.71",
+        "matmul_precision": "highest"
+      },
+      "rule_evidence": "logit_softcap/rules.zip",
+      "valid_patch": false,
+      "outcome": "proposal_rejected",
+      "rejection": "unsupported call: torch.div",
+      "correctness": {},
+      "visible": [
+        "prefill"
+      ],
+      "holdouts": [
+        "decode"
+      ],
+      "measurements": {},
+      "costs": {
+        "candidate_attempts": 1,
+        "gpu_pairs": 0,
+        "gpu_wall_ms": 0,
+        "models": {
+          "model_calls": 1,
+          "model_ms": 4264.841299998807,
+          "fallbacks": {
+            "invalid_output": 1
+          },
+          "tokens": {
+            "completion_tokens": 127,
+            "prompt_tokens": 955,
+            "total_tokens": 1082
+          },
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "planner": {
+          "model_calls": 1,
+          "model_ms": 4264.841299998807,
+          "fallbacks": {
+            "invalid_output": 1
+          },
+          "tokens": {
+            "completion_tokens": 127,
+            "prompt_tokens": 955,
+            "total_tokens": 1082
+          },
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "reviewer": {
+          "model_calls": 0,
+          "model_ms": 0,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        }
+      },
+      "elapsed_ms": 6273.279100001673,
+      "model_evidence": "logit_softcap/model.zip",
+      "stable_acceleration": false
+    }
+  ],
+  "counts": {
+    "cases": 3,
+    "rule_covered": 0,
+    "model_attempted": 3
+  },
+  "rates": {
+    "valid_patch": {
+      "passed": 2,
+      "total": 3
+    },
+    "hidden_pass_given_patch": {
+      "passed": 2,
+      "total": 2
+    },
+    "stable_acceleration": {
+      "passed": 0,
+      "total": 3
+    },
+    "stable_acceleration_given_model": {
+      "passed": 0,
+      "total": 3
+    }
+  }
+}

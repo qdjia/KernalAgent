@@ -3,6 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
+from zipfile import ZipFile
 
 from kernalagent.attention_input import pack_tensor
 from kernalagent.decision import CallJournal
@@ -23,9 +24,81 @@ SOURCE = "import torch\n\ndef entry(x, up):\n    gate = x * torch.sigmoid(x)\n  
 FACT = {"id": "shown/op-1", "line": 4, "cuda_us": 10}
 PATCH = {"start_line": 4, "end_line": 5, "replacement": "return torch.nn.functional.silu(x) * up",
          "hypothesis": "Remove a temporary tensor.", "fact_ids": [FACT["id"]]}
+ARCHIVE = Path(__file__).resolve().parents[1] / "portfolio" / "source-generalization"
+
+
+def archived_proposal(name):
+    folder = ARCHIVE / name
+    proposal, = json.loads((folder / "api.json").read_bytes())["calls"]
+    with ZipFile(folder / "model.zip") as archive:
+        summary = json.loads(archive.read("summary.json"))
+        profiles = json.loads(archive.read("profile.json"))["result"]
+        facts, _ = visible_evidence(profiles, summary["inputs"], summary["proposal"]["holdouts"])
+        return json.loads(proposal["raw_reply"]), archive.read("original.py").decode(), facts
 
 
 class ProposalTests(unittest.TestCase):
+    def test_archived_indentation_and_helper_boundary(self):
+        reply, source, facts = archived_proposal("gelu_tanh")
+        with self.assertRaisesRegex(ValueError, "unexpected indent"):
+            apply_proposal(source, "gelu_tanh", reply, facts, strategy="legacy")
+        with self.assertRaisesRegex(ValueError, "unsupported call: math.sqrt"):
+            apply_proposal(source, "gelu_tanh", reply, facts)
+        valid = dict(reply, replacement="    return (\n        torch.nn.functional.gelu(x, approximate='tanh')\n    )")
+        code = apply_proposal(source, "gelu_tanh", valid, facts)
+        self.assertIn("\n        torch.nn.functional.gelu", code)
+        with self.assertRaisesRegex(ValueError, "replacement syntax"):
+            apply_proposal(source, "gelu_tanh", dict(valid, replacement="    return ("), facts)
+        reply, source, facts = archived_proposal("rope_query")
+        with self.assertRaisesRegex(ValueError, "rotate_half"):
+            apply_proposal(source, "rope_query", reply, facts, strategy="legacy")
+        code = apply_proposal(source, "rope_query", reply, facts)
+        self.assertEqual(code.split("def rope_query")[0], source.split("def rope_query")[0])
+        for text in ("rotated = rotate_half(cos)\nreturn rotated",
+                     "rotated = rotate_half(q)\nreturn rotate_half(q)"):
+            with self.assertRaisesRegex(ValueError, "rotate_half"):
+                apply_proposal(source, "rope_query", dict(reply, replacement=text), facts)
+
+    @unittest.skipUnless(torch is not None and torch.cuda.is_available(), "CUDA required")
+    def test_archived_semantic_errors_use_no_cuda_pairs(self):
+        for name in ("centered_energy", "rope_query"):
+            reply, source, _ = archived_proposal(name)
+            messages = []
+
+            class Backend:
+                source = "scripted"
+
+                def complete(self, role, settings, prompt, payload):
+                    messages.append(payload)
+                    cites = [row["id"] for row in payload["hotspots"] if reply["start_line"] <= row["line"] <= reply["end_line"]]
+                    return ModelReply(json.dumps(dict(reply, fact_ids=cites)), {})
+
+            with self.subTest(entry=name), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                bundle = ARCHIVE / name / "model.zip"
+                with ZipFile(bundle) as archive:
+                    spec = root / "inputs.json"
+                    spec.write_bytes(archive.read("input-spec.json"))
+                    old = json.loads(archive.read("summary.json"))
+                path = root / "entry.py"
+                path.write_bytes(source.encode())
+                job = {"run_id": "archived", "entry": name, "mode": "planner", "goal": "keep semantics",
+                       "source_sha256": sha256(path), "inputs_sha256": sha256(spec), "filename": path.name,
+                       "max_candidates": 1, "budget": 18, "proposal": {**old["proposal"], "filename": path.name,
+                                                                       "strategy": "contextual"}}
+                measure = Mock()
+                run_source_search(root / "run", job, path, spec, measure=measure, backend=Backend())
+                summary = json.loads((root / "run" / "summary.json").read_bytes())
+                trial, = summary["attempts"]
+                self.assertEqual(trial["outcome"], "correctness_failed")
+                self.assertFalse(trial["correctness"][old["proposal"]["holdouts"][0]]["passed"])
+                self.assertEqual(summary["remaining_budget"], 18)
+                measure.assert_not_called()
+                payload, = messages
+                self.assertEqual(set(payload["input_layouts"]) & set(old["proposal"]["holdouts"]), set())
+                self.assertTrue(payload["entry_flow"])
+                self.assertEqual(bool(payload["retained_helpers"]), name == "rope_query")
+
     @unittest.skipIf(torch is None, "PyTorch required")
     def test_baseline_execution_error_remains_a_task_error(self):
         def baseline():
@@ -57,7 +130,7 @@ class ProposalTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            plan = {"holdouts": ["hidden"], "frozen": None}
+            plan = {"holdouts": ["hidden"], "frozen": None, "strategy": "contextual"}
             spec = {"scenarios": [{"name": "shown", "args": [{"shape": [32]}]},
                                   {"name": "hidden", "args": [{"shape": [86753]}]}]}
             profiles = [{"name": "shown", "rows": [FACT]}, {"name": "hidden", "rows": [{**FACT, "id": "hidden/op-1"}]}]
@@ -112,7 +185,7 @@ class ProposalTests(unittest.TestCase):
                 job = {"run_id": "revision", "entry": "entry", "source_sha256": sha256(source),
                        "inputs_sha256": sha256(spec), "mode": "rules", "goal": "fuse residual update",
                        "filename": "source.py", "max_candidates": 2, "budget": 12,
-                       "proposal": {"holdouts": ["hidden"], "frozen": None, "filename": "source.py"}}
+                       "proposal": {"holdouts": ["hidden"], "frozen": None, "filename": "source.py", "strategy": "contextual"}}
                 calls, failed, checked = [], [], {}
                 measurement_calls = 0
 

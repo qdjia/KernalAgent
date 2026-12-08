@@ -1,0 +1,7 @@
+{
+  "cases": [
+    {"id": "squareplus", "family": "activation", "case_type": "synthetic", "entry": "squareplus", "source": "squareplus.py", "inputs": "squareplus.json", "holdouts": ["held_out"], "goal": "Reduce entire eager CUDA entry latency while preserving output values, dtype and layout."},
+    {"id": "l1_distance", "family": "reduction", "case_type": "synthetic", "entry": "l1_distance", "source": "l1_distance.py", "inputs": "l1_distance.json", "holdouts": ["held_out"], "goal": "Reduce entire eager CUDA entry latency while preserving output values, dtype and layout."},
+    {"id": "logit_softcap", "family": "logit_postprocessing", "case_type": "captured_model_inputs", "entry": "logit_softcap", "source": "logit_softcap.py", "inputs": "logit_softcap.json", "holdouts": ["decode"], "goal": "Reduce entire eager CUDA entry latency while preserving output values, dtype and layout."}
+  ]
+}

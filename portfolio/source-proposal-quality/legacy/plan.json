@@ -1,0 +1,98 @@
+{
+  "identity": "5ddd202beaa7d57b6326f2a5cf46de92543a7291f6818413d345911b4a985ca3",
+  "sha256": "9becc4606862331e92cef2c72bfa30485ce92f663325b0616d57d9b8f0874fd8",
+  "result": {
+    "protocol": 2,
+    "model": "Qwen3.5-122B-A10B",
+    "api_config_sha256": "08067daa7c89942f78003674d13f75653610e3c6e5d5bf0ced996e113d6002cc",
+    "cases": [
+      {
+        "id": "squareplus",
+        "family": "activation",
+        "case_type": "synthetic",
+        "entry": "squareplus",
+        "source": "squareplus.py",
+        "inputs": "squareplus.json",
+        "holdouts": [
+          "held_out"
+        ],
+        "goal": "Reduce entire eager CUDA entry latency while preserving output values, dtype and layout.",
+        "max_candidates": 1,
+        "pair_budget": 18,
+        "pairs_per_candidate": 18,
+        "metric": "max_min_scene_median_speedup",
+        "visible": [
+          "visible"
+        ],
+        "source_sha256": "aeb8824ecebb19a2efe173ebb1a88a3883bc4e486e2af96aca05b27522523c4f",
+        "inputs_sha256": "608953030525d49eb351ddbacf437c985e00edee2c834cb7104541925f3c36a5"
+      },
+      {
+        "id": "l1_distance",
+        "family": "reduction",
+        "case_type": "synthetic",
+        "entry": "l1_distance",
+        "source": "l1_distance.py",
+        "inputs": "l1_distance.json",
+        "holdouts": [
+          "held_out"
+        ],
+        "goal": "Reduce entire eager CUDA entry latency while preserving output values, dtype and layout.",
+        "max_candidates": 1,
+        "pair_budget": 18,
+        "pairs_per_candidate": 18,
+        "metric": "max_min_scene_median_speedup",
+        "visible": [
+          "visible"
+        ],
+        "source_sha256": "b3f4bfb49a4dd8676f491010b3117bbbb837b47b47a21bf9398a3fa9ffb1ce2d",
+        "inputs_sha256": "82ad0a31cac41a99a2af335eb48b267fe750dca0dacdeb252ea40e58f30907a4"
+      },
+      {
+        "id": "logit_softcap",
+        "family": "logit_postprocessing",
+        "case_type": "captured_model_inputs",
+        "entry": "logit_softcap",
+        "source": "logit_softcap.py",
+        "inputs": "logit_softcap.json",
+        "holdouts": [
+          "decode"
+        ],
+        "goal": "Reduce entire eager CUDA entry latency while preserving output values, dtype and layout.",
+        "max_candidates": 1,
+        "pair_budget": 18,
+        "pairs_per_candidate": 18,
+        "metric": "max_min_scene_median_speedup",
+        "visible": [
+          "prefill"
+        ],
+        "source_sha256": "9ffaa973ee6fcbb7dbda29ca3e88ccba09d6e02f152c7dbbe73c1ea33e68603c",
+        "inputs_sha256": "2206dcc69fed2dcad210beb4fd2971858c3441687e613f7c8fc1488c6c7941ad"
+      }
+    ],
+    "proposal_strategy": "legacy",
+    "run_ids": {
+      "squareplus": {
+        "rules": "897d53bea38a4757b557ef260ab2ed3e",
+        "model": "b21647c0272a47e38fa34b6b19768fcb",
+        "repeat-1": "621f560bd99a47f7be8dbc5028349258",
+        "repeat-2": "49af11a5f3c844e9afa6d3b033c91e6f",
+        "repeat-3": "a0e7b828daec412cb4f5bce8f7f4916f"
+      },
+      "l1_distance": {
+        "rules": "d08a9accd409456b8d2ee00f06513eba",
+        "model": "7cc98b676d0f4a4388c18c739a2537b1",
+        "repeat-1": "a617196792e64292ac1ddbe488aed5bf",
+        "repeat-2": "ac36b1d72f3845e4889f2cc0f672cec1",
+        "repeat-3": "165fcd3f153c406684d49d6cd6e1ef3f"
+      },
+      "logit_softcap": {
+        "rules": "725c1064a0b348dabfe599df3287dc26",
+        "model": "92d78a3127e248dd857ff9100fe709ce",
+        "repeat-1": "aacbd33b27c847a9827ceaf091d3a554",
+        "repeat-2": "629fde408abd4e64938bab8c79daddb7",
+        "repeat-3": "ca3eb2a3c4954380834b79d8900927e1"
+      }
+    }
+  }
+}

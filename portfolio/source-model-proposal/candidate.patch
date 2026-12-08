@@ -1,0 +1,9 @@
+--- a/residual_update.py
++++ b/residual_update.py
+@@ -2,5 +2,4 @@
+ 
+ 
+ def residual_update(base, delta, gain):
+-    updated = delta * gain
+-    return base + updated
++    return torch.addcmul(base, delta, gain)

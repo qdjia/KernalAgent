@@ -24,10 +24,12 @@ DEMO = REPO / "portfolio/attention"
 SOURCE_DEMOS = {
     "SmolLM2 RMSNorm 实测输入": ("llama_rms_norm", REPO / "portfolio/source-rmsnorm/evidence.zip"),
     "SmolLM2 Eager Attention 实测输入": ("llama_eager_attention", REPO / "portfolio/source-eager-attention/evidence.zip"),
+    "残差更新 · 模型提案样例": ("residual_update", REPO / "portfolio/source-model-proposal/evidence.zip"),
 }
 SOURCE_CALIBRATIONS = {
     "llama_rms_norm": REPO / "portfolio/source-rmsnorm/calibration/summary.json",
     "llama_eager_attention": REPO / "portfolio/source-eager-attention/summary.json",
+    "residual_update": REPO / "portfolio/source-model-proposal/summary.json",
 }
 
 
@@ -133,7 +135,8 @@ class Workbench:
                    "mode": mode, "budget": budget, "initial": preview["initial"], "submitted_at": time()}
             return self._launch(folder, job, "start")
 
-    def submit_source(self, run_id, filename, source, inputs, entry, goal, mode, *, max_candidates=2, pair_budget=None):
+    def submit_source(self, run_id, filename, source, inputs, entry, goal, mode, *, max_candidates=2, pair_budget=None,
+                      model_proposal=False, holdouts=(), proposal_from=None):
         import json
 
         from .source_runtime import validate_inputs
@@ -152,6 +155,34 @@ class Workbench:
         if redact(source) != source or redact(goal) != goal:
             raise ValueError("remove model credentials from the source and goal before submitting")
         parsed = validate_inputs(json.loads(inputs), source, entry)
+        proposal = None
+        if model_proposal or proposal_from:
+            frozen = None
+            if proposal_from:
+                from .source_proposals import visible_evidence
+                from .source_task import verify_source_evidence
+
+                verify_source_evidence(proposal_from)
+                previous = load_object(proposal_from / "summary.json")
+                if (not previous.get("proposal") or not previous["selected"] or previous["entry"] != entry or
+                        previous["source_sha256"] != hashlib.sha256(source.encode()).hexdigest() or
+                        previous["inputs_sha256"] != hashlib.sha256(inputs.encode()).hexdigest()):
+                    raise ValueError("replay requires a verified winning proposal with the same source, entry and inputs")
+                choice = next(choice for choice in previous["choices"] if choice["candidate_id"] == previous["selected"])
+                holdouts = previous["proposal"]["holdouts"]
+                frozen = previous["proposal"]["frozen"]
+                if not frozen:
+                    profiles = load_object(proposal_from / "profile.json")["result"]
+                    facts, _ = visible_evidence(profiles, previous["inputs"], holdouts)
+                    frozen = {"run_id": previous["run_id"], "candidate_id": choice["candidate_id"], "proposal": choice["proposal"],
+                              "facts": {ref: facts[ref] for ref in choice["proposal"]["fact_ids"]}}
+                max_candidates = 1
+            names = {case["name"] for case in parsed["scenarios"]}
+            if not 0 < len(set(holdouts)) < len(names) or set(holdouts) - names:
+                raise ValueError("model proposals require a named holdout and at least one visible scenario")
+            if max_candidates not in (1, 2):
+                raise ValueError("model proposal mode allows one initial proposal and at most one revision")
+            proposal = {"holdouts": sorted(set(holdouts)), "frozen": frozen, "filename": filename}
         limits = search_limits(parsed, max_candidates, pair_budget)
         with execution_lock(folder / "dispatch.lock"):
             if (folder / "job.json").exists():
@@ -164,6 +195,8 @@ class Workbench:
                    "mode": mode, "search_version": 2, "budget": limits["pair_budget"], "max_candidates": max_candidates,
                    "pairs_per_candidate": limits["pairs_per_candidate"], "submitted_at": time(),
                    "source_sha256": sha256(folder / "source.py"), "inputs_sha256": sha256(folder / "inputs.json")}
+            if proposal:
+                job["proposal"] = proposal
             return self._launch(folder, job, "start")
 
     def _launch(self, folder, job, action):

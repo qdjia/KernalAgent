@@ -138,6 +138,10 @@ def main() -> int:
     source_start.add_argument("--max-candidates", type=int, default=2)
     source_start.add_argument("--pair-budget", type=int, help="defaults to a full comparison for each allowed attempt")
     source_start.add_argument("--run-id")
+    proposal_options = source_start.add_mutually_exclusive_group()
+    proposal_options.add_argument("--model-proposal", action="store_true", help="request a local PyTorch patch from the configured planner")
+    proposal_options.add_argument("--proposal-from", type=Path, help="repeat a winning proposal from an unpacked verified bundle without an API call")
+    source_start.add_argument("--holdout", action="append", default=[], help="scenario excluded from model prompts; repeat for multiple scenarios")
     source_commands.add_parser("status").add_argument("run_id")
     source_commands.add_parser("resume").add_argument("run_id")
     for command in source_commands.choices.values():
@@ -297,7 +301,8 @@ def main() -> int:
                         run_id = args.run_id or uuid4().hex
                         service.submit_source(run_id, args.source.name, args.source.read_bytes().decode("utf-8-sig"),
                                               args.inputs.read_bytes().decode("utf-8-sig"), args.entry, args.goal, args.mode,
-                                              max_candidates=args.max_candidates, pair_budget=args.pair_budget)
+                                              max_candidates=args.max_candidates, pair_budget=args.pair_budget, model_proposal=args.model_proposal,
+                                              holdouts=args.holdout, proposal_from=args.proposal_from)
                     else:
                         run_id = args.run_id
                         if service.read_job(run_id).get("kind") != "source":

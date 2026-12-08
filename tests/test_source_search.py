@@ -29,7 +29,7 @@ def catalog():
             {"id": f"{name}/op-1", "operator": "aten.exp", "line": 6, "cuda_us": (9, 1)[index]},
             {"id": f"{name}/op-2", "operator": "aten.exp", "line": 10, "cuda_us": (2, 7)[index]},
         ]})
-    return discover_candidates(find_rewrites(source, "competing_softmax"), profiles, source, "competing_softmax", {"inputs": {"scenarios": cases}})
+    return discover_candidates(find_rewrites(source, "competing_softmax"), profiles, source, "competing_softmax", cases)
 
 
 class Ordering:

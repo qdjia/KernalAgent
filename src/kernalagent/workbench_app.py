@@ -74,6 +74,8 @@ def show_source_form(workbench):
     budget_cols = st.columns(2)
     attempts = budget_cols[0].number_input("最多尝试候选", min_value=1, max_value=16, value=2)
     budget_text = budget_cols[1].text_input("配对预算", placeholder="留空则按候选上限分配")
+    model_proposal = st.checkbox("让模型为无规则的入口提出补丁", help="向配置的模型发送源码和可见场景的布局及热点")
+    holdouts = st.text_input("隐藏验证场景", placeholder="例如 held_out，多个名称用逗号分隔") if model_proposal else ""
     trusted = st.checkbox("我信任并允许运行这份源码")
     ready = False
     if selection != "上传源码与输入" or (source and inputs and entry):
@@ -101,7 +103,8 @@ def show_source_form(workbench):
     if st.button("开始源码优化", type="primary", disabled=not (ready and trusted)):
         try:
             job = workbench.submit_source(st.query_params["draft"], filename, syntax, inputs_text, entry, goal, mode,
-                                          max_candidates=attempts, pair_budget=limits["pair_budget"])
+                                          max_candidates=attempts, pair_budget=limits["pair_budget"], model_proposal=model_proposal,
+                                          holdouts=[item.strip() for item in holdouts.split(",") if item.strip()])
             navigate("runs", job["run_id"])
         except (OSError, RuntimeError, SyntaxError, ValueError) as error:
             st.error(redact(str(error)))
@@ -397,7 +400,7 @@ def show_source_results(source, run_id):
     if search:
         show_candidate_comparison(source, summary)
         calibration_path = SOURCE_CALIBRATIONS.get(summary["entry"])
-        if captures and calibration_path and calibration_path.is_file():
+        if calibration_path and calibration_path.is_file():
             calibration = load_object(calibration_path)
             conditions = calibration["conditions"]
             hashes = ("source_sha256", "inputs_sha256")
@@ -470,16 +473,22 @@ def show_source_captures(captures, profiles):
 
 def show_candidate_comparison(source, summary):
     outcomes = {"passed": "通过验收", "within_noise": "收益未超过波动", "regression": "场景性能回退",
-                "correctness_failed": "正确性失败", "untried": "未尝试"}
+                "correctness_failed": "正确性失败", "untried": "未尝试", "proposal_rejected": "提案被拒绝"}
     stops = {"candidate_limit": "达到候选上限", "pair_budget": "剩余预算不足以完成另一候选", "all_candidates_attempted": "候选已全部尝试",
              "no_eligible_candidate": "没有合法候选"}
     st.subheader("候选对照")
-    st.caption(f"{stops[summary['stop']]} · 剩余 {summary['remaining_budget']} 对 · 按各场景加速比的最小值排名")
+    stop = "首个通过验收的提案已选中" if summary.get("proposal") and summary["selected"] else stops[summary["stop"]]
+    st.caption(f"{stop} · 剩余 {summary['remaining_budget']} 对 · 按各场景加速比的最小值排名")
     attempts = {row["candidate_id"]: row for row in summary["attempts"]}
     cases = {case["name"]: ", ".join(f"标量 {arg['scalar']}" if "scalar" in arg else f"{arg['shape']} {arg['dtype']}"
                                         for arg in case["args"]) for case in summary["inputs"]["scenarios"]}
     rows = []
-    for item in summary["selection"]["eligible"]:
+    items = summary["selection"]["eligible"]
+    if plan := summary.get("proposal"):
+        st.caption("隐藏验证场景 · " + ", ".join(plan["holdouts"]))
+        items = [{"id": choice["candidate_id"], "lines": [patch["start_line"], patch["end_line"]],
+                  "cuda_us_by_case": dict.fromkeys(cases)} for choice in summary["choices"] if (patch := choice["proposal"])]
+    for item in items:
         trial = attempts.get(item["id"])
         verdict = outcomes[trial["outcome"] if trial else "untried"]
         if item["id"] == summary["selected"]:
@@ -492,7 +501,7 @@ def show_candidate_comparison(source, summary):
             result = trial["measurements"].get(label, {}) if trial else {}
             check = trial["correctness"][label]["passed"] if trial else None
             rows.append({"候选": item["id"], "源码行": f"{item['lines'][0]}–{item['lines'][1]}", "场景": label, "输入": cases[label],
-                         "热点 µs": round(hotspot, 3),
+                         "热点 µs": round(hotspot, 3) if hotspot is not None else None,
                          "正确性": "通过" if check else "失败" if check is False else "—",
                          "最大绝对误差": trial["correctness"][label].get("max_abs_error") if trial else None,
                          "原实现 µs": round(result["baseline_ms"] * 1000, 3) if result else None,
@@ -503,7 +512,17 @@ def show_candidate_comparison(source, summary):
     st.dataframe(rows, hide_index=True)
     for choice, trial in zip(summary["choices"], summary["attempts"], strict=True):
         with st.expander(f"候选证据 · {trial['candidate_id']}"):
-            st.caption(trial["folder"])
+            st.caption(f"{trial['folder']} · GPU 配对 {sum(len(row['pairs']) for row in trial['measurements'].values())}")
+            if plan:
+                audit = choice["audit"]
+                st.caption(f"来源 · {audit['source']} · {audit['model']}" if audit else f"封存提案 · {plan['frozen']['run_id']}")
+                if patch := choice["proposal"]:
+                    st.write(patch["hypothesis"])
+                    st.caption("引用热点 · " + ", ".join(patch["fact_ids"]))
+                else:
+                    st.error(audit.get("detail") or audit["reason"])
+                    st.write("此提案消耗 0 个 GPU 配对。")
+                    continue
             for case in summary["inputs"]["scenarios"]:
                 capture = case.get("capture")
                 check = trial["correctness"][case["name"]]

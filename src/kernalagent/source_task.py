@@ -47,12 +47,12 @@ def audit_call(journal, turn, role, settings, prompt, payload, validate, *, back
     return {key: value for key, value in call.items() if key != "raw_reply" and key not in PUBLIC_ENV}
 
 
-def discover_candidates(rewrites, profiles, syntax, entry, settings):
+def discover_candidates(rewrites, profiles, syntax, entry, scenarios):
     _, fn = parse_entry(syntax, entry)
     parameters = [arg.arg for arg in (*fn.args.posonlyargs, *fn.args.args)]
     allowed, rejected = [], []
     for rewrite in rewrites:
-        reason = guard(rewrite, parameters, settings["inputs"]["scenarios"])
+        reason = guard(rewrite, parameters, scenarios)
         regions = [(rewrite.first, rewrite.last)]
         if rewrite.helper_lines:
             regions.append(rewrite.helper_lines)
@@ -71,7 +71,7 @@ def discover_candidates(rewrites, profiles, syntax, entry, settings):
                                                        "sdpa": "contiguous B/H/L/D, no mask, noncausal, no dropout, matching heads and dtype",
                                                        "rms_norm": "last axis, FP32 reduction, captured positive epsilon, cast-back before the original weight",
                                                        "llama_gqa": "FP16 GQA inference, additive mask, group-aligned query heads, no dropout"}[rewrite.rule],
-                                          "scenarios": [case["name"] for case in settings["inputs"]["scenarios"]]},
+                                          "scenarios": [case["name"] for case in scenarios]},
                         "top_hotspots": [{key: row[key] for key in ("id", "operator", "line", "cuda_us")}
                                          for row in sorted(relevant, key=lambda row: -row["cuda_us"])[:3]]})
     allowed.sort(key=lambda choice: (-choice["cuda_us"], choice["id"]))
@@ -84,7 +84,7 @@ def discover_candidates(rewrites, profiles, syntax, entry, settings):
 
 
 def select_candidate(rewrites, profiles, syntax, entry, settings, journal, goal):
-    result = discover_candidates(rewrites, profiles, syntax, entry, settings)
+    result = discover_candidates(rewrites, profiles, syntax, entry, settings["inputs"]["scenarios"])
     allowed = result["eligible"]
     if allowed and settings["model"]["mode"] != "rules":
         def validate(content):
@@ -221,7 +221,7 @@ def check_candidate(baseline, candidate, inputs, settings):
         actual = checked_call(candidate, inputs)
         compare_outputs(actual, checked_call(candidate, inputs), 0, 0)
         return compare_result(expected, actual, settings)
-    except (AssertionError, RuntimeError, TypeError, ValueError) as error:
+    except (AssertionError, RuntimeError, TypeError, ValueError, AttributeError, NameError) as error:
         return {"passed": False, "reason": str(error)[:400]}
 
 

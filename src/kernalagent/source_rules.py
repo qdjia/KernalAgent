@@ -133,9 +133,12 @@ if n_rep == 1:
 hidden_states = hidden_states[:, :, None, :, :].expand(batch, num_key_value_heads, n_rep, slen, head_dim)
 return hidden_states.reshape(batch, num_key_value_heads * n_rep, slen, head_dim)
 """)
-    if len(helpers) != 1 or [ast.dump(stmt) for stmt in helpers[0].body[1:]] != [ast.dump(stmt) for stmt in helper.body]:
+    if len(helpers) != 1:
         return None
     repeat = helpers[0]
+    body = repeat.body[1:] if ast.get_docstring(repeat) is not None else repeat.body
+    if [ast.dump(stmt) for stmt in body] != [ast.dump(stmt) for stmt in helper.body]:
+        return None
     return Rewrite("llama_gqa", fn.body[0].lineno, fn.body[6].end_lineno, args, helper_lines=(repeat.lineno, repeat.end_lineno))
 
 

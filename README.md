@@ -2,6 +2,8 @@
 
 KernalAgent 在 Windows 上运行 GPU 推理算子的可复现实验。它支持 Softmax、Attention、Matmul 和 LayerNorm 的 CUDA 基准测试、离线比较、Nsight Systems 时间线和自然语言实验请求。
 
+作品集中的加速比各自绑定到记录的测量区间。源码优化表是一次候选入口调用，SDPA 后端表是 SmolLM2 第 6 层的一次 Attention 调用，Agent 计时是任务运行开销。模型级 Prefill 和缓存 Decode 的独立对照与局部结果分别发布。[初版验收及 SmolLM2 模型对照](portfolio/model-transfer/README.md)
+
 ## 从源码定位并验证优化
 
 修订对照复用了同一份首轮代码和配对记录，只在一组增加可见输入的执行事实。四次真实修订产生三个可执行补丁，其中一个改变执行并在两场景回退，两组均无推荐补丁。[逐轮提案、Profiler 与 CUDA 证据](portfolio/source-execution-feedback/README.md)
@@ -32,7 +34,7 @@ uv run --locked --extra ui --extra graph --extra cuda --env-file .env kernalagen
 
 在 **优化源码** 上传可信的单文件 PyTorch 源码和 JSON 输入规格，填写入口函数名。可以用 `probabilities` 和仓库的 Softmax 样例复现。源码按照本机当前账户权限在独立进程执行。 [Softmax 样例](examples/source/fused_softmax.py) · [输入规格](examples/source/fused_softmax.json)
 
-工作台先从实际执行的 ATen 操作定位源码行，再由主控从可用的局部改写中选择。候选通过输出结构、数值、输入变更和随机状态校验后，才做整段函数的 A/A 和交替 A/B 计时。只有所有输入场景的整段收益超过噪声阈值才推荐补丁。当前规则覆盖末轴手写 Softmax 与显式常数 scale 的无 mask、无 dropout 拆分 Attention。带 mask 的 Attention 可用于复现保留原实现的结果。 [带 mask 的反例](examples/source/masked_attention.py) · [反例输入规格](examples/source/masked_attention.json)
+工作台先从实际执行的 ATen 操作定位源码行，再由主控从可用的局部改写中选择。候选通过输出结构、数值、输入变更和随机状态校验后，才做整段函数的 A/A 和交替 A/B 计时。只有所有输入场景的整段收益超过噪声阈值才推荐补丁。源码规则涵盖末轴手写 Softmax、符合条件的无 mask 拆分 Attention、官方 LlamaRMSNorm 和符合捕获条件的 Llama Eager GQA。带 mask 的拆分 Attention 样例用于复现保留原实现的结果。 [带 mask 的反例](examples/source/masked_attention.py) · [反例输入规格](examples/source/masked_attention.json)
 
 ```powershell
 $id = [guid]::NewGuid().ToString('N')
@@ -55,6 +57,17 @@ Windows RTX 4060 Laptop 的实测包包含原始逐轮样本、代码、输入�
 ![源码工作台中的热点、整段函数延迟和推荐补丁](portfolio/source-workbench.png)
 
 ## 历史实验与演示
+
+### 离线复核源码优化
+
+用 `uv run --offline --locked --extra ui kernalagent workbench` 启动工作台。需要已缓存的 uv 依赖。在 **优化源码** 选择 **残差更新 · 模型提案样例** 或 **Normalized Blend · 保留原实现**，点击 **查看已核验的归档结果**。页面核验归档后显示候选、阶段判定及原始配对。两例均可在没有模型 API、模型权重和可用 CUDA 的环境中查看。命令行可用 `optimize verify` 核验解包后的证据，残差更新的独立复测用 `optimize summarize` 汇总。 [两条演示、干净环境验收与复跑](portfolio/model-transfer/README.md)
+
+### 后续性能任务的验收标准
+
+1. 开工时冻结目标负载、基线版本、目标调用占比、预期消除的开销和停止条件。估算的字节或整段收益与实测数据分别记录。
+2. 写清补丁允许的 shape、dtype、stride、阶段及域外行为。正式计时前验证留出输入、预测结果和相关错误候选的拒绝路径，记录失败原因。
+3. 局部入口和整段部署路径分别做独立复测。保存原始样本、A/A 阈值、计时区间和环境。域判断包含在部署计时内，初始化、采集、诊断追踪和缓存准备按各自边界报告。
+4. 报告分别说明哪些范围支持采纳，哪些应保留原实现，以及依据。公开最短复跑和离线核验步骤，引用可追溯的代码、输入和原始证据。
 
 ![KernalAgent 的 Prefill 和 Decode 结果页](portfolio/workbench.png)
 
@@ -196,7 +209,7 @@ uv run --locked --extra graph kernalagent evaluate --output-dir results/e
 
 脚本化回放的四种模式均有 6 个补测、零误报加速、零重复配对及扣减。在两道冻结 CUDA 证据用例上，真实模型的自适应策略少发一次审查请求。固定双 Agent 在单轮预算用例的审查返回了不兼容的裁决并回退。调用数和耗时取自该批运行，模型结果会随采样和服务负载变化。 [可分享证据与逐用例记录](portfolio/README.md)
 
-RTX 4060 Laptop 的自适应演示完成 13 个 CUDA 配对。主控选择 ResNet-18 第 3 轮，审查接受。预算耗尽时程序直接结束。两次真实请求共 1,181 token、7.91 秒，CUDA 事件累计 0.862 秒，端到端 12.22 秒。以下两组中位差均低于各自的 A/A 阈值。 [实测报告](portfolio/live/report.md) · [决策和调用记录](portfolio/live/decisions.json)
+RTX 4060 Laptop 的自适应演示完成 13 个 CUDA 配对。主控选择 ResNet-18 第 3 轮，审查接受。预算耗尽时程序直接结束。两次真实请求共 1,181 token、7.91 秒，配对采样的 CUDA 事件累计 0.862 秒，KernalAgent 任务墙钟 12.22 秒。以下两组中位差均低于各自的 A/A 阈值。 [实测报告](portfolio/live/report.md) · [决策和调用记录](portfolio/live/decisions.json)
 
 | CUDA 场景 | A/B 轮数 | 加速比中位数 | 基线减候选中位数 (µs) | A/A 阈值 (µs) | 结论 |
 |---|---:|---:|---:|---:|---|

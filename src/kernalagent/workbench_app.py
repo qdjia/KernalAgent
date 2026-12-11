@@ -34,12 +34,14 @@ REASONS = {"candidate_slower": "保留默认后端", "supported_speedup": "推�
 DISPOSITIONS = {"measured": "本次测得", "reused": "复用已有轮次", "recovered": "复用恢复产物"}
 
 
-def navigate(page, run=None, demo=False):
+def navigate(page, run=None, demo=False, source_case=None):
     params = {"page": page}
     if run:
         params["run"] = run
     if demo:
         params["source"] = "demo"
+    if source_case:
+        params["source_case"] = source_case
     if page in ("new", "source"):
         params["draft"] = uuid4().hex
     st.query_params.from_dict(params)
@@ -69,6 +71,8 @@ def show_source_form(workbench):
         entry = st.text_input("入口函数名", placeholder="probabilities")
     else:
         entry, bundle = SOURCE_DEMOS[selection]
+        if st.button("查看已核验的归档结果", key="source_archive"):
+            navigate("results", source_case=entry)
     goal = st.text_input("优化目标", "保持输出一致，降低整段入口函数的 CUDA 延迟")
     mode = st.selectbox("决策策略", MODES, index=MODES.index("adaptive"))
     budget_cols = st.columns(2)
@@ -350,6 +354,19 @@ def show_results(workbench):
     st.title("结果与证据")
     demo = st.query_params.get("source") == "demo"
     run_id = st.query_params.get("run")
+    case = st.query_params.get("source_case")
+    archived = next((bundle for entry, bundle in SOURCE_DEMOS.values() if entry == case), None)
+    if archived:
+        from zipfile import BadZipFile
+        from kernalagent.source_task import open_source_evidence
+
+        try:
+            with open_source_evidence(archived) as (source, check):
+                st.success(f"归档核验通过 · {check['pairs']} 个配对")
+                show_source_results(source, check["run_id"])
+        except (OSError, ValueError, KeyError, BadZipFile) as error:
+            st.error(f"源码证据读取失败。{redact(str(error))}")
+        return
     if not demo and not run_id:
         if st.button("打开实测演示", type="primary"):
             navigate("results", demo=True)

@@ -51,8 +51,8 @@ def validate_prompt_length(tokens, padding):
         raise ValueError("capture requires 8–1024 prompt positions and at most 64 left-padding positions")
 
 
-def generation_inputs(tokenizer, tokens, padding):
-    prompt_ids = tokenizer.encode(PROMPT, add_special_tokens=False)
+def generation_inputs(tokenizer, tokens, padding, prompt=PROMPT):
+    prompt_ids = tokenizer.encode(prompt, add_special_tokens=False)
     real_tokens = tokens - padding
     prefix = [tokenizer.bos_token_id] if tokenizer.bos_token_id is not None else []
     ids = [tokenizer.pad_token_id] * padding + (prefix + prompt_ids * (real_tokens // len(prompt_ids) + 1))[:real_tokens]

@@ -25,6 +25,7 @@ SOURCE_DEMOS = {
     "SmolLM2 RMSNorm 实测输入": ("llama_rms_norm", REPO / "portfolio/source-rmsnorm/evidence.zip"),
     "SmolLM2 Eager Attention 实测输入": ("llama_eager_attention", REPO / "portfolio/source-eager-attention/evidence.zip"),
     "残差更新 · 模型提案样例": ("residual_update", REPO / "portfolio/source-model-proposal/evidence.zip"),
+    "Normalized Blend · 保留原实现": ("normalized_blend", REPO / "portfolio/source-proposal-revision/normalized_blend/evidence.zip"),
 }
 SOURCE_CALIBRATIONS = {
     "llama_rms_norm": REPO / "portfolio/source-rmsnorm/calibration/summary.json",

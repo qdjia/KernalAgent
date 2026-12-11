@@ -1,15 +1,13 @@
 """Visible-only traces of sealed eager source programs."""
 
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from time import perf_counter
-from zipfile import ZipFile
 
 from .experiment import load_object
 from .pair import execution_lock
 from .portfolio import sha256
 from .source_runtime import load_entry, materialize_cases, profile_entry
-from .source_task import sysinfo, verify_source_evidence
+from .source_task import open_source_evidence, sysinfo
 
 COPY_OPS = {"aten._to_copy", "aten.copy_", "aten.clone", "aten.contiguous"}
 SCOPE = ("Profiler observation over three calls. Kernel count and summed kernel activity are separate. "
@@ -21,11 +19,7 @@ def revision_seed(path, plan, conditions):
     seed = plan["revision_seed"]
     if sha256(path) != seed["sha256"]:
         raise ValueError("revision seed archive fingerprint differs")
-    with TemporaryDirectory(prefix="ka-seed-") as tmp:
-        bundle = Path(tmp)
-        with ZipFile(path) as zipped:
-            zipped.extractall(bundle)
-        verify_source_evidence(bundle)
+    with open_source_evidence(path) as (bundle, _):
         summary = load_object(bundle / "summary.json")
         trial = next(row for row in summary["attempts"] if row["candidate_id"] == seed["candidate_id"])
         choice = next(row for row in summary["choices"] if row["candidate_id"] == seed["candidate_id"])

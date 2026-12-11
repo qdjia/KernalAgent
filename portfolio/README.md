@@ -1,5 +1,10 @@
 # KernalAgent 作品集证据
 
+## 初版复核与真实模型对照
+
+- [两条可离线演示的源码优化路径](model-transfer/README.md#初版复核)涵盖残差更新的局部稳定加速和 Normalized Blend 的保留原实现结论。
+- [SmolLM2 模型对照](model-transfer/README.md#放回真实模型)记录第 6 层 LlamaRMSNorm 的局部与整阶段复测，结论为保留原实现。[可复算证据包](model-transfer/evidence.zip)
+
 ## 真实 LLM Attention
 
 - [SmolLM2 Prefill / Decode 实测报告与原始样本](attention/report.md)

@@ -57,6 +57,19 @@ class WorkbenchTests(unittest.TestCase):
 
 @unittest.skipIf(AppTest is None, "Streamlit ui extra is required")
 class WorkbenchAppTests(unittest.TestCase):
+    def test_offline_source_cases_show_opposite_recommendations(self):
+        for label, conclusion, widget in (("残差更新 · 模型提案样例", "推荐补丁", "success"),
+                                           ("Normalized Blend · 保留原实现", "保留原实现", "warning")):
+            with self.subTest(label=label):
+                app = AppTest.from_file(str(REPO / "src/kernalagent/workbench_app.py"), default_timeout=30)
+                app.query_params["page"] = "source"
+                app.run()
+                app.radio[0].set_value(label).run()
+                app.button(key="source_archive").click().run()
+                self.assertFalse(app.exception)
+                self.assertIn(conclusion, [item.value for item in getattr(app, widget)])
+                self.assertTrue(any("归档核验通过" in item.value for item in app.success))
+
     def test_offline_demo_shows_decode_decision_and_budget_error(self):
         app = AppTest.from_file(str(REPO / "src/kernalagent/workbench_app.py"), default_timeout=30)
         app.query_params["page"] = "new"

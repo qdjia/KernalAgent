@@ -1,0 +1,2652 @@
+{
+  "plan_sha256": "4ebbbc932e08ba4057efb4f63038992a14680c007f8a1e5c2cac18c6de27df1b",
+  "initialization_ms": 16223.210999996809,
+  "trace_wall_ms": 207.8378000005614,
+  "diagnostic_wall_ms": 3597.0621000014944,
+  "validation": {
+    "primary": {
+      "fixed_logits": {
+        "prefill": {
+          "passed": true,
+          "max_abs_error": 0.0,
+          "baseline_dtype": "torch.float16",
+          "candidate_dtype": "torch.float16",
+          "baseline_shape": [
+            1,
+            1,
+            49152
+          ],
+          "candidate_shape": [
+            1,
+            1,
+            49152
+          ],
+          "baseline_token": 284,
+          "candidate_token": 284
+        },
+        "decode": {
+          "passed": true,
+          "max_abs_error": 0.0,
+          "baseline_dtype": "torch.float16",
+          "candidate_dtype": "torch.float16",
+          "baseline_shape": [
+            1,
+            1,
+            49152
+          ],
+          "candidate_shape": [
+            1,
+            1,
+            49152
+          ],
+          "baseline_token": 2251,
+          "candidate_token": 2251
+        }
+      },
+      "fixed_calls": {
+        "candidate": 1,
+        "fallback": 1
+      },
+      "consumed_decode_token": 284,
+      "dispatch_by_phase": {
+        "prefill": {
+          "candidate": 0,
+          "fallback": 1
+        },
+        "decode": {
+          "candidate": 1,
+          "fallback": 0
+        }
+      },
+      "guards": {
+        "prefill": {
+          "shape": [
+            1,
+            264,
+            576
+          ],
+          "stride": [
+            152064,
+            576,
+            1
+          ],
+          "dtype": "float16"
+        },
+        "decode": {
+          "shape": [
+            1,
+            1,
+            576
+          ],
+          "stride": [
+            576,
+            576,
+            1
+          ],
+          "dtype": "float16"
+        }
+      },
+      "greedy": {
+        "baseline_tokens": [
+          284,
+          2251
+        ],
+        "candidate_tokens": [
+          284,
+          2251
+        ],
+        "calls": {
+          "candidate": 1,
+          "fallback": 1
+        }
+      },
+      "passed": true
+    },
+    "held_out": {
+      "fixed_logits": {
+        "prefill": {
+          "passed": true,
+          "max_abs_error": 0.0,
+          "baseline_dtype": "torch.float16",
+          "candidate_dtype": "torch.float16",
+          "baseline_shape": [
+            1,
+            1,
+            49152
+          ],
+          "candidate_shape": [
+            1,
+            1,
+            49152
+          ],
+          "baseline_token": 284,
+          "candidate_token": 284
+        },
+        "decode": {
+          "passed": true,
+          "max_abs_error": 0.0,
+          "baseline_dtype": "torch.float16",
+          "candidate_dtype": "torch.float16",
+          "baseline_shape": [
+            1,
+            1,
+            49152
+          ],
+          "candidate_shape": [
+            1,
+            1,
+            49152
+          ],
+          "baseline_token": 6811,
+          "candidate_token": 6811
+        }
+      },
+      "fixed_calls": {
+        "candidate": 1,
+        "fallback": 1
+      },
+      "consumed_decode_token": 284,
+      "dispatch_by_phase": {
+        "prefill": {
+          "candidate": 0,
+          "fallback": 1
+        },
+        "decode": {
+          "candidate": 1,
+          "fallback": 0
+        }
+      },
+      "guards": {
+        "prefill": {
+          "shape": [
+            1,
+            264,
+            576
+          ],
+          "stride": [
+            152064,
+            576,
+            1
+          ],
+          "dtype": "float16"
+        },
+        "decode": {
+          "shape": [
+            1,
+            1,
+            576
+          ],
+          "stride": [
+            576,
+            576,
+            1
+          ],
+          "dtype": "float16"
+        }
+      },
+      "greedy": {
+        "baseline_tokens": [
+          284,
+          6811
+        ],
+        "candidate_tokens": [
+          284,
+          6811
+        ],
+        "calls": {
+          "candidate": 1,
+          "fallback": 1
+        }
+      },
+      "passed": true,
+      "ids": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        1,
+        49,
+        4626,
+        15425,
+        4631,
+        913,
+        1106,
+        897,
+        5353,
+        30,
+        16374,
+        638,
+        288,
+        7048,
+        6782,
+        13026,
+        284,
+        6811,
+        827,
+        2009,
+        30,
+        49,
+        4626,
+        15425,
+        4631,
+        913,
+        1106,
+        897,
+        5353,
+        30,
+        16374,
+        638,
+        288,
+        7048,
+        6782,
+        13026,
+        284,
+        6811,
+        827,
+        2009,
+        30,
+        49,
+        4626,
+        15425,
+        4631,
+        913,
+        1106,
+        897,
+        5353,
+        30,
+        16374,
+        638,
+        288,
+        7048,
+        6782,
+        13026,
+        284,
+        6811,
+        827,
+        2009,
+        30,
+        49,
+        4626,
+        15425,
+        4631,
+        913,
+        1106,
+        897,
+        5353,
+        30,
+        16374,
+        638,
+        288,
+        7048,
+        6782,
+        13026,
+        284,
+        6811,
+        827,
+        2009,
+        30,
+        49,
+        4626,
+        15425,
+        4631,
+        913,
+        1106,
+        897,
+        5353,
+        30,
+        16374,
+        638,
+        288,
+        7048,
+        6782,
+        13026,
+        284,
+        6811,
+        827,
+        2009,
+        30,
+        49,
+        4626,
+        15425,
+        4631,
+        913,
+        1106,
+        897,
+        5353,
+        30,
+        16374,
+        638,
+        288,
+        7048,
+        6782,
+        13026,
+        284,
+        6811,
+        827,
+        2009,
+        30,
+        49,
+        4626,
+        15425,
+        4631,
+        913,
+        1106,
+        897,
+        5353,
+        30,
+        16374,
+        638,
+        288,
+        7048,
+        6782,
+        13026,
+        284,
+        6811,
+        827,
+        2009,
+        30,
+        49,
+        4626,
+        15425,
+        4631,
+        913,
+        1106,
+        897,
+        5353,
+        30,
+        16374,
+        638,
+        288,
+        7048,
+        6782,
+        13026,
+        284,
+        6811,
+        827,
+        2009,
+        30,
+        49,
+        4626,
+        15425,
+        4631,
+        913,
+        1106,
+        897,
+        5353,
+        30,
+        16374,
+        638,
+        288,
+        7048,
+        6782,
+        13026,
+        284,
+        6811,
+        827,
+        2009,
+        30,
+        49,
+        4626,
+        15425,
+        4631,
+        913,
+        1106,
+        897,
+        5353,
+        30,
+        16374,
+        638,
+        288,
+        7048,
+        6782,
+        13026,
+        284,
+        6811,
+        827,
+        2009,
+        30,
+        49,
+        4626,
+        15425,
+        4631,
+        913,
+        1106,
+        897,
+        5353,
+        30,
+        16374,
+        638,
+        288,
+        7048,
+        6782,
+        13026,
+        284,
+        6811,
+        827,
+        2009,
+        30,
+        49,
+        4626,
+        15425,
+        4631,
+        913,
+        1106,
+        897,
+        5353,
+        30,
+        16374,
+        638,
+        288,
+        7048,
+        6782,
+        13026,
+        284,
+        6811,
+        827,
+        2009,
+        30,
+        49,
+        4626,
+        15425,
+        4631,
+        913,
+        1106,
+        897,
+        5353,
+        30,
+        16374,
+        638,
+        288,
+        7048,
+        6782,
+        13026
+      ],
+      "mask": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "prompt": "A river gauge reports water level every hour. Explain how to flag missing readings and compare two days."
+    },
+    "out_of_domain": {
+      "fixed_logits": {
+        "prefill": {
+          "passed": true,
+          "max_abs_error": 0.0,
+          "baseline_dtype": "torch.float16",
+          "candidate_dtype": "torch.float16",
+          "baseline_shape": [
+            1,
+            1,
+            49152
+          ],
+          "candidate_shape": [
+            1,
+            1,
+            49152
+          ],
+          "baseline_token": 2545,
+          "candidate_token": 2545
+        },
+        "decode": {
+          "passed": true,
+          "max_abs_error": 0.0,
+          "baseline_dtype": "torch.float16",
+          "candidate_dtype": "torch.float16",
+          "baseline_shape": [
+            1,
+            1,
+            49152
+          ],
+          "candidate_shape": [
+            1,
+            1,
+            49152
+          ],
+          "baseline_token": 327,
+          "candidate_token": 327
+        }
+      },
+      "fixed_calls": {
+        "candidate": 1,
+        "fallback": 1
+      },
+      "consumed_decode_token": 2545,
+      "dispatch_by_phase": {
+        "prefill": {
+          "candidate": 0,
+          "fallback": 1
+        },
+        "decode": {
+          "candidate": 1,
+          "fallback": 0
+        }
+      },
+      "guards": {
+        "prefill": {
+          "shape": [
+            1,
+            128,
+            576
+          ],
+          "stride": [
+            73728,
+            576,
+            1
+          ],
+          "dtype": "float16"
+        },
+        "decode": {
+          "shape": [
+            1,
+            1,
+            576
+          ],
+          "stride": [
+            576,
+            576,
+            1
+          ],
+          "dtype": "float16"
+        }
+      },
+      "greedy": {
+        "baseline_tokens": [
+          2545,
+          327
+        ],
+        "candidate_tokens": [
+          2545,
+          327
+        ],
+        "calls": {
+          "candidate": 1,
+          "fallback": 1
+        }
+      },
+      "passed": true,
+      "ids": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        1,
+        49,
+        3947,
+        5729,
+        4585,
+        2779,
+        284,
+        2251,
+        897,
+        5353,
+        30,
+        16374,
+        638,
+        288,
+        20947,
+        253,
+        1194,
+        282,
+        7579,
+        284,
+        2545,
+        327,
+        6782,
+        6826,
+        30,
+        216,
+        49,
+        3947,
+        5729,
+        4585,
+        2779,
+        284,
+        2251,
+        897,
+        5353,
+        30,
+        16374,
+        638,
+        288,
+        20947,
+        253,
+        1194,
+        282,
+        7579,
+        284,
+        2545,
+        327,
+        6782,
+        6826,
+        30,
+        216,
+        49,
+        3947,
+        5729,
+        4585,
+        2779,
+        284,
+        2251,
+        897,
+        5353,
+        30,
+        16374,
+        638,
+        288,
+        20947,
+        253,
+        1194,
+        282,
+        7579,
+        284,
+        2545,
+        327,
+        6782,
+        6826,
+        30,
+        216,
+        49,
+        3947,
+        5729,
+        4585,
+        2779,
+        284,
+        2251,
+        897,
+        5353,
+        30,
+        16374,
+        638,
+        288,
+        20947,
+        253,
+        1194,
+        282,
+        7579,
+        284,
+        2545,
+        327,
+        6782,
+        6826,
+        30,
+        216,
+        49,
+        3947,
+        5729,
+        4585,
+        2779,
+        284,
+        2251,
+        897,
+        5353,
+        30,
+        16374,
+        638,
+        288,
+        20947,
+        253,
+        1194,
+        282,
+        7579,
+        284
+      ],
+      "mask": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "prompt": "A weather station records temperature and wind every hour. Explain how to summarize a day of measurements and check for missing observations. "
+    }
+  },
+  "profiles": {
+    "prefill": {
+      "baseline": {
+        "rows": [
+          {
+            "line": 8,
+            "operator": "aten._to_copy.default",
+            "shapes": [
+              [
+                1,
+                264,
+                576
+              ]
+            ],
+            "calls": 3,
+            "cuda_us": 13.761000000001332,
+            "cpu_us": 0
+          },
+          {
+            "line": 11,
+            "operator": "aten.mul.Tensor",
+            "shapes": [
+              [
+                576
+              ],
+              [
+                1,
+                264,
+                576
+              ]
+            ],
+            "calls": 3,
+            "cuda_us": 11.296000000003005,
+            "cpu_us": 0
+          },
+          {
+            "line": 10,
+            "operator": "aten.mul.Tensor",
+            "shapes": [
+              [
+                1,
+                264,
+                576
+              ],
+              [
+                1,
+                264,
+                1
+              ]
+            ],
+            "calls": 3,
+            "cuda_us": 10.431000000001404,
+            "cpu_us": 0
+          },
+          {
+            "line": 9,
+            "operator": "aten.mean.dim",
+            "shapes": [
+              [
+                1,
+                264,
+                576
+              ]
+            ],
+            "calls": 3,
+            "cuda_us": 10.303999999999178,
+            "cpu_us": 0
+          },
+          {
+            "line": 9,
+            "operator": "aten.pow.Tensor_Scalar",
+            "shapes": [
+              [
+                1,
+                264,
+                576
+              ]
+            ],
+            "calls": 3,
+            "cuda_us": 6.624000000000706,
+            "cpu_us": 0
+          },
+          {
+            "line": 11,
+            "operator": "aten._to_copy.default",
+            "shapes": [
+              [
+                1,
+                264,
+                576
+              ]
+            ],
+            "calls": 3,
+            "cuda_us": 5.471999999999753,
+            "cpu_us": 0
+          },
+          {
+            "line": 10,
+            "operator": "aten.rsqrt.default",
+            "shapes": [
+              [
+                1,
+                264,
+                1
+              ]
+            ],
+            "calls": 3,
+            "cuda_us": 4.576000000000931,
+            "cpu_us": 0
+          },
+          {
+            "line": 10,
+            "operator": "aten.add.Tensor",
+            "shapes": [
+              [
+                1,
+                264,
+                1
+              ]
+            ],
+            "calls": 3,
+            "cuda_us": 4.479999999998654,
+            "cpu_us": 0
+          }
+        ],
+        "limitation": null,
+        "timing": "pytorch_profiler_cuda_us",
+        "repeats": 3,
+        "execution": {
+          "dispatches": [
+            {
+              "line": 8,
+              "operator": "aten._to_copy.default",
+              "distinct_outputs": [
+                {
+                  "shape": [
+                    1,
+                    264,
+                    576
+                  ],
+                  "dtype": "torch.float32"
+                }
+              ]
+            },
+            {
+              "line": 9,
+              "operator": "aten.pow.Tensor_Scalar",
+              "distinct_outputs": [
+                {
+                  "shape": [
+                    1,
+                    264,
+                    576
+                  ],
+                  "dtype": "torch.float32"
+                }
+              ]
+            },
+            {
+              "line": 9,
+              "operator": "aten.mean.dim",
+              "distinct_outputs": [
+                {
+                  "shape": [
+                    1,
+                    264,
+                    1
+                  ],
+                  "dtype": "torch.float32"
+                }
+              ]
+            },
+            {
+              "line": 10,
+              "operator": "aten.add.Tensor",
+              "distinct_outputs": [
+                {
+                  "shape": [
+                    1,
+                    264,
+                    1
+                  ],
+                  "dtype": "torch.float32"
+                }
+              ]
+            },
+            {
+              "line": 10,
+              "operator": "aten.rsqrt.default",
+              "distinct_outputs": [
+                {
+                  "shape": [
+                    1,
+                    264,
+                    1
+                  ],
+                  "dtype": "torch.float32"
+                }
+              ]
+            },
+            {
+              "line": 10,
+              "operator": "aten.mul.Tensor",
+              "distinct_outputs": [
+                {
+                  "shape": [
+                    1,
+                    264,
+                    576
+                  ],
+                  "dtype": "torch.float32"
+                }
+              ]
+            },
+            {
+              "line": 11,
+              "operator": "aten._to_copy.default",
+              "distinct_outputs": [
+                {
+                  "shape": [
+                    1,
+                    264,
+                    576
+                  ],
+                  "dtype": "torch.float16"
+                }
+              ]
+            },
+            {
+              "line": 11,
+              "operator": "aten.mul.Tensor",
+              "distinct_outputs": [
+                {
+                  "shape": [
+                    1,
+                    264,
+                    576
+                  ],
+                  "dtype": "torch.float16"
+                }
+              ]
+            },
+            {
+              "line": 8,
+              "operator": "aten._to_copy.default",
+              "distinct_outputs": [
+                {
+                  "shape": [
+                    1,
+                    264,
+                    576
+                  ],
+                  "dtype": "torch.float32"
+                }
+              ]
+            },
+            {
+              "line": 9,
+              "operator": "aten.pow.Tensor_Scalar",
+              "distinct_outputs": [
+                {
+                  "shape": [
+                    1,
+                    264,
+                    576
+                  ],
+                  "dtype": "torch.float32"
+                }
+              ]
+            },
+            {
+              "line": 9,
+              "operator": "aten.mean.dim",
+              "distinct_outputs": [
+                {
+                  "shape": [
+                    1,
+                    264,
+                    1
+                  ],
+                  "dtype": "torch.float32"
+                }
+              ]
+            },
+            {
+              "line": 10,
+              "operator": "aten.add.Tensor",
+              "distinct_outputs": [
+                {
+                  "shape": [
+                    1,
+                    264,
+                    1
+                  ],
+                  "dtype": "torch.float32"
+                }
+              ]
+            },
+            {
+              "line": 10,
+              "operator": "aten.rsqrt.default",
+              "distinct_outputs": [
+                {
+                  "shape": [
+                    1,
+                    264,
+                    1
+                  ],
+                  "dtype": "torch.float32"
+                }
+              ]
+            },
+            {
+              "line": 10,
+              "operator": "aten.mul.Tensor",
+              "distinct_outputs": [
+                {
+                  "shape": [
+                    1,
+                    264,
+                    576
+                  ],
+                  "dtype": "torch.float32"
+                }
+              ]
+            },
+            {
+              "line": 11,
+              "operator": "aten._to_copy.default",
+              "distinct_outputs": [
+                {
+                  "shape": [
+                    1,
+                    264,
+                    576
+                  ],
+                  "dtype": "torch.float16"
+                }
+              ]
+            },
+            {
+              "line": 11,
+              "operator": "aten.mul.Tensor",
+              "distinct_outputs": [
+                {
+                  "shape": [
+                    1,
+                    264,
+                    576
+                  ],
+                  "dtype": "torch.float16"
+                }
+              ]
+            },
+            {
+              "line": 8,
+              "operator": "aten._to_copy.default",
+              "distinct_outputs": [
+                {
+                  "shape": [
+                    1,
+                    264,
+                    576
+                  ],
+                  "dtype": "torch.float32"
+                }
+              ]
+            },
+            {
+              "line": 9,
+              "operator": "aten.pow.Tensor_Scalar",
+              "distinct_outputs": [
+                {
+                  "shape": [
+                    1,
+                    264,
+                    576
+                  ],
+                  "dtype": "torch.float32"
+                }
+              ]
+            },
+            {
+              "line": 9,
+              "operator": "aten.mean.dim",
+              "distinct_outputs": [
+                {
+                  "shape": [
+                    1,
+                    264,
+                    1
+                  ],
+                  "dtype": "torch.float32"
+                }
+              ]
+            },
+            {
+              "line": 10,
+              "operator": "aten.add.Tensor",
+              "distinct_outputs": [
+                {
+                  "shape": [
+                    1,
+                    264,
+                    1
+                  ],
+                  "dtype": "torch.float32"
+                }
+              ]
+            },
+            {
+              "line": 10,
+              "operator": "aten.rsqrt.default",
+              "distinct_outputs": [
+                {
+                  "shape": [
+                    1,
+                    264,
+                    1
+                  ],
+                  "dtype": "torch.float32"
+                }
+              ]
+            },
+            {
+              "line": 10,
+              "operator": "aten.mul.Tensor",
+              "distinct_outputs": [
+                {
+                  "shape": [
+                    1,
+                    264,
+                    576
+                  ],
+                  "dtype": "torch.float32"
+                }
+              ]
+            },
+            {
+              "line": 11,
+              "operator": "aten._to_copy.default",
+              "distinct_outputs": [
+                {
+                  "shape": [
+                    1,
+                    264,
+                    576
+                  ],
+                  "dtype": "torch.float16"
+                }
+              ]
+            },
+            {
+              "line": 11,
+              "operator": "aten.mul.Tensor",
+              "distinct_outputs": [
+                {
+                  "shape": [
+                    1,
+                    264,
+                    576
+                  ],
+                  "dtype": "torch.float16"
+                }
+              ]
+            }
+          ],
+          "kernel_count": 24,
+          "kernel_cuda_us": 66.94400000000496,
+          "kernel_names": [
+            "_ZN2at6native27unrolled_elementwise_kernelIZZZNS0_23direct_copy_kernel_cudaERNS_18TensorIteratorBaseEENKUlvE1_clEvENKUlvE5_clEvEUlfE_St5arrayIPcLy2EELi4E23TrivialOffsetCalculatorILi1EjESB_NS0_6memory12LoadWithCastILi1EEENSC_13StoreWithCastILi1EEEEEviT_T0_T2_T3_T4_T5_",
+            "_ZN2at6native29vectorized_elementwise_kernelILi4EZNS0_50_GLOBAL__N__f7789698_12_PowKernel_cu_9e36e7e8_899229pow_tensor_scalar_kernel_implIffEEvRNS_18TensorIteratorBaseET0_EUlfE_St5arrayIPcLy2EEEEviS6_T1_",
+            "_ZN2at6native13reduce_kernelILi512ELi1ENS0_8ReduceOpIfNS0_7MeanOpsIffffEEjfLi4ELi4EEEEEvT1_",
+            "_ZN2at6native29vectorized_elementwise_kernelILi4ENS0_21CUDAFunctorOnSelf_addIfEESt5arrayIPcLy2EEEEviT0_T1_",
+            "_ZN2at6native29vectorized_elementwise_kernelILi4EZZZNS0_17rsqrt_kernel_cudaERNS_18TensorIteratorBaseEENKUlvE0_clEvENKUlvE0_clEvEUlfE_St5arrayIPcLy2EEEEviT0_T1_",
+            "_ZN2at6native18elementwise_kernelILi128ELi2EZNS0_22gpu_kernel_impl_nocastINS0_13BinaryFunctorIfffNS0_15binary_internal10MulFunctorIfEEEEEEvRNS_18TensorIteratorBaseERKT_EUliE_EEviT1_",
+            "_ZN2at6native29vectorized_elementwise_kernelILi4EZNS0_24float16_copy_kernel_cudaERNS_18TensorIteratorBaseEEUlfE_St5arrayIPcLy2EEEEviT0_T1_",
+            "_ZN2at6native18elementwise_kernelILi128ELi4EZNS0_22gpu_kernel_impl_nocastINS0_13BinaryFunctorIN3c104HalfES5_S5_NS0_15binary_internal10MulFunctorIfEEEEEEvRNS_18TensorIteratorBaseERKT_EUliE_EEviT1_",
+            "_ZN2at6native27unrolled_elementwise_kernelIZZZNS0_23direct_copy_kernel_cudaERNS_18TensorIteratorBaseEENKUlvE1_clEvENKUlvE5_clEvEUlfE_St5arrayIPcLy2EELi4E23TrivialOffsetCalculatorILi1EjESB_NS0_6memory12LoadWithCastILi1EEENSC_13StoreWithCastILi1EEEEEviT_T0_T2_T3_T4_T5_",
+            "_ZN2at6native29vectorized_elementwise_kernelILi4EZNS0_50_GLOBAL__N__f7789698_12_PowKernel_cu_9e36e7e8_899229pow_tensor_scalar_kernel_implIffEEvRNS_18TensorIteratorBaseET0_EUlfE_St5arrayIPcLy2EEEEviS6_T1_",
+            "_ZN2at6native13reduce_kernelILi512ELi1ENS0_8ReduceOpIfNS0_7MeanOpsIffffEEjfLi4ELi4EEEEEvT1_",
+            "_ZN2at6native29vectorized_elementwise_kernelILi4ENS0_21CUDAFunctorOnSelf_addIfEESt5arrayIPcLy2EEEEviT0_T1_",
+            "_ZN2at6native29vectorized_elementwise_kernelILi4EZZZNS0_17rsqrt_kernel_cudaERNS_18TensorIteratorBaseEENKUlvE0_clEvENKUlvE0_clEvEUlfE_St5arrayIPcLy2EEEEviT0_T1_",
+            "_ZN2at6native18elementwise_kernelILi128ELi2EZNS0_22gpu_kernel_impl_nocastINS0_13BinaryFunctorIfffNS0_15binary_internal10MulFunctorIfEEEEEEvRNS_18TensorIteratorBaseERKT_EUliE_EEviT1_",
+            "_ZN2at6native29vectorized_elementwise_kernelILi4EZNS0_24float16_copy_kernel_cudaERNS_18TensorIteratorBaseEEUlfE_St5arrayIPcLy2EEEEviT0_T1_",
+            "_ZN2at6native18elementwise_kernelILi128ELi4EZNS0_22gpu_kernel_impl_nocastINS0_13BinaryFunctorIN3c104HalfES5_S5_NS0_15binary_internal10MulFunctorIfEEEEEEvRNS_18TensorIteratorBaseERKT_EUliE_EEviT1_",
+            "_ZN2at6native27unrolled_elementwise_kernelIZZZNS0_23direct_copy_kernel_cudaERNS_18TensorIteratorBaseEENKUlvE1_clEvENKUlvE5_clEvEUlfE_St5arrayIPcLy2EELi4E23TrivialOffsetCalculatorILi1EjESB_NS0_6memory12LoadWithCastILi1EEENSC_13StoreWithCastILi1EEEEEviT_T0_T2_T3_T4_T5_",
+            "_ZN2at6native29vectorized_elementwise_kernelILi4EZNS0_50_GLOBAL__N__f7789698_12_PowKernel_cu_9e36e7e8_899229pow_tensor_scalar_kernel_implIffEEvRNS_18TensorIteratorBaseET0_EUlfE_St5arrayIPcLy2EEEEviS6_T1_",
+            "_ZN2at6native13reduce_kernelILi512ELi1ENS0_8ReduceOpIfNS0_7MeanOpsIffffEEjfLi4ELi4EEEEEvT1_",
+            "_ZN2at6native29vectorized_elementwise_kernelILi4ENS0_21CUDAFunctorOnSelf_addIfEESt5arrayIPcLy2EEEEviT0_T1_",
+            "_ZN2at6native29vectorized_elementwise_kernelILi4EZZZNS0_17rsqrt_kernel_cudaERNS_18TensorIteratorBaseEENKUlvE0_clEvENKUlvE0_clEvEUlfE_St5arrayIPcLy2EEEEviT0_T1_",
+            "_ZN2at6native18elementwise_kernelILi128ELi2EZNS0_22gpu_kernel_impl_nocastINS0_13BinaryFunctorIfffNS0_15binary_internal10MulFunctorIfEEEEEEvRNS_18TensorIteratorBaseERKT_EUliE_EEviT1_",
+            "_ZN2at6native29vectorized_elementwise_kernelILi4EZNS0_24float16_copy_kernel_cudaERNS_18TensorIteratorBaseEEUlfE_St5arrayIPcLy2EEEEviT0_T1_",
+            "_ZN2at6native18elementwise_kernelILi128ELi4EZNS0_22gpu_kernel_impl_nocastINS0_13BinaryFunctorIN3c104HalfES5_S5_NS0_15binary_internal10MulFunctorIfEEEEEEvRNS_18TensorIteratorBaseERKT_EUliE_EEviT1_"
+          ],
+          "device_copy_or_set_events": 0
+        }
+      },
+      "candidate": {
+        "rows": [
+          {
+            "line": 8,
+            "operator": "aten._to_copy.default",
+            "shapes": [
+              [
+                1,
+                264,
+                576
+              ]
+            ],
+            "calls": 3,
+            "cuda_us": 14.528000000000247,
+            "cpu_us": 0
+          },
+          {
+            "line": 10,
+            "operator": "aten.mul.Tensor",
+            "shapes": [
+              [
+                576
+              ],
+              [
+                1,
+                264,
+                576
+              ]
+            ],
+            "calls": 3,
+            "cuda_us": 11.072000000000116,
+            "cpu_us": 0
+          },
+          {
+            "line": 9,
+            "operator": "aten._fused_rms_norm.default",
+            "shapes": [
+              [
+                1,
+                264,
+                576
+              ]
+            ],
+            "calls": 3,
+            "cuda_us": 10.528000000000247,
+            "cpu_us": 0
+          },
+          {
+            "line": 10,
+            "operator": "aten._to_copy.default",
+            "shapes": [
+              [
+                1,
+                264,
+                576
+              ]
+            ],
+            "calls": 3,
+            "cuda_us": 5.505000000000109,
+            "cpu_us": 0
+          }
+        ],
+        "limitation": null,
+        "timing": "pytorch_profiler_cuda_us",
+        "repeats": 3,
+        "execution": {
+          "dispatches": [
+            {
+              "line": 8,
+              "operator": "aten._to_copy.default",
+              "distinct_outputs": [
+                {
+                  "shape": [
+                    1,
+                    264,
+                    576
+                  ],
+                  "dtype": "torch.float32"
+                }
+              ]
+            },
+            {
+              "line": 9,
+              "operator": "aten._fused_rms_norm.default",
+              "distinct_outputs": [
+                {
+                  "shape": [
+                    1,
+                    264,
+                    576
+                  ],
+                  "dtype": "torch.float32"
+                },
+                {
+                  "shape": [
+                    1,
+                    264,
+                    1
+                  ],
+                  "dtype": "torch.float32"
+                }
+              ]
+            },
+            {
+              "line": 10,
+              "operator": "aten._to_copy.default",
+              "distinct_outputs": [
+                {
+                  "shape": [
+                    1,
+                    264,
+                    576
+                  ],
+                  "dtype": "torch.float16"
+                }
+              ]
+            },
+            {
+              "line": 10,
+              "operator": "aten.mul.Tensor",
+              "distinct_outputs": [
+                {
+                  "shape": [
+                    1,
+                    264,
+                    576
+                  ],
+                  "dtype": "torch.float16"
+                }
+              ]
+            },
+            {
+              "line": 8,
+              "operator": "aten._to_copy.default",
+              "distinct_outputs": [
+                {
+                  "shape": [
+                    1,
+                    264,
+                    576
+                  ],
+                  "dtype": "torch.float32"
+                }
+              ]
+            },
+            {
+              "line": 9,
+              "operator": "aten._fused_rms_norm.default",
+              "distinct_outputs": [
+                {
+                  "shape": [
+                    1,
+                    264,
+                    576
+                  ],
+                  "dtype": "torch.float32"
+                },
+                {
+                  "shape": [
+                    1,
+                    264,
+                    1
+                  ],
+                  "dtype": "torch.float32"
+                }
+              ]
+            },
+            {
+              "line": 10,
+              "operator": "aten._to_copy.default",
+              "distinct_outputs": [
+                {
+                  "shape": [
+                    1,
+                    264,
+                    576
+                  ],
+                  "dtype": "torch.float16"
+                }
+              ]
+            },
+            {
+              "line": 10,
+              "operator": "aten.mul.Tensor",
+              "distinct_outputs": [
+                {
+                  "shape": [
+                    1,
+                    264,
+                    576
+                  ],
+                  "dtype": "torch.float16"
+                }
+              ]
+            },
+            {
+              "line": 8,
+              "operator": "aten._to_copy.default",
+              "distinct_outputs": [
+                {
+                  "shape": [
+                    1,
+                    264,
+                    576
+                  ],
+                  "dtype": "torch.float32"
+                }
+              ]
+            },
+            {
+              "line": 9,
+              "operator": "aten._fused_rms_norm.default",
+              "distinct_outputs": [
+                {
+                  "shape": [
+                    1,
+                    264,
+                    576
+                  ],
+                  "dtype": "torch.float32"
+                },
+                {
+                  "shape": [
+                    1,
+                    264,
+                    1
+                  ],
+                  "dtype": "torch.float32"
+                }
+              ]
+            },
+            {
+              "line": 10,
+              "operator": "aten._to_copy.default",
+              "distinct_outputs": [
+                {
+                  "shape": [
+                    1,
+                    264,
+                    576
+                  ],
+                  "dtype": "torch.float16"
+                }
+              ]
+            },
+            {
+              "line": 10,
+              "operator": "aten.mul.Tensor",
+              "distinct_outputs": [
+                {
+                  "shape": [
+                    1,
+                    264,
+                    576
+                  ],
+                  "dtype": "torch.float16"
+                }
+              ]
+            }
+          ],
+          "kernel_count": 12,
+          "kernel_cuda_us": 41.63300000000072,
+          "kernel_names": [
+            "_ZN2at6native27unrolled_elementwise_kernelIZZZNS0_23direct_copy_kernel_cudaERNS_18TensorIteratorBaseEENKUlvE1_clEvENKUlvE5_clEvEUlfE_St5arrayIPcLy2EELi4E23TrivialOffsetCalculatorILi1EjESB_NS0_6memory12LoadWithCastILi1EEENSC_13StoreWithCastILi1EEEEEviT_T0_T2_T3_T4_T5_",
+            "_ZN2at6native53_GLOBAL__N__87a90936_20_layer_norm_kernel_cu_3ff0b71f28vectorized_layer_norm_kernelIffLb1EEEviT0_PKT_S6_S6_PS3_S7_PS4_",
+            "_ZN2at6native29vectorized_elementwise_kernelILi4EZNS0_24float16_copy_kernel_cudaERNS_18TensorIteratorBaseEEUlfE_St5arrayIPcLy2EEEEviT0_T1_",
+            "_ZN2at6native18elementwise_kernelILi128ELi4EZNS0_22gpu_kernel_impl_nocastINS0_13BinaryFunctorIN3c104HalfES5_S5_NS0_15binary_internal10MulFunctorIfEEEEEEvRNS_18TensorIteratorBaseERKT_EUliE_EEviT1_",
+            "_ZN2at6native27unrolled_elementwise_kernelIZZZNS0_23direct_copy_kernel_cudaERNS_18TensorIteratorBaseEENKUlvE1_clEvENKUlvE5_clEvEUlfE_St5arrayIPcLy2EELi4E23TrivialOffsetCalculatorILi1EjESB_NS0_6memory12LoadWithCastILi1EEENSC_13StoreWithCastILi1EEEEEviT_T0_T2_T3_T4_T5_",
+            "_ZN2at6native53_GLOBAL__N__87a90936_20_layer_norm_kernel_cu_3ff0b71f28vectorized_layer_norm_kernelIffLb1EEEviT0_PKT_S6_S6_PS3_S7_PS4_",
+            "_ZN2at6native29vectorized_elementwise_kernelILi4EZNS0_24float16_copy_kernel_cudaERNS_18TensorIteratorBaseEEUlfE_St5arrayIPcLy2EEEEviT0_T1_",
+            "_ZN2at6native18elementwise_kernelILi128ELi4EZNS0_22gpu_kernel_impl_nocastINS0_13BinaryFunctorIN3c104HalfES5_S5_NS0_15binary_internal10MulFunctorIfEEEEEEvRNS_18TensorIteratorBaseERKT_EUliE_EEviT1_",
+            "_ZN2at6native27unrolled_elementwise_kernelIZZZNS0_23direct_copy_kernel_cudaERNS_18TensorIteratorBaseEENKUlvE1_clEvENKUlvE5_clEvEUlfE_St5arrayIPcLy2EELi4E23TrivialOffsetCalculatorILi1EjESB_NS0_6memory12LoadWithCastILi1EEENSC_13StoreWithCastILi1EEEEEviT_T0_T2_T3_T4_T5_",
+            "_ZN2at6native53_GLOBAL__N__87a90936_20_layer_norm_kernel_cu_3ff0b71f28vectorized_layer_norm_kernelIffLb1EEEviT0_PKT_S6_S6_PS3_S7_PS4_",
+            "_ZN2at6native29vectorized_elementwise_kernelILi4EZNS0_24float16_copy_kernel_cudaERNS_18TensorIteratorBaseEEUlfE_St5arrayIPcLy2EEEEviT0_T1_",
+            "_ZN2at6native18elementwise_kernelILi128ELi4EZNS0_22gpu_kernel_impl_nocastINS0_13BinaryFunctorIN3c104HalfES5_S5_NS0_15binary_internal10MulFunctorIfEEEEEEvRNS_18TensorIteratorBaseERKT_EUliE_EEviT1_"
+          ],
+          "device_copy_or_set_events": 0
+        }
+      }
+    },
+    "decode": {
+      "baseline": {
+        "rows": [
+          {
+            "line": 8,
+            "operator": "aten._to_copy.default",
+            "shapes": [
+              [
+                1,
+                1,
+                576
+              ]
+            ],
+            "calls": 3,
+            "cuda_us": 9.407000000000153,
+            "cpu_us": 0
+          },
+          {
+            "line": 9,
+            "operator": "aten.mean.dim",
+            "shapes": [
+              [
+                1,
+                1,
+                576
+              ]
+            ],
+            "calls": 3,
+            "cuda_us": 8.736000000000331,
+            "cpu_us": 0
+          },
+          {
+            "line": 10,
+            "operator": "aten.mul.Tensor",
+            "shapes": [
+              [
+                1,
+                1,
+                576
+              ],
+              [
+                1,
+                1,
+                1
+              ]
+            ],
+            "calls": 3,
+            "cuda_us": 6.015999999999167,
+            "cpu_us": 0
+          },
+          {
+            "line": 11,
+            "operator": "aten.mul.Tensor",
+            "shapes": [
+              [
+                576
+              ],
+              [
+                1,
+                1,
+                576
+              ]
+            ],
+            "calls": 3,
+            "cuda_us": 4.639999999999418,
+            "cpu_us": 0
+          },
+          {
+            "line": 11,
+            "operator": "aten._to_copy.default",
+            "shapes": [
+              [
+                1,
+                1,
+                576
+              ]
+            ],
+            "calls": 3,
+            "cuda_us": 4.543999999999869,
+            "cpu_us": 0
+          },
+          {
+            "line": 9,
+            "operator": "aten.pow.Tensor_Scalar",
+            "shapes": [
+              [
+                1,
+                1,
+                576
+              ]
+            ],
+            "calls": 3,
+            "cuda_us": 4.5109999999995125,
+            "cpu_us": 0
+          },
+          {
+            "line": 10,
+            "operator": "aten.rsqrt.default",
+            "shapes": [
+              [
+                1,
+                1,
+                1
+              ]
+            ],
+            "calls": 3,
+            "cuda_us": 4.256999999999607,
+            "cpu_us": 0
+          },
+          {
+            "line": 10,
+            "operator": "aten.add.Tensor",
+            "shapes": [
+              [
+                1,
+                1,
+                1
+              ]
+            ],
+            "calls": 3,
+            "cuda_us": 4.193000000000666,
+            "cpu_us": 0
+          }
+        ],
+        "limitation": null,
+        "timing": "pytorch_profiler_cuda_us",
+        "repeats": 3,
+        "execution": {
+          "dispatches": [
+            {
+              "line": 8,
+              "operator": "aten._to_copy.default",
+              "distinct_outputs": [
+                {
+                  "shape": [
+                    1,
+                    1,
+                    576
+                  ],
+                  "dtype": "torch.float32"
+                }
+              ]
+            },
+            {
+              "line": 9,
+              "operator": "aten.pow.Tensor_Scalar",
+              "distinct_outputs": [
+                {
+                  "shape": [
+                    1,
+                    1,
+                    576
+                  ],
+                  "dtype": "torch.float32"
+                }
+              ]
+            },
+            {
+              "line": 9,
+              "operator": "aten.mean.dim",
+              "distinct_outputs": [
+                {
+                  "shape": [
+                    1,
+                    1,
+                    1
+                  ],
+                  "dtype": "torch.float32"
+                }
+              ]
+            },
+            {
+              "line": 10,
+              "operator": "aten.add.Tensor",
+              "distinct_outputs": [
+                {
+                  "shape": [
+                    1,
+                    1,
+                    1
+                  ],
+                  "dtype": "torch.float32"
+                }
+              ]
+            },
+            {
+              "line": 10,
+              "operator": "aten.rsqrt.default",
+              "distinct_outputs": [
+                {
+                  "shape": [
+                    1,
+                    1,
+                    1
+                  ],
+                  "dtype": "torch.float32"
+                }
+              ]
+            },
+            {
+              "line": 10,
+              "operator": "aten.mul.Tensor",
+              "distinct_outputs": [
+                {
+                  "shape": [
+                    1,
+                    1,
+                    576
+                  ],
+                  "dtype": "torch.float32"
+                }
+              ]
+            },
+            {
+              "line": 11,
+              "operator": "aten._to_copy.default",
+              "distinct_outputs": [
+                {
+                  "shape": [
+                    1,
+                    1,
+                    576
+                  ],
+                  "dtype": "torch.float16"
+                }
+              ]
+            },
+            {
+              "line": 11,
+              "operator": "aten.mul.Tensor",
+              "distinct_outputs": [
+                {
+                  "shape": [
+                    1,
+                    1,
+                    576
+                  ],
+                  "dtype": "torch.float16"
+                }
+              ]
+            },
+            {
+              "line": 8,
+              "operator": "aten._to_copy.default",
+              "distinct_outputs": [
+                {
+                  "shape": [
+                    1,
+                    1,
+                    576
+                  ],
+                  "dtype": "torch.float32"
+                }
+              ]
+            },
+            {
+              "line": 9,
+              "operator": "aten.pow.Tensor_Scalar",
+              "distinct_outputs": [
+                {
+                  "shape": [
+                    1,
+                    1,
+                    576
+                  ],
+                  "dtype": "torch.float32"
+                }
+              ]
+            },
+            {
+              "line": 9,
+              "operator": "aten.mean.dim",
+              "distinct_outputs": [
+                {
+                  "shape": [
+                    1,
+                    1,
+                    1
+                  ],
+                  "dtype": "torch.float32"
+                }
+              ]
+            },
+            {
+              "line": 10,
+              "operator": "aten.add.Tensor",
+              "distinct_outputs": [
+                {
+                  "shape": [
+                    1,
+                    1,
+                    1
+                  ],
+                  "dtype": "torch.float32"
+                }
+              ]
+            },
+            {
+              "line": 10,
+              "operator": "aten.rsqrt.default",
+              "distinct_outputs": [
+                {
+                  "shape": [
+                    1,
+                    1,
+                    1
+                  ],
+                  "dtype": "torch.float32"
+                }
+              ]
+            },
+            {
+              "line": 10,
+              "operator": "aten.mul.Tensor",
+              "distinct_outputs": [
+                {
+                  "shape": [
+                    1,
+                    1,
+                    576
+                  ],
+                  "dtype": "torch.float32"
+                }
+              ]
+            },
+            {
+              "line": 11,
+              "operator": "aten._to_copy.default",
+              "distinct_outputs": [
+                {
+                  "shape": [
+                    1,
+                    1,
+                    576
+                  ],
+                  "dtype": "torch.float16"
+                }
+              ]
+            },
+            {
+              "line": 11,
+              "operator": "aten.mul.Tensor",
+              "distinct_outputs": [
+                {
+                  "shape": [
+                    1,
+                    1,
+                    576
+                  ],
+                  "dtype": "torch.float16"
+                }
+              ]
+            },
+            {
+              "line": 8,
+              "operator": "aten._to_copy.default",
+              "distinct_outputs": [
+                {
+                  "shape": [
+                    1,
+                    1,
+                    576
+                  ],
+                  "dtype": "torch.float32"
+                }
+              ]
+            },
+            {
+              "line": 9,
+              "operator": "aten.pow.Tensor_Scalar",
+              "distinct_outputs": [
+                {
+                  "shape": [
+                    1,
+                    1,
+                    576
+                  ],
+                  "dtype": "torch.float32"
+                }
+              ]
+            },
+            {
+              "line": 9,
+              "operator": "aten.mean.dim",
+              "distinct_outputs": [
+                {
+                  "shape": [
+                    1,
+                    1,
+                    1
+                  ],
+                  "dtype": "torch.float32"
+                }
+              ]
+            },
+            {
+              "line": 10,
+              "operator": "aten.add.Tensor",
+              "distinct_outputs": [
+                {
+                  "shape": [
+                    1,
+                    1,
+                    1
+                  ],
+                  "dtype": "torch.float32"
+                }
+              ]
+            },
+            {
+              "line": 10,
+              "operator": "aten.rsqrt.default",
+              "distinct_outputs": [
+                {
+                  "shape": [
+                    1,
+                    1,
+                    1
+                  ],
+                  "dtype": "torch.float32"
+                }
+              ]
+            },
+            {
+              "line": 10,
+              "operator": "aten.mul.Tensor",
+              "distinct_outputs": [
+                {
+                  "shape": [
+                    1,
+                    1,
+                    576
+                  ],
+                  "dtype": "torch.float32"
+                }
+              ]
+            },
+            {
+              "line": 11,
+              "operator": "aten._to_copy.default",
+              "distinct_outputs": [
+                {
+                  "shape": [
+                    1,
+                    1,
+                    576
+                  ],
+                  "dtype": "torch.float16"
+                }
+              ]
+            },
+            {
+              "line": 11,
+              "operator": "aten.mul.Tensor",
+              "distinct_outputs": [
+                {
+                  "shape": [
+                    1,
+                    1,
+                    576
+                  ],
+                  "dtype": "torch.float16"
+                }
+              ]
+            }
+          ],
+          "kernel_count": 24,
+          "kernel_cuda_us": 46.30399999999872,
+          "kernel_names": [
+            "_ZN2at6native27unrolled_elementwise_kernelIZZZNS0_23direct_copy_kernel_cudaERNS_18TensorIteratorBaseEENKUlvE1_clEvENKUlvE5_clEvEUlfE_St5arrayIPcLy2EELi4E23TrivialOffsetCalculatorILi1EjESB_NS0_6memory12LoadWithCastILi1EEENSC_13StoreWithCastILi1EEEEEviT_T0_T2_T3_T4_T5_",
+            "_ZN2at6native29vectorized_elementwise_kernelILi4EZNS0_50_GLOBAL__N__f7789698_12_PowKernel_cu_9e36e7e8_899229pow_tensor_scalar_kernel_implIffEEvRNS_18TensorIteratorBaseET0_EUlfE_St5arrayIPcLy2EEEEviS6_T1_",
+            "_ZN2at6native13reduce_kernelILi512ELi1ENS0_8ReduceOpIfNS0_7MeanOpsIffffEEjfLi4ELi4EEEEEvT1_",
+            "_ZN2at6native29vectorized_elementwise_kernelILi4ENS0_21CUDAFunctorOnSelf_addIfEESt5arrayIPcLy2EEEEviT0_T1_",
+            "_ZN2at6native29vectorized_elementwise_kernelILi4EZZZNS0_17rsqrt_kernel_cudaERNS_18TensorIteratorBaseEENKUlvE0_clEvENKUlvE0_clEvEUlfE_St5arrayIPcLy2EEEEviT0_T1_",
+            "_ZN2at6native18elementwise_kernelILi128ELi2EZNS0_22gpu_kernel_impl_nocastINS0_13BinaryFunctorIfffNS0_15binary_internal10MulFunctorIfEEEEEEvRNS_18TensorIteratorBaseERKT_EUliE_EEviT1_",
+            "_ZN2at6native29vectorized_elementwise_kernelILi4EZNS0_24float16_copy_kernel_cudaERNS_18TensorIteratorBaseEEUlfE_St5arrayIPcLy2EEEEviT0_T1_",
+            "_ZN2at6native29vectorized_elementwise_kernelILi4ENS0_13BinaryFunctorIN3c104HalfES4_S4_NS0_15binary_internal10MulFunctorIfEEEESt5arrayIPcLy3EEEEviT0_T1_",
+            "_ZN2at6native27unrolled_elementwise_kernelIZZZNS0_23direct_copy_kernel_cudaERNS_18TensorIteratorBaseEENKUlvE1_clEvENKUlvE5_clEvEUlfE_St5arrayIPcLy2EELi4E23TrivialOffsetCalculatorILi1EjESB_NS0_6memory12LoadWithCastILi1EEENSC_13StoreWithCastILi1EEEEEviT_T0_T2_T3_T4_T5_",
+            "_ZN2at6native29vectorized_elementwise_kernelILi4EZNS0_50_GLOBAL__N__f7789698_12_PowKernel_cu_9e36e7e8_899229pow_tensor_scalar_kernel_implIffEEvRNS_18TensorIteratorBaseET0_EUlfE_St5arrayIPcLy2EEEEviS6_T1_",
+            "_ZN2at6native13reduce_kernelILi512ELi1ENS0_8ReduceOpIfNS0_7MeanOpsIffffEEjfLi4ELi4EEEEEvT1_",
+            "_ZN2at6native29vectorized_elementwise_kernelILi4ENS0_21CUDAFunctorOnSelf_addIfEESt5arrayIPcLy2EEEEviT0_T1_",
+            "_ZN2at6native29vectorized_elementwise_kernelILi4EZZZNS0_17rsqrt_kernel_cudaERNS_18TensorIteratorBaseEENKUlvE0_clEvENKUlvE0_clEvEUlfE_St5arrayIPcLy2EEEEviT0_T1_",
+            "_ZN2at6native18elementwise_kernelILi128ELi2EZNS0_22gpu_kernel_impl_nocastINS0_13BinaryFunctorIfffNS0_15binary_internal10MulFunctorIfEEEEEEvRNS_18TensorIteratorBaseERKT_EUliE_EEviT1_",
+            "_ZN2at6native29vectorized_elementwise_kernelILi4EZNS0_24float16_copy_kernel_cudaERNS_18TensorIteratorBaseEEUlfE_St5arrayIPcLy2EEEEviT0_T1_",
+            "_ZN2at6native29vectorized_elementwise_kernelILi4ENS0_13BinaryFunctorIN3c104HalfES4_S4_NS0_15binary_internal10MulFunctorIfEEEESt5arrayIPcLy3EEEEviT0_T1_",
+            "_ZN2at6native27unrolled_elementwise_kernelIZZZNS0_23direct_copy_kernel_cudaERNS_18TensorIteratorBaseEENKUlvE1_clEvENKUlvE5_clEvEUlfE_St5arrayIPcLy2EELi4E23TrivialOffsetCalculatorILi1EjESB_NS0_6memory12LoadWithCastILi1EEENSC_13StoreWithCastILi1EEEEEviT_T0_T2_T3_T4_T5_",
+            "_ZN2at6native29vectorized_elementwise_kernelILi4EZNS0_50_GLOBAL__N__f7789698_12_PowKernel_cu_9e36e7e8_899229pow_tensor_scalar_kernel_implIffEEvRNS_18TensorIteratorBaseET0_EUlfE_St5arrayIPcLy2EEEEviS6_T1_",
+            "_ZN2at6native13reduce_kernelILi512ELi1ENS0_8ReduceOpIfNS0_7MeanOpsIffffEEjfLi4ELi4EEEEEvT1_",
+            "_ZN2at6native29vectorized_elementwise_kernelILi4ENS0_21CUDAFunctorOnSelf_addIfEESt5arrayIPcLy2EEEEviT0_T1_",
+            "_ZN2at6native29vectorized_elementwise_kernelILi4EZZZNS0_17rsqrt_kernel_cudaERNS_18TensorIteratorBaseEENKUlvE0_clEvENKUlvE0_clEvEUlfE_St5arrayIPcLy2EEEEviT0_T1_",
+            "_ZN2at6native18elementwise_kernelILi128ELi2EZNS0_22gpu_kernel_impl_nocastINS0_13BinaryFunctorIfffNS0_15binary_internal10MulFunctorIfEEEEEEvRNS_18TensorIteratorBaseERKT_EUliE_EEviT1_",
+            "_ZN2at6native29vectorized_elementwise_kernelILi4EZNS0_24float16_copy_kernel_cudaERNS_18TensorIteratorBaseEEUlfE_St5arrayIPcLy2EEEEviT0_T1_",
+            "_ZN2at6native29vectorized_elementwise_kernelILi4ENS0_13BinaryFunctorIN3c104HalfES4_S4_NS0_15binary_internal10MulFunctorIfEEEESt5arrayIPcLy3EEEEviT0_T1_"
+          ],
+          "device_copy_or_set_events": 0
+        }
+      },
+      "candidate": {
+        "rows": [
+          {
+            "line": 8,
+            "operator": "aten._to_copy.default",
+            "shapes": [
+              [
+                1,
+                1,
+                576
+              ]
+            ],
+            "calls": 3,
+            "cuda_us": 8.288000000000011,
+            "cpu_us": 0
+          },
+          {
+            "line": 9,
+            "operator": "aten._fused_rms_norm.default",
+            "shapes": [
+              [
+                1,
+                1,
+                576
+              ]
+            ],
+            "calls": 3,
+            "cuda_us": 6.558999999999742,
+            "cpu_us": 0
+          },
+          {
+            "line": 10,
+            "operator": "aten.mul.Tensor",
+            "shapes": [
+              [
+                576
+              ],
+              [
+                1,
+                1,
+                576
+              ]
+            ],
+            "calls": 3,
+            "cuda_us": 4.958999999999378,
+            "cpu_us": 0
+          },
+          {
+            "line": 10,
+            "operator": "aten._to_copy.default",
+            "shapes": [
+              [
+                1,
+                1,
+                576
+              ]
+            ],
+            "calls": 3,
+            "cuda_us": 4.5770000000002256,
+            "cpu_us": 0
+          }
+        ],
+        "limitation": null,
+        "timing": "pytorch_profiler_cuda_us",
+        "repeats": 3,
+        "execution": {
+          "dispatches": [
+            {
+              "line": 8,
+              "operator": "aten._to_copy.default",
+              "distinct_outputs": [
+                {
+                  "shape": [
+                    1,
+                    1,
+                    576
+                  ],
+                  "dtype": "torch.float32"
+                }
+              ]
+            },
+            {
+              "line": 9,
+              "operator": "aten._fused_rms_norm.default",
+              "distinct_outputs": [
+                {
+                  "shape": [
+                    1,
+                    1,
+                    576
+                  ],
+                  "dtype": "torch.float32"
+                },
+                {
+                  "shape": [
+                    1,
+                    1,
+                    1
+                  ],
+                  "dtype": "torch.float32"
+                }
+              ]
+            },
+            {
+              "line": 10,
+              "operator": "aten._to_copy.default",
+              "distinct_outputs": [
+                {
+                  "shape": [
+                    1,
+                    1,
+                    576
+                  ],
+                  "dtype": "torch.float16"
+                }
+              ]
+            },
+            {
+              "line": 10,
+              "operator": "aten.mul.Tensor",
+              "distinct_outputs": [
+                {
+                  "shape": [
+                    1,
+                    1,
+                    576
+                  ],
+                  "dtype": "torch.float16"
+                }
+              ]
+            },
+            {
+              "line": 8,
+              "operator": "aten._to_copy.default",
+              "distinct_outputs": [
+                {
+                  "shape": [
+                    1,
+                    1,
+                    576
+                  ],
+                  "dtype": "torch.float32"
+                }
+              ]
+            },
+            {
+              "line": 9,
+              "operator": "aten._fused_rms_norm.default",
+              "distinct_outputs": [
+                {
+                  "shape": [
+                    1,
+                    1,
+                    576
+                  ],
+                  "dtype": "torch.float32"
+                },
+                {
+                  "shape": [
+                    1,
+                    1,
+                    1
+                  ],
+                  "dtype": "torch.float32"
+                }
+              ]
+            },
+            {
+              "line": 10,
+              "operator": "aten._to_copy.default",
+              "distinct_outputs": [
+                {
+                  "shape": [
+                    1,
+                    1,
+                    576
+                  ],
+                  "dtype": "torch.float16"
+                }
+              ]
+            },
+            {
+              "line": 10,
+              "operator": "aten.mul.Tensor",
+              "distinct_outputs": [
+                {
+                  "shape": [
+                    1,
+                    1,
+                    576
+                  ],
+                  "dtype": "torch.float16"
+                }
+              ]
+            },
+            {
+              "line": 8,
+              "operator": "aten._to_copy.default",
+              "distinct_outputs": [
+                {
+                  "shape": [
+                    1,
+                    1,
+                    576
+                  ],
+                  "dtype": "torch.float32"
+                }
+              ]
+            },
+            {
+              "line": 9,
+              "operator": "aten._fused_rms_norm.default",
+              "distinct_outputs": [
+                {
+                  "shape": [
+                    1,
+                    1,
+                    576
+                  ],
+                  "dtype": "torch.float32"
+                },
+                {
+                  "shape": [
+                    1,
+                    1,
+                    1
+                  ],
+                  "dtype": "torch.float32"
+                }
+              ]
+            },
+            {
+              "line": 10,
+              "operator": "aten._to_copy.default",
+              "distinct_outputs": [
+                {
+                  "shape": [
+                    1,
+                    1,
+                    576
+                  ],
+                  "dtype": "torch.float16"
+                }
+              ]
+            },
+            {
+              "line": 10,
+              "operator": "aten.mul.Tensor",
+              "distinct_outputs": [
+                {
+                  "shape": [
+                    1,
+                    1,
+                    576
+                  ],
+                  "dtype": "torch.float16"
+                }
+              ]
+            }
+          ],
+          "kernel_count": 12,
+          "kernel_cuda_us": 24.382999999999356,
+          "kernel_names": [
+            "_ZN2at6native27unrolled_elementwise_kernelIZZZNS0_23direct_copy_kernel_cudaERNS_18TensorIteratorBaseEENKUlvE1_clEvENKUlvE5_clEvEUlfE_St5arrayIPcLy2EELi4E23TrivialOffsetCalculatorILi1EjESB_NS0_6memory12LoadWithCastILi1EEENSC_13StoreWithCastILi1EEEEEviT_T0_T2_T3_T4_T5_",
+            "_ZN2at6native53_GLOBAL__N__87a90936_20_layer_norm_kernel_cu_3ff0b71f28vectorized_layer_norm_kernelIffLb1EEEviT0_PKT_S6_S6_PS3_S7_PS4_",
+            "_ZN2at6native29vectorized_elementwise_kernelILi4EZNS0_24float16_copy_kernel_cudaERNS_18TensorIteratorBaseEEUlfE_St5arrayIPcLy2EEEEviT0_T1_",
+            "_ZN2at6native29vectorized_elementwise_kernelILi4ENS0_13BinaryFunctorIN3c104HalfES4_S4_NS0_15binary_internal10MulFunctorIfEEEESt5arrayIPcLy3EEEEviT0_T1_",
+            "_ZN2at6native27unrolled_elementwise_kernelIZZZNS0_23direct_copy_kernel_cudaERNS_18TensorIteratorBaseEENKUlvE1_clEvENKUlvE5_clEvEUlfE_St5arrayIPcLy2EELi4E23TrivialOffsetCalculatorILi1EjESB_NS0_6memory12LoadWithCastILi1EEENSC_13StoreWithCastILi1EEEEEviT_T0_T2_T3_T4_T5_",
+            "_ZN2at6native53_GLOBAL__N__87a90936_20_layer_norm_kernel_cu_3ff0b71f28vectorized_layer_norm_kernelIffLb1EEEviT0_PKT_S6_S6_PS3_S7_PS4_",
+            "_ZN2at6native29vectorized_elementwise_kernelILi4EZNS0_24float16_copy_kernel_cudaERNS_18TensorIteratorBaseEEUlfE_St5arrayIPcLy2EEEEviT0_T1_",
+            "_ZN2at6native29vectorized_elementwise_kernelILi4ENS0_13BinaryFunctorIN3c104HalfES4_S4_NS0_15binary_internal10MulFunctorIfEEEESt5arrayIPcLy3EEEEviT0_T1_",
+            "_ZN2at6native27unrolled_elementwise_kernelIZZZNS0_23direct_copy_kernel_cudaERNS_18TensorIteratorBaseEENKUlvE1_clEvENKUlvE5_clEvEUlfE_St5arrayIPcLy2EELi4E23TrivialOffsetCalculatorILi1EjESB_NS0_6memory12LoadWithCastILi1EEENSC_13StoreWithCastILi1EEEEEviT_T0_T2_T3_T4_T5_",
+            "_ZN2at6native53_GLOBAL__N__87a90936_20_layer_norm_kernel_cu_3ff0b71f28vectorized_layer_norm_kernelIffLb1EEEviT0_PKT_S6_S6_PS3_S7_PS4_",
+            "_ZN2at6native29vectorized_elementwise_kernelILi4EZNS0_24float16_copy_kernel_cudaERNS_18TensorIteratorBaseEEUlfE_St5arrayIPcLy2EEEEviT0_T1_",
+            "_ZN2at6native29vectorized_elementwise_kernelILi4ENS0_13BinaryFunctorIN3c104HalfES4_S4_NS0_15binary_internal10MulFunctorIfEEEESt5arrayIPcLy3EEEEviT0_T1_"
+          ],
+          "device_copy_or_set_events": 0
+        }
+      }
+    }
+  }
+}

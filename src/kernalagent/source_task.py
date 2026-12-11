@@ -2,9 +2,12 @@
 
 import difflib
 import math
+from contextlib import contextmanager
 from pathlib import Path
 from statistics import median
+from tempfile import TemporaryDirectory
 from time import perf_counter
+from zipfile import ZipFile
 
 from .decision import CallJournal
 from .experiment import load_object, save_result, save_text
@@ -352,6 +355,14 @@ def verify_bound_pair(bundle, name, pair, scheduled, binding, samples):
             read_checkpoint(bundle / name, fingerprint([fingerprint(binding), pair_id, order]))):
         raise ValueError(f"source pair binding differs: {name}")
     verify_pair_samples(pair, samples, name)
+
+
+@contextmanager
+def open_source_evidence(path):
+    with TemporaryDirectory(prefix="ka-source-") as temporary, ZipFile(path) as package:
+        folder = Path(temporary)
+        package.extractall(folder)
+        yield folder, verify_source_evidence(folder)
 
 
 def verify_source_evidence(bundle):

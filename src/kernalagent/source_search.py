@@ -16,7 +16,8 @@ from .source_runtime import load_entry, materialize_cases, validate_inputs
 from .source_task import (audit_call, cached, check_candidate, discover_candidates, git_diff_without_final_newline,
                           measure_pairs, pair_schedule, paired_statistics, read_checkpoint, report_heading,
                           source_profiles, sysinfo, verify_bound_pair)
-from .source_proposals import apply_proposal, propose, visible_evidence
+from .source_proposals import apply_proposal, proposal_decision, propose, visible_evidence
+from .source_execution import execution_comparison, execution_facts, revision_seed
 
 FASTER = "候选更快"
 SLOWER = "候选更慢"
@@ -174,7 +175,7 @@ def search(directory, catalog, limits, settings, goal, context, journal, attempt
         candidate = next(row for row in remaining if row["id"] == action["candidate_id"])
         progress("checking", candidate["id"], attempts)
         trial, _ = cached(folder / "attempt.json", fingerprint([turn_identity, candidate["id"]]),
-                          lambda: attempt(folder, candidate | ({"proposal": action["proposal"]} if propose_candidate else {}),
+                          lambda: attempt(folder, candidate | ({"proposal": action["proposal"], "keep": action.get("keep_original")} if propose_candidate else {}),
                                           lambda stage: progress(stage, candidate["id"], attempts)))
         budget -= len(trial_pairs(trial))
         remaining.remove(candidate)
@@ -199,14 +200,14 @@ def proposal_catalog(rule_catalog, plan, limit):
     if rule_catalog["eligible"]:
         raise ValueError("model proposal mode is for entries without an applicable rule")
     frozen = plan["frozen"]
-    ids = [frozen["candidate_id"]] if frozen else [f"proposal-{index}" for index in range(1, limit + 1)]
+    ids = [frozen["candidate_id"]] if frozen else ["proposal-2"] if plan.get("revision_seed") else [f"proposal-{index}" for index in range(1, limit + 1)]
     return {**rule_catalog, "eligible": [{"id": candidate_id, "strategy": "model"} for candidate_id in ids],
             "reason": "model proposals from visible profiling evidence"}
 
 
-def rejected_trial(candidate_id, folder):
+def rejected_trial(candidate_id, folder, *, keep=False):
     return {"candidate_id": candidate_id, "candidate_sha256": None, "folder": folder,
-            "correctness": {}, "measurements": {}, "score": None, "outcome": "proposal_rejected"}
+            "correctness": {}, "measurements": {}, "score": None, "outcome": "keep_original" if keep else "proposal_rejected"}
 
 
 def run_source_search(directory, job, source_path, inputs_path, *, measure, backend=None):
@@ -233,6 +234,7 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
             conditions["proposal"] = proposal_plan
         context = fingerprint(conditions)
         cached(directory / "plan.json", context, lambda: conditions)
+        seed = revision_seed(directory / "seed.zip", proposal_plan, conditions) if proposal_plan and proposal_plan.get("revision_seed") else None
         present = {path.relative_to(directory).as_posix() for path in directory.glob("trials/*/pairs/*.json")}
         committed = set(present)
 
@@ -251,7 +253,7 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
         model = model_settings(model_mode, timeout=75, max_tokens=1200 if proposal_plan else 512,
                                planner_calls=limits["max_candidates"], reviewer_calls=1)
         cases, references = materialize_cases(inputs_settings, raw_inputs)
-        profiles, _ = cached(directory / "profile.json", context, lambda: source_profiles(
+        profiles, _ = cached(directory / "profile.json", context, lambda: seed[2] if seed else source_profiles(
             baseline, directory / "original.py", source, cases, references=references, settings=inputs_settings))
         if any(case[2] != profile["input_sha256"] for case, profile in zip(cases, profiles, strict=True)):
             raise ValueError("replay input hashes changed")
@@ -264,11 +266,26 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
             facts, layouts = visible_evidence(profiles, inputs_settings, proposal_plan["holdouts"], proposal_plan["frozen"])
 
             def propose_candidate(slot, previous, choices, turn):
-                return propose(source, job["entry"], job["goal"], previous, choices, slot, proposal_plan, facts, layouts, journal, model, turn, backend)
+                execution = None
+                enabled = proposal_plan.get("execution_feedback")
+                saved = directory / previous[-1]["folder"] / "candidate.py" if previous else None
+                if seed:
+                    trial, choice, _, code = seed
+                    previous, choices, turn = [trial], [choice], 2
+                    enabled = proposal_plan["revision_seed"]["execution_feedback"]
+                    if enabled:
+                        saved = directory / "seed-candidate.py"
+                        save_text(saved, code)
+                if enabled and previous and previous[-1]["outcome"] == "within_noise":
+                    execution, _ = cached(directory / "execution.json", context, lambda: execution_comparison(
+                        {"baseline": directory / "original.py", "candidate": saved}, job["entry"], inputs_settings,
+                        raw_inputs, proposal_plan["holdouts"]))
+                return propose(source, job["entry"], job["goal"], previous, choices, slot, proposal_plan, facts, layouts,
+                               journal, model, turn, backend, execution=execution)
 
         def attempt(folder, item, update):
             if proposal_plan and item["proposal"] is None:
-                return rejected_trial(item["id"], folder.relative_to(directory).as_posix())
+                return rejected_trial(item["id"], folder.relative_to(directory).as_posix(), keep=item["keep"])
             code = (apply_proposal(source, job["entry"], item["proposal"], facts, strategy=proposal_strategy) if proposal_plan else
                     rewrite_source(source, job["entry"], rewrites[item["id"]]))
             saved = folder / "candidate.py"
@@ -337,8 +354,8 @@ def write_search_report(directory, summary):
     captures = [case for case in summary["inputs"]["scenarios"] if "capture" in case]
     output_labels = {case["name"]: case["capture"]["workload"]["outputs"] for case in captures if "tuple" in case["capture"]["output"]}
     for number, (choice, attempt) in enumerate(zip(summary["choices"], summary["attempts"], strict=True), 1):
-        if attempt["outcome"] == "proposal_rejected":
-            lines.append(f"| {number} | {attempt['candidate_id']} | 已拒绝，见 choice.json | — | — | — | — | — | — | — | — | proposal_rejected |")
+        if attempt["outcome"] in ("proposal_rejected", "keep_original"):
+            lines.append(f"| {number} | {attempt['candidate_id']} | 见 choice.json | — | — | — | — | — | — | — | — | {attempt['outcome']} |")
         for name, check in attempt["correctness"].items():
             measurement = attempt["measurements"].get(name)
             latency = " | ".join(f"{measurement[key]*1000:.3f}" for key in ("baseline_ms", "candidate_ms", "threshold_ms")) if measurement else "— | — | —"
@@ -367,6 +384,12 @@ def write_search_report(directory, summary):
     if proposal_plan := summary.get("proposal"):
         lines.append("本地选择场景（参与候选验收与选择，模型未获布局、检查结果或计时）为 " +
                      ", ".join(proposal_plan["holdouts"]) + "。")
+        if seed := proposal_plan.get("revision_seed"):
+            lines.append(f"共同起点为 [{seed['run_id']} / {seed['candidate_id']}](seed.zip)，本次只计修订成本。")
+            if seed["execution_feedback"]:
+                lines.append("[可见执行追踪](execution.json) 与正式 CUDA Events 样本分别保存。")
+        elif (directory / "execution.json").is_file():
+            lines.append("[可见执行追踪](execution.json) 与正式 CUDA Events 样本分别保存。")
         for attempt, choice in zip(summary["attempts"], summary["choices"], strict=True):
             link = f"[{attempt['candidate_id']} 封存提案]({attempt['folder']}/choice.json)"
             lines.extend(["", f"{link}。GPU 配对 {len(trial_pairs(attempt))}。"])
@@ -377,7 +400,7 @@ def write_search_report(directory, summary):
             if item := choice["proposal"]:
                 lines.append(f"[Diff]({attempt['folder']}/patch.diff) · 引用 {', '.join(item['fact_ids'])}")
             else:
-                lines.append(choice["audit"].get("detail") or choice["audit"]["reason"])
+                lines.append(choice.get("keep_original") or choice["audit"].get("detail") or choice["audit"]["reason"])
     if summary["recommended"]:
         lines.append("[推荐候选代码](candidate.py) · [Unified diff](patch.diff)")
     save_text(directory / "report.md", "\n".join(lines) + "\n")
@@ -406,6 +429,23 @@ def verify_search(bundle, summary, names):
     if catalog != summary["selection"]:
         raise ValueError("source search catalog differs")
     profiles = sealed("profile.json", context)
+    execution = {}
+    revision = proposal_plan.get("revision_seed") if proposal_plan else None
+    live_trace = (proposal_plan and proposal_plan.get("execution_feedback") and len(summary["attempts"]) > 1
+                  and summary["attempts"][0]["outcome"] == "within_noise")
+    if revision:
+        first, _, archived_profiles, _ = revision_seed(bundle / "seed.zip", proposal_plan, plan)
+        if profiles != archived_profiles:
+            raise ValueError("revision baseline hotspots differ from the common seed")
+    if live_trace or (revision and revision["execution_feedback"]):
+        first = first if revision else summary["attempts"][0]
+        observed = sealed("execution.json", context)
+        visible = {row["name"]: row["input_sha256"] for row in profiles if row["name"] not in proposal_plan["holdouts"]}
+        if set(observed["scenarios"]) != set(visible) or any(
+                row["input_sha256"] != visible[label] or row["baseline"]["sha256"] != summary["source_sha256"]
+                or row["candidate"]["sha256"] != first["candidate_sha256"] for label, row in observed["scenarios"].items()):
+            raise ValueError("visible execution trace differs from the seed code or inputs")
+        execution = execution_facts(observed)
     inputs = summary["inputs"]
     syntax = (bundle / "original.py").read_bytes().decode("utf-8")
     validated_inputs = validate_inputs(load_object(bundle / "input-spec.json"), syntax, summary["entry"])
@@ -448,11 +488,15 @@ def verify_search(bundle, summary, names):
             raise ValueError(f"invalid source trial order, code or budget: {folder}")
         if proposal_plan:
             frozen = proposal_plan["frozen"]
-            sealed_proposal = frozen["proposal"] if frozen else choice["audit"].get("output")
-            if choice["proposal"] != sealed_proposal:
+            output = frozen["proposal"] if frozen else choice["audit"].get("output")
+            sealed_proposal, keep = proposal_decision(output)
+            refs = (output or {}).get("execution_fact_ids", [])
+            available = execution if number == 2 or revision else {}
+            if (choice["proposal"] != sealed_proposal or choice.get("keep_original") != keep or
+                    (output and bool(refs) != bool(available)) or any(ref not in available for ref in refs)):
                 raise ValueError(f"proposal differs from the model or replay record: {folder}")
             if sealed_proposal is None:
-                if trial != rejected_trial(candidate, folder) or any(f"{folder}/{name}" in names for name in ("candidate.py", "patch.diff")):
+                if trial != rejected_trial(candidate, folder, keep=keep) or any(f"{folder}/{name}" in names for name in ("candidate.py", "patch.diff")):
                     raise ValueError(f"rejected proposal has candidate artifacts: {folder}")
                 checked.append(candidate)
                 remaining.remove(candidate)

@@ -1,0 +1,7 @@
+{
+  "goal": "Improve whole-entry eager CUDA latency while preserving output values, dtype and layout.",
+  "cases": [
+    {"id": "normalized_blend", "bundle": "../../portfolio/source-proposal-revision/normalized_blend/evidence.zip", "candidate": "proposal-1"},
+    {"id": "gated_logits", "bundle": "../../portfolio/source-execution-feedback/gated-seed.zip", "candidate": "proposal-1"}
+  ]
+}

@@ -473,7 +473,8 @@ def show_source_captures(captures, profiles):
 
 def show_candidate_comparison(source, summary):
     outcomes = {"passed": "通过验收", "within_noise": "收益未超过波动", "regression": "场景性能回退",
-                "correctness_failed": "正确性失败", "untried": "未尝试", "proposal_rejected": "提案被拒绝"}
+                "correctness_failed": "正确性失败", "untried": "未尝试", "proposal_rejected": "提案被拒绝",
+                "keep_original": "建议保留原实现"}
     stops = {"candidate_limit": "达到候选上限", "pair_budget": "剩余预算不足以完成另一候选", "all_candidates_attempted": "候选已全部尝试",
              "no_eligible_candidate": "没有合法候选"}
     st.subheader("候选对照")
@@ -516,11 +517,16 @@ def show_candidate_comparison(source, summary):
             if plan:
                 audit = choice["audit"]
                 st.caption(f"来源 · {audit['source']} · {audit['model']}" if audit else f"封存提案 · {plan['frozen']['run_id']}")
+                if refs := (audit or {}).get("output", {}).get("execution_fact_ids"):
+                    st.caption("引用执行事实 · " + ", ".join(refs))
                 if patch := choice["proposal"]:
                     st.write(patch["hypothesis"])
                     st.caption("引用热点 · " + ", ".join(patch["fact_ids"]))
                 else:
-                    st.error(audit.get("detail") or audit["reason"])
+                    if reason := choice.get("keep_original"):
+                        st.info(reason)
+                    else:
+                        st.error(audit.get("detail") or audit["reason"])
                     st.write("此提案消耗 0 个 GPU 配对。")
                     continue
             for case in summary["inputs"]["scenarios"]:

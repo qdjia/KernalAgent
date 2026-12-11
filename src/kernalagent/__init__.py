@@ -144,6 +144,7 @@ def main() -> int:
     proposal_options.add_argument("--model-proposal", action="store_true", help="request a local PyTorch patch from the configured planner")
     proposal_options.add_argument("--proposal-from", type=Path, help="repeat a winning proposal from an unpacked verified bundle without an API call")
     source_start.add_argument("--proposal-strategy", choices=STRATEGIES, default="contextual")
+    source_start.add_argument("--execution-feedback", action="store_true", help="send visible trace differences for an inconclusive first patch")
     source_start.add_argument("--holdout", action="append", default=[], help="scenario excluded from model prompts; repeat for multiple scenarios")
     source_commands.add_parser("status").add_argument("run_id")
     source_commands.add_parser("resume").add_argument("run_id")
@@ -183,6 +184,15 @@ def main() -> int:
     timing_study.add_argument("--output-dir", type=Path, required=True)
     timing_summary = source_commands.add_parser("timing-summary", help="recompute a timing study from its portable evidence")
     timing_summary.add_argument("directory", type=Path)
+    execution_diff = source_commands.add_parser("execution-diff", help="trace a measured candidate on visible inputs only")
+    execution_diff.add_argument("bundle", type=Path)
+    execution_diff.add_argument("--candidate", required=True)
+    execution_diff.add_argument("--output", type=Path, required=True)
+    revision_study = source_commands.add_parser("revision-study", help="compare one real revision with and without visible traces")
+    revision_study.add_argument("specification", type=Path)
+    revision_study.add_argument("--output-dir", type=Path, required=True)
+    revision_summary = source_commands.add_parser("revision-summary", help="recompute a revision study from source evidence")
+    revision_summary.add_argument("directory", type=Path)
 
     args = parser.parse_args()
     try:
@@ -310,6 +320,21 @@ def main() -> int:
                             payload = run_study(args.specification, args.output_dir)
                     else:
                         payload = summarize_study(args.directory)
+                elif args.optimize_command == "execution-diff":
+                    from .experiment import save_result
+                    from .source_execution import trace_bundle
+
+                    payload = trace_bundle(args.bundle, args.candidate)
+                    save_result(args.output, payload)
+                elif args.optimize_command in ("revision-study", "revision-summary"):
+                    from .pair import execution_lock
+                    from .source_revision_study import run_revision_study, summarize_revision_study
+
+                    if args.optimize_command == "revision-study":
+                        with execution_lock(args.output_dir / "study.lock"):
+                            payload = run_revision_study(args.specification, args.output_dir)
+                    else:
+                        payload = summarize_revision_study(args.directory)
                 elif args.optimize_command in source_captures:
                     from .source_capture import capture_smol_source
 
@@ -335,7 +360,8 @@ def main() -> int:
                         service.submit_source(run_id, args.source.name, args.source.read_bytes().decode("utf-8-sig"),
                                               args.inputs.read_bytes().decode("utf-8-sig"), args.entry, args.goal, args.mode,
                                               max_candidates=args.max_candidates, pair_budget=args.pair_budget, model_proposal=args.model_proposal,
-                                              holdouts=args.holdout, proposal_from=args.proposal_from, proposal_strategy=args.proposal_strategy)
+                                              holdouts=args.holdout, proposal_from=args.proposal_from, proposal_strategy=args.proposal_strategy,
+                                              execution_feedback=args.execution_feedback)
                     else:
                         run_id = args.run_id
                         if service.read_job(run_id).get("kind") != "source":

@@ -9,6 +9,7 @@ from textwrap import dedent, indent
 
 from .source_rules import parse_entry
 from .source_task import audit_call
+from .source_execution import execution_facts
 
 TORCH_OPS = ("abs", "add", "addcmul", "clamp", "exp", "gelu", "maximum", "minimum", "mul", "relu", "rsqrt", "sigmoid",
              "silu", "softmax", "sqrt", "square", "sub", "tanh", "where")
@@ -189,7 +190,15 @@ def revision_feedback(previous, choices, layouts, journal):
     return feedback
 
 
-def propose(source, entry, goal, previous, choices, slot, plan, facts, layouts, journal, model, turn, backend):
+def proposal_decision(output):
+    if not output:
+        return None, None
+    if "keep_original" in output:
+        return None, output["keep_original"]
+    return {key: value for key, value in output.items() if key != "execution_fact_ids"}, None
+
+
+def propose(source, entry, goal, previous, choices, slot, plan, facts, layouts, journal, model, turn, backend, *, execution=None):
     frozen = plan["frozen"]
     strategy = plan.get("strategy", "legacy")
     action = {"candidate_id": slot, "reason": "sealed_proposal_replay" if frozen else "model_proposal",
@@ -198,9 +207,27 @@ def propose(source, entry, goal, previous, choices, slot, plan, facts, layouts, 
         return action
     feedback = revision_feedback(previous, choices, layouts, journal)
     previous_code = {trial["candidate_sha256"] for trial in previous}
+    execution_refs = execution_facts(execution) if execution else {}
+    revision = execution is not None or plan.get("revision_seed")
 
     def validate(value):
-        code = apply_proposal(source, entry, value, facts, strategy=strategy)
+        if revision and isinstance(value, dict):
+            refs = value.get("execution_fact_ids", [])
+            if (not isinstance(refs, list) or not all(isinstance(ref, str) and ref in execution_refs for ref in refs)
+                    or bool(refs) != bool(execution_refs)):
+                raise ValueError("cite actual execution fact IDs when execution evidence is supplied")
+            if "keep_original" in value:
+                reason, citations = value["keep_original"], value.get("fact_ids")
+                if (set(value) - {"keep_original", "fact_ids", "execution_fact_ids"} or
+                        not isinstance(reason, str) or not reason.strip() or len(reason) > 500 or
+                        not isinstance(citations, list) or not citations or
+                        not all(isinstance(ref, str) and ref in facts for ref in citations)):
+                    raise ValueError("keep_original requires a concise reason and original hotspot IDs")
+                return value
+            value_for_patch, _ = proposal_decision(value)
+        else:
+            value_for_patch = value
+        code = apply_proposal(source, entry, value_for_patch, facts, strategy=strategy)
         if hashlib.sha256(code.encode()).hexdigest() in previous_code:
             raise ValueError("revision repeated the previous proposal")
         return value
@@ -243,6 +270,15 @@ def propose(source, entry, goal, previous, choices, slot, plan, facts, layouts, 
                    "reduction axes and broadcasting. For inconclusive performance, compare paired deltas with the A/A threshold "
                    "over the whole entry. Identify the specific calculation, materialization or conversion removed by the new edit. "
                    "Do not repeat the earlier applied code or just rename intermediates.")
+    if revision:
+        prompt += (' If the evidence does not support a better edit, reply with {"keep_original":"reason","fact_ids":["visible hotspot ID"]}.')
+    if execution:
+        payload["visible_execution"] = {"scope": execution["scope"], "facts": execution_refs}
+        prompt += (" Ground any revision or keep_original decision in visible_execution. Add execution_fact_ids with exact IDs "
+                   "from those facts. Identify the concrete changed computation, copy, conversion, or memory access. "
+                   "An operator spelling change alone does not change eager execution.")
     action["audit"] = audit_call(journal, turn, "planner", model, prompt, payload, validate, backend=backend)
-    action["proposal"] = action["audit"].get("output")
+    action["proposal"], keep = proposal_decision(action["audit"].get("output"))
+    if keep:
+        action.update(reason="model_keep_original", keep_original=keep)
     return action

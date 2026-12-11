@@ -136,7 +136,7 @@ class Workbench:
             return self._launch(folder, job, "start")
 
     def submit_source(self, run_id, filename, source, inputs, entry, goal, mode, *, max_candidates=2, pair_budget=None,
-                      model_proposal=False, holdouts=(), proposal_from=None, proposal_strategy="contextual"):
+                      model_proposal=False, holdouts=(), proposal_from=None, proposal_strategy="contextual", execution_feedback=False):
         import json
 
         from .source_runtime import validate_inputs
@@ -156,6 +156,8 @@ class Workbench:
             raise ValueError("remove model credentials from the source and goal before submitting")
         parsed = validate_inputs(json.loads(inputs), source, entry)
         proposal = None
+        if execution_feedback and not model_proposal:
+            raise ValueError("execution feedback requires a live model proposal")
         if model_proposal or proposal_from:
             frozen = None
             if proposal_from:
@@ -185,6 +187,8 @@ class Workbench:
                 raise ValueError("model proposal mode allows one initial proposal and at most one revision")
             proposal = {"holdouts": sorted(set(holdouts)), "frozen": frozen, "filename": filename,
                         "strategy": proposal_strategy}
+            if execution_feedback:
+                proposal["execution_feedback"] = True
         limits = search_limits(parsed, max_candidates, pair_budget)
         with execution_lock(folder / "dispatch.lock"):
             if (folder / "job.json").exists():
@@ -312,7 +316,7 @@ def export_source_zip(source):
 
     output = io.BytesIO()
     names = {"original.py", "candidate.py", "patch.diff", "input-spec.json", "inputs.json", "summary.json", "report.md",
-             "profile.json", "selection.json", "review.json", "plan.json", "final-review.json"}
+             "profile.json", "selection.json", "review.json", "plan.json", "final-review.json", "execution.json", "seed.zip"}
     files = [path for path in source.iterdir() if path.name in names or path.match("check-*.json")]
     files.extend((source / "pairs").glob("*.json"))
     for trial in (source / "trials").glob("[0-9][0-9]"):
@@ -325,8 +329,7 @@ def export_source_zip(source):
         for path in sorted(files):
             name = path.relative_to(source).as_posix()
             content = path.read_bytes()
-            decoded = content.decode("utf-8")
-            if redact(decoded) != decoded:
+            if name != "seed.zip" and redact(decoded := content.decode("utf-8")) != decoded:
                 raise ValueError("evidence contains credentials and cannot be exported")
             destination = bundle / name
             destination.parent.mkdir(parents=True, exist_ok=True)

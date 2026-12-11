@@ -1,0 +1,381 @@
+{
+  "model": "Qwen3.5-122B-A10B",
+  "rows": [
+    {
+      "id": "normalized_blend",
+      "mode": "existing",
+      "seed": {
+        "run_id": "739812b8124a464ba6116741909bbc3e",
+        "candidate_id": "proposal-1",
+        "sha256": "0ec73896012fcea9457d707d600be2df0a2844119812d8e10e70d74f9b13b337",
+        "execution_feedback": false
+      },
+      "valid_patch": true,
+      "keep_original": null,
+      "outcome": "within_noise",
+      "correctness": {
+        "visible": {
+          "passed": true,
+          "max_abs_error": 0.0,
+          "rtol": 0.001,
+          "atol": 0.0001
+        },
+        "held_out": {
+          "passed": true,
+          "max_abs_error": 0.0,
+          "rtol": 0.001,
+          "atol": 0.0001
+        }
+      },
+      "execution_changed_vs_seed": {
+        "visible": true
+      },
+      "rejection": null,
+      "performance": {
+        "visible": {
+          "baseline_ms": 0.19043199717998505,
+          "candidate_ms": 0.18457600474357605,
+          "speedup": 1.0317267265836882,
+          "deltas_ms": [
+            0.009831994771957397,
+            0.005095988512039185,
+            0.005855992436408997
+          ],
+          "threshold_ms": 0.0030559897422790527,
+          "verdict": "候选更快"
+        },
+        "held_out": {
+          "baseline_ms": 0.08396799862384796,
+          "candidate_ms": 0.07526399940252304,
+          "speedup": 1.1326530824371943,
+          "deltas_ms": [
+            0.010280001908540726,
+            0.009984001517295837,
+            0.00870399922132492
+          ],
+          "threshold_ms": 0.0445919930934906,
+          "verdict": "当前数据不足以确认收益"
+        }
+      },
+      "costs": {
+        "candidate_attempts": 1,
+        "gpu_pairs": 18,
+        "gpu_wall_ms": 866.2561000164715,
+        "models": {
+          "model_calls": 1,
+          "model_ms": 28269.895299999916,
+          "fallbacks": {},
+          "tokens": {
+            "completion_tokens": 118,
+            "prompt_tokens": 1697,
+            "total_tokens": 1815
+          },
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "planner": {
+          "model_calls": 1,
+          "model_ms": 28269.895299999916,
+          "fallbacks": {},
+          "tokens": {
+            "completion_tokens": 118,
+            "prompt_tokens": 1697,
+            "total_tokens": 1815
+          },
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "reviewer": {
+          "model_calls": 0,
+          "model_ms": 0,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        }
+      },
+      "feedback_trace_ms": 0,
+      "evaluation_trace_ms": 1449.4954000037978,
+      "evidence": "normalized_blend/existing/evidence.zip"
+    },
+    {
+      "id": "normalized_blend",
+      "mode": "execution",
+      "seed": {
+        "run_id": "739812b8124a464ba6116741909bbc3e",
+        "candidate_id": "proposal-1",
+        "sha256": "0ec73896012fcea9457d707d600be2df0a2844119812d8e10e70d74f9b13b337",
+        "execution_feedback": true
+      },
+      "valid_patch": false,
+      "keep_original": null,
+      "outcome": "proposal_rejected",
+      "correctness": {},
+      "execution_changed_vs_seed": null,
+      "rejection": "cite actual execution fact IDs when execution evidence is supplied",
+      "performance": {},
+      "costs": {
+        "candidate_attempts": 1,
+        "gpu_pairs": 0,
+        "gpu_wall_ms": 0,
+        "models": {
+          "model_calls": 1,
+          "model_ms": 2718.772899999749,
+          "fallbacks": {
+            "invalid_output": 1
+          },
+          "tokens": {
+            "completion_tokens": 115,
+            "prompt_tokens": 2231,
+            "total_tokens": 2346
+          },
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "planner": {
+          "model_calls": 1,
+          "model_ms": 2718.772899999749,
+          "fallbacks": {
+            "invalid_output": 1
+          },
+          "tokens": {
+            "completion_tokens": 115,
+            "prompt_tokens": 2231,
+            "total_tokens": 2346
+          },
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "reviewer": {
+          "model_calls": 0,
+          "model_ms": 0,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        }
+      },
+      "feedback_trace_ms": 85.06409999972675,
+      "evaluation_trace_ms": 0,
+      "evidence": "normalized_blend/execution/evidence.zip"
+    },
+    {
+      "id": "gated_logits",
+      "mode": "existing",
+      "seed": {
+        "run_id": "f69c1606b77f409ca4dda53b56f9a784",
+        "candidate_id": "proposal-1",
+        "sha256": "6f594b3b673e2f2d6cf16b0c933cd8ab3979685fb24f3e7315c7e9cb513324eb",
+        "execution_feedback": false
+      },
+      "valid_patch": true,
+      "keep_original": null,
+      "outcome": "within_noise",
+      "correctness": {
+        "prefill": {
+          "passed": true,
+          "max_abs_error": 0.0,
+          "rtol": 0.001,
+          "atol": 0.0001
+        },
+        "decode": {
+          "passed": true,
+          "max_abs_error": 0.0,
+          "rtol": 0.001,
+          "atol": 0.0001
+        }
+      },
+      "execution_changed_vs_seed": {
+        "prefill": false
+      },
+      "rejection": null,
+      "performance": {
+        "prefill": {
+          "baseline_ms": 0.06168799847364426,
+          "candidate_ms": 0.056967999786138535,
+          "speedup": 1.0862849000342958,
+          "deltas_ms": [
+            0.005496002733707428,
+            0.005503997206687927,
+            -0.000872001051902771
+          ],
+          "threshold_ms": 0.043119996786117554,
+          "verdict": "当前数据不足以确认收益"
+        },
+        "decode": {
+          "baseline_ms": 0.040192000567913055,
+          "candidate_ms": 0.04323200136423111,
+          "speedup": 0.9148778259581515,
+          "deltas_ms": [
+            -0.0036800019443035126,
+            -0.001151997596025467,
+            -0.009112000465393066
+          ],
+          "threshold_ms": 0.035648003220558167,
+          "verdict": "当前数据不足以确认收益"
+        }
+      },
+      "costs": {
+        "candidate_attempts": 1,
+        "gpu_pairs": 18,
+        "gpu_wall_ms": 421.3868000006187,
+        "models": {
+          "model_calls": 1,
+          "model_ms": 4731.5314000006765,
+          "fallbacks": {},
+          "tokens": {
+            "completion_tokens": 125,
+            "prompt_tokens": 1420,
+            "total_tokens": 1545
+          },
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "planner": {
+          "model_calls": 1,
+          "model_ms": 4731.5314000006765,
+          "fallbacks": {},
+          "tokens": {
+            "completion_tokens": 125,
+            "prompt_tokens": 1420,
+            "total_tokens": 1545
+          },
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "reviewer": {
+          "model_calls": 0,
+          "model_ms": 0,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        }
+      },
+      "feedback_trace_ms": 0,
+      "evaluation_trace_ms": 22.656400004052557,
+      "evidence": "gated_logits/existing/evidence.zip"
+    },
+    {
+      "id": "gated_logits",
+      "mode": "execution",
+      "seed": {
+        "run_id": "f69c1606b77f409ca4dda53b56f9a784",
+        "candidate_id": "proposal-1",
+        "sha256": "6f594b3b673e2f2d6cf16b0c933cd8ab3979685fb24f3e7315c7e9cb513324eb",
+        "execution_feedback": true
+      },
+      "valid_patch": true,
+      "keep_original": null,
+      "outcome": "regression",
+      "correctness": {
+        "prefill": {
+          "passed": true,
+          "max_abs_error": 0.0,
+          "rtol": 0.001,
+          "atol": 0.0001
+        },
+        "decode": {
+          "passed": true,
+          "max_abs_error": 0.0,
+          "rtol": 0.001,
+          "atol": 0.0001
+        }
+      },
+      "execution_changed_vs_seed": {
+        "prefill": true
+      },
+      "rejection": null,
+      "performance": {
+        "prefill": {
+          "baseline_ms": 0.06186399981379509,
+          "candidate_ms": 0.07521600276231766,
+          "speedup": 0.7968535398592338,
+          "deltas_ms": [
+            -0.016871999949216843,
+            -0.013352002948522568,
+            -0.016527995467185974
+          ],
+          "threshold_ms": 0.01187199354171753,
+          "verdict": "候选更慢"
+        },
+        "decode": {
+          "baseline_ms": 0.044064000248909,
+          "candidate_ms": 0.06385599821805954,
+          "speedup": 0.671260331969486,
+          "deltas_ms": [
+            -0.02099199965596199,
+            -0.026560001075267792,
+            -0.0056479983031749725
+          ],
+          "threshold_ms": 0.018928006291389465,
+          "verdict": "候选更慢"
+        }
+      },
+      "costs": {
+        "candidate_attempts": 1,
+        "gpu_pairs": 18,
+        "gpu_wall_ms": 506.6259000086575,
+        "models": {
+          "model_calls": 1,
+          "model_ms": 4405.937100003939,
+          "fallbacks": {},
+          "tokens": {
+            "completion_tokens": 163,
+            "prompt_tokens": 1911,
+            "total_tokens": 2074
+          },
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "planner": {
+          "model_calls": 1,
+          "model_ms": 4405.937100003939,
+          "fallbacks": {},
+          "tokens": {
+            "completion_tokens": 163,
+            "prompt_tokens": 1911,
+            "total_tokens": 2074
+          },
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        },
+        "reviewer": {
+          "model_calls": 0,
+          "model_ms": 0,
+          "fallbacks": {},
+          "tokens": {},
+          "action_changes": 0,
+          "final_action_changes": 0,
+          "conclusion_changes": 0,
+          "model_durations_unknown": 0
+        }
+      },
+      "feedback_trace_ms": 22.03159999771742,
+      "evaluation_trace_ms": 23.06440000393195,
+      "evidence": "gated_logits/execution/evidence.zip"
+    }
+  ]
+}

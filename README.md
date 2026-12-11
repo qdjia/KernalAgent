@@ -10,6 +10,8 @@ KernalAgent 在 Windows 上运行 GPU 推理算子的可复现实验。它支持
 
 后续三例同预算对照中，上下文版的首轮有效补丁仍为 2/3，隐藏输入通过率从 1/2 提高到 2/2，两版的稳定加速均为 0/3。通过 `--proposal-strategy legacy` 可复跑原策略。[两组原始证据、成本与复跑命令](portfolio/source-proposal-quality/README.md)
 
+两次提案的任务会把首轮可见场景的拒绝原因、数值差异或配对差与 A/A 门槛交给修订模型。新实测中，Normalized Blend 的第二次提案去掉了冗余 `clamp`，两组选择场景和另行保留的第三组输入均通过正确性检查，性能收益仍未确认。[修订证据与复跑命令](portfolio/source-proposal-revision/README.md)
+
 同一个入口有多处可改写时，KernalAgent 在候选与配对预算内逐个验证，每次从同一份原始源码生成一处改写。两处 Softmax 的实测演示、候选对照、模型成本、可应用补丁与恢复记录见作品集。[多候选实测与复跑](portfolio/source-search/README.md)
 
 来源也可以是一次真实推理。**优化源码 → SmolLM2 RMSNorm 实测输入** 会恢复同一层的 Prefill 和单 token Decode 张量，并在计时前核对官方参考输出。作品集包含无需模型权重即可回放的数据、源码和实测结果。[官方 Llama RMSNorm 采集、回放与核验](portfolio/source-rmsnorm/README.md)

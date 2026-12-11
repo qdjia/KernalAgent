@@ -1,7 +1,10 @@
 """Sealed, local PyTorch edits proposed from visible profiling evidence."""
 
 import ast
+import hashlib
+import json
 from collections import Counter
+from statistics import median
 from textwrap import dedent, indent
 
 from .source_rules import parse_entry
@@ -12,6 +15,7 @@ TORCH_OPS = ("abs", "add", "addcmul", "clamp", "exp", "gelu", "maximum", "minimu
 METHODS = ("abs", "clamp", "contiguous", "exp", "float", "mean", "reshape", "sigmoid", "square", "sum", "tanh", "to")
 TORCH_CALLS = {f"torch{ns}.{op}" for ns in ("", ".nn.functional") for op in TORCH_OPS}
 STRATEGIES = ("legacy", "contextual")
+DIV_CONTRACT = "Use a / b or torch.div(a, b); only explicit None is allowed for out or rounding_mode. Preserve input promotion and explicit casts."
 EXPRESSIONS = (ast.Expression, ast.Name, ast.Load, ast.Constant, ast.Call, ast.Attribute, ast.keyword, ast.Tuple, ast.List,
                ast.BinOp, ast.UnaryOp, ast.Add, ast.Sub, ast.Mult, ast.Div, ast.Pow, ast.UAdd, ast.USub)
 
@@ -33,7 +37,7 @@ def assigned_names(statements):
             and len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name)}
 
 
-def tensor_body(statements, names, retained=(), *, protected=(), helper=False):
+def tensor_body(statements, names, retained=(), *, protected=(), helper=False, allow_div=False):
     calls_left = Counter(map(ast.dump, retained))
     extra_nodes = (ast.Subscript, ast.Slice, ast.FloorDiv) if helper else ()
     ops = TORCH_CALLS | {"torch.cat"} if helper else TORCH_CALLS
@@ -63,6 +67,12 @@ def tensor_body(statements, names, retained=(), *, protected=(), helper=False):
                 raise ValueError(f"unsupported expression or non-local name: {ast.unparse(node)}")
             if isinstance(node, ast.Call):
                 path = attribute_path(node.func)
+                if path == "torch.div" and allow_div:
+                    if len(node.args) != 2 or any(kw.arg not in {"out", "rounding_mode"} or
+                                                  not isinstance(kw.value, ast.Constant) or kw.value.value is not None
+                                                  for kw in node.keywords):
+                        raise ValueError(f"unsupported torch.div arguments. {DIV_CONTRACT}")
+                    continue
                 if path not in ops and id(node.func) not in kept and not (
                         isinstance(node.func, ast.Attribute) and node.func.attr in METHODS
                         and isinstance(node.func.value, (ast.Name, ast.Call, ast.BinOp))
@@ -79,7 +89,8 @@ def retained_helpers(tree, function):
     direct = [node for stmt in function.body if isinstance(stmt, (ast.Assign, ast.Return))
               for node in ast.walk(stmt) if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)]
     helpers = {}
-    for definition in tree.body:
+    definitions = {node.name: node for node in tree.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
+    for definition in definitions.values():
         if not isinstance(definition, ast.FunctionDef) or definition.name in rebound or definition is function:
             continue
         calls = [call for call in direct if call.func.id == definition.name]
@@ -130,7 +141,7 @@ def apply_proposal(source, entry, proposal, facts, *, strategy="contextual"):
         locals_.add("torch")
     helpers = retained_helpers(tree, fn) if strategy == "contextual" else {}
     retained = [call for _, calls in helpers.values() for call in calls if start <= call.lineno <= end]
-    tensor_body(replacement, locals_, retained, protected=helpers)
+    tensor_body(replacement, locals_, retained, protected=helpers, allow_div=strategy == "contextual")
     prefix = lines[start - 1][:touched[0].col_offset]
     code = "".join(lines[:start - 1]) + indent(text.rstrip(), prefix) + "\n" + "".join(lines[end:])
     try:
@@ -150,25 +161,47 @@ def visible_evidence(profiles, inputs, holdouts, frozen=None):
     return (frozen["facts"] if frozen else dict(list(facts.items())[:32])), layouts
 
 
+def revision_feedback(previous, choices, layouts, journal):
+    feedback = []
+    for trial, choice in zip(previous, choices, strict=True):
+        audit = choice["audit"]
+        rejection = audit.get("detail") or audit.get("reason")
+        edit = choice["proposal"]
+        if rejection:
+            # Rejected replies retain their proposed range in the same call journal.
+            call = next(call for call in journal.records() if call["turn"] == audit["turn"] and call["role"] == "planner")
+            try:
+                edit = json.loads(call.get("raw_reply", ""))
+            except json.JSONDecodeError:
+                pass
+        perf = {name: {**{key: row[key] for key in ("verdict", "deltas_ms", "threshold_ms")},
+                       "median_delta_ms": median(row["deltas_ms"])}
+                for name, row in trial["measurements"].items() if name in layouts}
+        row = {"proposal": choice["proposal"], "rejection": rejection,
+               "correctness": {name: check for name, check in trial["correctness"].items() if name in layouts},
+               "performance": perf}
+        if isinstance(edit, dict) and all(type(edit.get(key)) is int for key in ("start_line", "end_line")):
+            row["edit_lines"] = [edit["start_line"], edit["end_line"]]
+        if perf:
+            row["timing_scope"] = ("Whole entry, CUDA Events in milliseconds per call, averaged within each block. "
+                                   "Positive paired delta is baseline minus candidate. Profiling, validation and input setup are outside timing.")
+        feedback.append(row)
+    return feedback
+
+
 def propose(source, entry, goal, previous, choices, slot, plan, facts, layouts, journal, model, turn, backend):
     frozen = plan["frozen"]
     strategy = plan.get("strategy", "legacy")
     action = {"candidate_id": slot, "reason": "sealed_proposal_replay" if frozen else "model_proposal",
               "changed_order": False, "audit": None, "proposal": frozen["proposal"] if frozen else None}
     if frozen:
-        apply_proposal(source, entry, action["proposal"], facts, strategy=strategy)
         return action
-    feedback = []
-    for trial, choice in zip(previous, choices, strict=True):
-        visible = {name: check for name, check in trial["correctness"].items() if name not in plan["holdouts"]}
-        perf = {name: {key: row[key] for key in ("verdict", "speedup", "threshold_ms")}
-                for name, row in trial["measurements"].items() if name not in plan["holdouts"]}
-        feedback.append({"outcome": trial["outcome"], "proposal": choice["proposal"], "rejection": choice["audit"].get("detail"),
-                         "correctness": visible, "performance": perf})
+    feedback = revision_feedback(previous, choices, layouts, journal)
+    previous_code = {trial["candidate_sha256"] for trial in previous}
 
     def validate(value):
         code = apply_proposal(source, entry, value, facts, strategy=strategy)
-        if any(row["proposal"] and apply_proposal(source, entry, row["proposal"], facts, strategy=strategy) == code for row in feedback):
+        if hashlib.sha256(code.encode()).hexdigest() in previous_code:
             raise ValueError("revision repeated the previous proposal")
         return value
 
@@ -201,7 +234,15 @@ def propose(source, entry, goal, previous, choices, slot, plan, facts, layouts, 
                    "Preserve the operands and axes of reductions, dtype conversions, broadcast dimensions, and output layout. "
                    "In hypothesis briefly name the preserved computation relationship and how the patch saves work. "
                    "You may keep an existing helper call exactly as listed in retained_helpers when its line is in the changed range. "
-                   "Leave the helper definition untouched.")
+                   f"Leave the helper definition untouched. {DIV_CONTRACT}")
+    if feedback:
+        action["revision_feedback"] = feedback
+        prompt += (" Revise the previous attempt using only the supplied visible evidence. "
+                   "For a rejected edit, address its line range and the reported syntax or operation restriction. "
+                   "For a correctness failure, repair the reported dtype, layout or value mismatch and trace the producing values, "
+                   "reduction axes and broadcasting. For inconclusive performance, compare paired deltas with the A/A threshold "
+                   "over the whole entry. Identify the specific calculation, materialization or conversion removed by the new edit. "
+                   "Do not repeat the earlier applied code or just rename intermediates.")
     action["audit"] = audit_call(journal, turn, "planner", model, prompt, payload, validate, backend=backend)
     action["proposal"] = action["audit"].get("output")
     return action

@@ -1,0 +1,36 @@
+{
+  "source_run_id": "739812b8124a464ba6116741909bbc3e",
+  "candidate": "proposal-2",
+  "candidate_sha256": "40ee705214915542c83c78b414634b36a1826e66e92021088f55f686837207e0",
+  "inputs_sha256": "ad192b7bd800d4dba380346d1be1ce0b1ed3fc9a15d6b90758a66d6625bcca5d",
+  "checks": {
+    "unseen": {
+      "arguments": [
+        {
+          "shape": [
+            63,
+            1031
+          ],
+          "dtype": "float16",
+          "device": "cuda"
+        },
+        {
+          "shape": [
+            63,
+            1031
+          ],
+          "dtype": "float16",
+          "device": "cuda"
+        }
+      ],
+      "input_digests": [
+        "3210539aad0a9770931cdf4a827934efbfe3a81b18b4ac82019816b7fd7a933d",
+        "e431e30df23edca206b93be00afee91f31cde549bbd9ad1dd3703bdd2010f703"
+      ],
+      "passed": true,
+      "max_abs_error": 0.0,
+      "rtol": 0.001,
+      "atol": 0.0001
+    }
+  }
+}

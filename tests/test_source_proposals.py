@@ -25,10 +25,11 @@ FACT = {"id": "shown/op-1", "line": 4, "cuda_us": 10}
 PATCH = {"start_line": 4, "end_line": 5, "replacement": "return torch.nn.functional.silu(x) * up",
          "hypothesis": "Remove a temporary tensor.", "fact_ids": [FACT["id"]]}
 ARCHIVE = Path(__file__).resolve().parents[1] / "portfolio" / "source-generalization"
+QUALITY = ARCHIVE.with_name("source-proposal-quality")
 
 
-def archived_proposal(name):
-    folder = ARCHIVE / name
+def archived_proposal(name, root=ARCHIVE):
+    folder = root / name
     proposal, = json.loads((folder / "api.json").read_bytes())["calls"]
     with ZipFile(folder / "model.zip") as archive:
         summary = json.loads(archive.read("summary.json"))
@@ -38,6 +39,84 @@ def archived_proposal(name):
 
 
 class ProposalTests(unittest.TestCase):
+    def test_helper_retention_checks_the_last_definition(self):
+        allowed = "def helper(x):\n    return x + 1\n"
+        unsupported = "def helper(x):\n    return x + 2 if x else -1\n"
+        entry = "def entry(x):\n    return helper(x) * 1.0\n"
+        facts = {"shown/op": {"line": 6}}
+        patch = {"start_line": 6, "end_line": 6, "replacement": "return helper(x)",
+                 "hypothesis": "Remove a redundant multiply.", "fact_ids": ["shown/op"]}
+        with self.assertRaisesRegex(ValueError, "helper"):
+            apply_proposal(allowed + unsupported + entry, "entry", patch, facts)
+        code = apply_proposal(unsupported + allowed + entry, "entry", patch, facts)
+        self.assertTrue(code.startswith(unsupported + allowed))
+
+    def test_archived_division_contract(self):
+        reply, source, facts = archived_proposal("logit_softcap", QUALITY / "legacy")
+        with self.assertRaisesRegex(ValueError, "unsupported call: torch.div"):
+            apply_proposal(source, "logit_softcap", reply, facts, strategy="legacy")
+        self.assertIn("torch.div(logits, 20.0, out=None)", apply_proposal(source, "logit_softcap", reply, facts))
+        rejected, _, _ = archived_proposal("logit_softcap", QUALITY / "contextual")
+        for edit in (rejected, {**reply, "replacement": reply["replacement"].replace("out=None", "out=logits")},
+                     {**reply, "replacement": reply["replacement"].replace("out=None", "rounding_mode='trunc'")}):
+            with self.assertRaisesRegex(ValueError, "unsupported torch.div arguments.*a / b"):
+                apply_proposal(source, "logit_softcap", edit, facts)
+
+    def test_revision_receives_only_visible_archived_failure_evidence(self):
+        examples = [("logit_softcap", QUALITY / "contextual"), ("centered_energy", ARCHIVE), ("relu6", ARCHIVE)]
+        for name, root in examples:
+            with self.subTest(entry=name), tempfile.TemporaryDirectory() as temp:
+                reply, source, facts = archived_proposal(name, root)
+                with ZipFile(root / name / "model.zip") as archive:
+                    summary = json.loads(archive.read("summary.json"))
+                    profiles = json.loads(archive.read("profile.json"))["result"]
+                holdouts = summary["proposal"]["holdouts"]
+                _, layouts = visible_evidence(profiles, summary["inputs"], holdouts)
+                plan = {**summary["proposal"], "strategy": "contextual"}
+                previous, = summary["attempts"]
+                requests = []
+
+                class Backend:
+                    source = "scripted"
+
+                    def complete(self, role, settings, prompt, payload):
+                        requests.append((prompt, payload))
+                        revised = "scaled = torch.div(logits.float(), 20.0)\nreturn torch.tanh(scaled) * 20.0"
+                        if name == "logit_softcap" and len(requests) == 2:
+                            return ModelReply(json.dumps(dict(reply, replacement=revised)), {})
+                        # Whitespace changes and a different explanation still apply the same code.
+                        patch = {**reply, "replacement": "    " + reply["replacement"],
+                                 "hypothesis": "Use the same operator sequence."} if name == "relu6" and len(requests) == 2 else reply
+                        return ModelReply(json.dumps(patch), {})
+
+                journal = CallJournal(Path(temp) / "calls.sqlite3", name)
+                settings = model_settings("planner", planner_calls=2)
+                backend = Backend()
+                first = propose(source, name, "preserve the output", [], [], "proposal-1", plan, facts, layouts,
+                                journal, settings, 1, backend)
+                second = propose(source, name, "preserve the output", [previous], [first], "proposal-2", plan, facts, layouts,
+                                 journal, settings, 2, backend)
+                prompt, payload = requests[1]
+                self.assertEqual(second["revision_feedback"], payload["previous_attempts"])
+                feedback, = payload["previous_attempts"]
+                self.assertNotIn("outcome", feedback)
+                self.assertTrue(all(hidden not in json.dumps(payload) for hidden in holdouts))
+                self.assertIn("reduction axes and broadcasting", prompt)
+                self.assertEqual(feedback["edit_lines"], [reply["start_line"], reply["end_line"]])
+                if name == "logit_softcap":
+                    self.assertIn("unsupported torch.div arguments", feedback["rejection"])
+                    self.assertIsNotNone(second["proposal"])
+                elif name == "centered_energy":
+                    self.assertIn("Greatest absolute difference", feedback["correctness"]["visible"]["reason"])
+                    self.assertEqual(feedback["performance"], {})
+                else:
+                    visible = feedback["performance"]["visible"]
+                    observed = previous["measurements"]["visible"]
+                    self.assertEqual(visible["deltas_ms"], observed["deltas_ms"])
+                    self.assertEqual(visible["threshold_ms"], observed["threshold_ms"])
+                    self.assertIn("Whole entry", feedback["timing_scope"])
+                    self.assertEqual(second["audit"]["detail"], "revision repeated the previous proposal")
+
     def test_archived_indentation_and_helper_boundary(self):
         reply, source, facts = archived_proposal("gelu_tanh")
         with self.assertRaisesRegex(ValueError, "unexpected indent"):
@@ -61,8 +140,8 @@ class ProposalTests(unittest.TestCase):
 
     @unittest.skipUnless(torch is not None and torch.cuda.is_available(), "CUDA required")
     def test_archived_semantic_errors_use_no_cuda_pairs(self):
-        for name in ("centered_energy", "rope_query"):
-            reply, source, _ = archived_proposal(name)
+        for name, evidence in (("centered_energy", ARCHIVE), ("rope_query", ARCHIVE), ("logit_softcap", QUALITY / "legacy")):
+            reply, source, _ = archived_proposal(name, evidence)
             messages = []
 
             class Backend:
@@ -75,7 +154,7 @@ class ProposalTests(unittest.TestCase):
 
             with self.subTest(entry=name), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
-                bundle = ARCHIVE / name / "model.zip"
+                bundle = evidence / name / "model.zip"
                 with ZipFile(bundle) as archive:
                     spec = root / "inputs.json"
                     spec.write_bytes(archive.read("input-spec.json"))
@@ -92,6 +171,8 @@ class ProposalTests(unittest.TestCase):
                 trial, = summary["attempts"]
                 self.assertEqual(trial["outcome"], "correctness_failed")
                 self.assertFalse(trial["correctness"][old["proposal"]["holdouts"][0]]["passed"])
+                if name == "logit_softcap":
+                    self.assertIn("torch.float32 != torch.float16", trial["correctness"]["prefill"]["reason"])
                 self.assertEqual(summary["remaining_budget"], 18)
                 measure.assert_not_called()
                 payload, = messages
@@ -147,7 +228,7 @@ class ProposalTests(unittest.TestCase):
                 patch = candidate["proposal"]
                 if patch:
                     verified.append(apply_proposal(SOURCE, "entry", patch, facts))
-                return {"candidate_id": candidate["id"], "correctness": {}, "measurements": {},
+                return {"candidate_id": candidate["id"], "candidate_sha256": None, "correctness": {}, "measurements": {},
                         "score": 2 if patch else None, "outcome": "passed" if patch else "proposal_rejected"}
 
             result = search(root, {"eligible": [{"id": "proposal-1"}, {"id": "proposal-2"}]},

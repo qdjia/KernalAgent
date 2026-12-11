@@ -1,0 +1,5 @@
+{
+  "scenarios": [
+    {"name": "unseen", "seed": 289, "args": [{"shape": [73, 517], "dtype": "float32", "device": "cuda"}]}
+  ]
+}

@@ -364,10 +364,15 @@ def write_search_report(directory, summary):
                           f"[上游算子]({workload['upstream_url']})"])
     lines.extend(["", "[热点与源码行](profile.json) · [输入规格](input-spec.json) · [完整决策和成本](summary.json) · [审查](final-review.json)"])
     if proposal_plan := summary.get("proposal"):
-        lines.append("隐藏验证场景（模型未见布局和计时结果）为 " + ", ".join(proposal_plan["holdouts"]) + "。")
+        lines.append("本地选择场景（参与候选验收与选择，模型未获布局、检查结果或计时）为 " +
+                     ", ".join(proposal_plan["holdouts"]) + "。")
         for attempt, choice in zip(summary["attempts"], summary["choices"], strict=True):
             link = f"[{attempt['candidate_id']} 封存提案]({attempt['folder']}/choice.json)"
             lines.extend(["", f"{link}。GPU 配对 {len(trial_pairs(attempt))}。"])
+            if audit := choice["audit"]:
+                tokens = audit["usage"].get("total_tokens", "未提供")
+                duration = f"{audit['elapsed_ms']:.1f} ms" if audit["elapsed_ms"] is not None else "未记录"
+                lines.append(f"模型调用 {int(audit['attempted'])} 次，{tokens} tokens，耗时 {duration}。")
             if item := choice["proposal"]:
                 lines.append(f"[Diff]({attempt['folder']}/patch.diff) · 引用 {', '.join(item['fact_ids'])}")
             else:

@@ -154,8 +154,10 @@ def compare_outputs(origin, candidate, rtol, atol, *, errors=None):
 
     kind, left, *metadata = origin
     other, right, *candidate_meta = candidate
-    if kind != other or metadata != candidate_meta:
-        raise ValueError("output structure, device, input alias or stride changed")
+    if kind != other:
+        raise ValueError(f"output structure changed: expected {kind}, got {other}")
+    if metadata != candidate_meta:
+        raise ValueError(f"output metadata (device, input alias, stride) changed: expected {tuple(metadata)}, got {tuple(candidate_meta)}")
     if kind == "tensor":
         torch.testing.assert_close(left, right, rtol=rtol, atol=atol)
         error = 0.0

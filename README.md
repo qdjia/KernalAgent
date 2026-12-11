@@ -4,6 +4,8 @@ KernalAgent 在 Windows 上运行 GPU 推理算子的可复现实验。它支持
 
 ## 从源码定位并验证优化
 
+CUDA 计时校准对照了原来的每块 4 次调用和预实验选出的每块 16 次调用。RTX 4060 的 18 次独立运行复现了残差更新的稳定加速。Normalized Blend 的可见场景噪声门槛下降，本地选择场景门槛上升，两套协议均未确认该补丁收益。[诊断时间线、逐轮数据与复跑](portfolio/source-timing-study/README.md)
+
 规则覆盖不到的可信 PyTorch 入口可显式启用 `optimize start --model-proposal --holdout <场景>`。模型只看源码、可见场景的布局与热点，程序独立核验提案、隐藏输入和 CUDA 配对。[真实模型提案与独立复测](portfolio/source-model-proposal/README.md)
 
 四个新算子的单次提案评测覆盖激活、归约和位置编码。RTX 4060 实测有效补丁 2/4，隐藏输入通过 1/2，稳定加速 0/4。批量运行与离线复算共用既有源码任务和证据核验入口。[评测集、逐算子结果与复跑命令](portfolio/source-generalization/README.md)

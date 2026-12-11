@@ -1,0 +1,7 @@
+{
+  "main": {"bundle": "../portfolio/source-proposal-revision/normalized_blend/evidence.zip", "candidate": "proposal-2"},
+  "positive": {"bundle": "../portfolio/source-model-proposal/evidence.zip", "candidate": "proposal-1"},
+  "visible": "visible",
+  "blocks": [8, 16, 32],
+  "repetitions": 3
+}

@@ -175,6 +175,14 @@ def main() -> int:
     source_timing = source_commands.add_parser("profile-timing", help="inspect CUDA kernels and synchronized wall time separately")
     source_timing.add_argument("bundle", type=Path)
     source_timing.add_argument("--output-dir", type=Path, required=True)
+    source_timing.add_argument("--candidate", help="select an already measured candidate from a multi-attempt bundle")
+    source_timing.add_argument("--diagnostic-sides", type=int, default=2)
+    source_timing.add_argument("--profile-blocks", type=int, default=1)
+    timing_study = source_commands.add_parser("timing-study", help="compare the original and a calibrated frozen CUDA protocol")
+    timing_study.add_argument("specification", type=Path)
+    timing_study.add_argument("--output-dir", type=Path, required=True)
+    timing_summary = source_commands.add_parser("timing-summary", help="recompute a timing study from its portable evidence")
+    timing_summary.add_argument("directory", type=Path)
 
     args = parser.parse_args()
     try:
@@ -291,7 +299,17 @@ def main() -> int:
                 elif args.optimize_command == "profile-timing":
                     from .source_calibration import profile_timing
 
-                    payload = profile_timing(args.bundle, args.output_dir)
+                    payload = profile_timing(args.bundle, args.output_dir, candidate=args.candidate,
+                                             diagnostic_sides=args.diagnostic_sides, profile_blocks=args.profile_blocks)
+                elif args.optimize_command in ("timing-study", "timing-summary"):
+                    from .pair import execution_lock
+                    from .source_timing_study import run_study, summarize_study
+
+                    if args.optimize_command == "timing-study":
+                        with execution_lock(args.output_dir / "study.lock"):
+                            payload = run_study(args.specification, args.output_dir)
+                    else:
+                        payload = summarize_study(args.directory)
                 elif args.optimize_command in source_captures:
                     from .source_capture import capture_smol_source
 

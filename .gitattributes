@@ -5,3 +5,4 @@ portfolio/attention/** -text
 examples/source-generalization/* text eol=lf
 examples/source-proposal-quality/* text eol=lf
 examples/source-proposal-revision/* text eol=lf
+portfolio/source-timing-study/** -text

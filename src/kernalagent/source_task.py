@@ -22,13 +22,18 @@ PUBLIC_ENV = {"api_key", "authorization", "base_url", "access_token"}
 def cached(path, identity, produce):
     """Commit one unit atomically and reuse it only for the same sealed conditions."""
     if path.is_file():
-        record = load_object(path)
-        if record.get("identity") != identity or record.get("sha256") != fingerprint(record.get("result")):
-            raise ValueError(f"stored stage differs from its sealed fingerprint: {path.name}")
-        return record["result"], True
+        return read_checkpoint(path, identity), True
     result = produce()
     save_result(path, {"identity": identity, "sha256": fingerprint(result), "result": result})
     return result, False
+
+
+def read_checkpoint(path, identity=None):
+    record = load_object(path)
+    digest = fingerprint(record.get("result"))
+    if record.get("identity") != (digest if identity is None else identity) or record.get("sha256") != digest:
+        raise ValueError(f"stored stage differs from its sealed fingerprint: {path.name}")
+    return record["result"]
 
 
 def sysinfo():
@@ -107,43 +112,52 @@ def select_candidate(rewrites, profiles, syntax, entry, settings, journal, goal)
     return result
 
 
+def aa_threshold(pairs):
+    return NOISE_MULTIPLIER * max(abs(item["medians_ms"][0] - item["medians_ms"][1]) for item in pairs if item["phase"] == "aa")
+
+
 def paired_statistics(pairs):
-    noise = max(abs(item["medians_ms"][0] - item["medians_ms"][1]) for item in pairs if item["phase"] == "aa")
     ab = [item for item in pairs if item["phase"] == "ab"]
     by_role = [dict(zip(item["order"], item["medians_ms"])) for item in ab]
     differences = [item["baseline"] - item["candidate"] for item in by_role]
-    threshold = NOISE_MULTIPLIER * noise
+    threshold = aa_threshold(pairs)
     return {"baseline_ms": median(item["baseline"] for item in by_role),
             "candidate_ms": median(item["candidate"] for item in by_role),
             "speedup": median(item["baseline"] / item["candidate"] for item in by_role),
             "deltas_ms": differences, "threshold_ms": threshold, "verdict": evaluate(differences, threshold)}
 
 
-def measure_pairs(directory, name, functions, inputs, settings, context, progress, *, measure=measure_entry, binding=None):
-    rounds, reused = [], 0
-    for phase, roles in (("aa", ("baseline", "candidate")), ("ab", ("compare",))):
+def pair_schedule(name, rounds, *, aa_roles=("baseline", "candidate"), compare=True):
+    for phase, roles in (("aa", aa_roles), ("ab", ("compare",) if compare else ())):
         for label in roles:
-            for number in range(1, settings["rounds"] + 1):
+            for number in range(1, rounds + 1):
                 order = [label, label] if phase == "aa" else (["baseline", "candidate"] if number % 2 else ["candidate", "baseline"])
-                pair_id = f"{name}-{phase}-{label}-{number}"
-                if binding is not None:
-                    pair_id = f"{binding['candidate_id']}/{pair_id}"
+                yield f"{name}-{phase}-{label}-{number}", phase, order
 
-                def benchmark():
-                    started = perf_counter()
-                    samples = [measure(functions[role], inputs, settings) for role in order]
-                    result = {"id": pair_id, "phase": phase, "order": order, "samples_ms": samples,
-                              "medians_ms": [median(row) for row in samples]}
-                    if binding is not None:
-                        result.update(binding=binding, gpu_wall_ms=(perf_counter() - started) * 1000)
-                    return result
 
-                path = directory / "pairs" / f"{pair_id.rsplit('/', 1)[-1]}.json"
-                record, cached_pair = cached(path, fingerprint([context, pair_id, order]), benchmark)
-                rounds.append({**record, "evidence": path.relative_to(directory).as_posix()})
-                reused += int(cached_pair)
-                progress(pair_id, cached_pair)
-    return {**paired_statistics(rounds), "pairs": rounds, "reused_pairs": reused}
+def measure_pairs(directory, name, functions, inputs, settings, context, progress, *, measure=measure_entry, binding=None,
+                  compare=True):
+    rounds, reused = [], 0
+    roles = ("baseline", "candidate") if compare else tuple(functions)
+    for filename, phase, order in pair_schedule(name, settings["rounds"], aa_roles=roles, compare=compare):
+        pair_id = f"{binding['candidate_id']}/{filename}" if binding is not None else filename
+
+        def benchmark():
+            started = perf_counter()
+            samples = [measure(functions[role], inputs, settings) for role in order]
+            result = {"id": pair_id, "phase": phase, "order": order, "samples_ms": samples,
+                      "medians_ms": [median(row) for row in samples]}
+            if binding is not None:
+                result.update(binding=binding, gpu_wall_ms=(perf_counter() - started) * 1000)
+            return result
+
+        path = directory / "pairs" / f"{filename}.json"
+        record, cached_pair = cached(path, fingerprint([context, pair_id, order]), benchmark)
+        rounds.append({**record, "evidence": path.relative_to(directory).as_posix()})
+        reused += int(cached_pair)
+        progress(pair_id, cached_pair)
+    stats = paired_statistics(rounds) if compare else {"threshold_ms": aa_threshold(rounds)}
+    return {**stats, "pairs": rounds, "reused_pairs": reused}
 
 
 def review_results(settings, journal, correctness, timings, candidate):
@@ -329,6 +343,17 @@ def verify_pair_samples(pair, samples, name):
         raise ValueError(f"CUDA sample medians differ: {name}")
 
 
+def verify_bound_pair(bundle, name, pair, scheduled, binding, samples):
+    filename, phase, order = scheduled
+    pair_id = f"{binding['candidate_id']}/{filename}"
+    if ((pair["id"], pair["evidence"], pair["phase"], pair["order"], pair["binding"]) !=
+            (pair_id, name, phase, order, binding) or not math.isfinite(pair["gpu_wall_ms"]) or pair["gpu_wall_ms"] < 0 or
+            {key: value for key, value in pair.items() if key != "evidence"} !=
+            read_checkpoint(bundle / name, fingerprint([fingerprint(binding), pair_id, order]))):
+        raise ValueError(f"source pair binding differs: {name}")
+    verify_pair_samples(pair, samples, name)
+
+
 def verify_source_evidence(bundle):
     bundle = bundle.resolve()
     manifest = bundle / "SHA256SUMS"
@@ -349,6 +374,10 @@ def verify_source_evidence(bundle):
         from .source_search import verify_search
 
         return verify_search(bundle, summary, names)
+    if "timing_comparison" in summary:
+        from .source_timing_study import verify_timing_run
+
+        return verify_timing_run(bundle, summary, names)
     count = 0
     pair_names = set()
     for label, result in summary["measurements"].items():

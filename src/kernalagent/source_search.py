@@ -14,7 +14,8 @@ from .source_rules import find_rewrites, rewrite_source
 from .source_replay import captured_digests
 from .source_runtime import load_entry, materialize_cases, validate_inputs
 from .source_task import (audit_call, cached, check_candidate, discover_candidates, git_diff_without_final_newline,
-                          measure_pairs, paired_statistics, report_heading, source_profiles, sysinfo, verify_pair_samples)
+                          measure_pairs, pair_schedule, paired_statistics, read_checkpoint, report_heading,
+                          source_profiles, sysinfo, verify_bound_pair)
 from .source_proposals import apply_proposal, propose, visible_evidence
 
 FASTER = "候选更快"
@@ -384,11 +385,7 @@ def write_search_report(directory, summary):
 
 def verify_search(bundle, summary, names):
     def sealed(name, identity=None):
-        record = load_object(bundle / name)
-        digest = fingerprint(record["result"])
-        if record["sha256"] != digest or record["identity"] != (digest if identity is None else identity):
-            raise ValueError(f"search checkpoint identity differs: {name}")
-        return record["result"]
+        return read_checkpoint(bundle / name, identity)
 
     def verify_output_errors(case, check):
         if not check["passed"] or "tuple" not in case.get("capture", {}).get("output", {}):
@@ -487,18 +484,9 @@ def verify_search(bundle, summary, names):
             rounds = inputs["rounds"]
             if len(result["pairs"]) != rounds * 3:
                 raise ValueError(f"source trial pair count differs: {folder}/{label}")
-            for index, pair in enumerate(result["pairs"]):
-                group, offset = divmod(index, rounds)
-                phase, role = (("aa", "baseline"), ("aa", "candidate"), ("ab", "compare"))[group]
-                batch = f"{label}-{phase}-{role}-{offset + 1}"
-                pair_id = f"{candidate}/{batch}"
-                order = [role, role] if phase == "aa" else (["candidate", "baseline"] if offset % 2 else ["baseline", "candidate"])
-                name = f"{folder}/pairs/{batch}.json"
-                if (name in pair_names or pair["id"] != pair_id or pair["evidence"] != name or pair["phase"] != phase or
-                        pair["order"] != order or pair["binding"] != binding or not math.isfinite(pair["gpu_wall_ms"]) or pair["gpu_wall_ms"] < 0 or
-                        {key: value for key, value in pair.items() if key != "evidence"} != sealed(name, fingerprint([fingerprint(binding), pair_id, order]))):
-                    raise ValueError(f"source trial pair binding differs: {name}")
-                verify_pair_samples(pair, inputs["samples"], name)
+            for pair, scheduled in zip(result["pairs"], pair_schedule(label, rounds), strict=True):
+                name = f"{folder}/pairs/{scheduled[0]}.json"
+                verify_bound_pair(bundle, name, pair, scheduled, binding, inputs["samples"])
                 pair_names.add(name)
             if any(result[key] != value for key, value in paired_statistics(result["pairs"]).items()):
                 raise ValueError(f"source trial statistics differ: {folder}/{label}")

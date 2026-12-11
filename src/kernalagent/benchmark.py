@@ -50,6 +50,7 @@ def verify(actual: torch.Tensor, expected: torch.Tensor, rtol: float, atol: floa
 
 def measure(
     operation: Callable[..., Any], inputs: tuple[Any, ...], *, warmup: int, samples: int, block_size: int,
+    observe: Callable[[float, float, float], None] | None = None,
 ) -> list[float]:
     device = next(arg.device for arg in inputs if isinstance(arg, torch.Tensor) and arg.is_cuda)
     stream = torch.cuda.current_stream(device)
@@ -66,13 +67,17 @@ def measure(
     trace_range = os.environ.get("KERNALAGENT_NVTX_RANGE")
     with torch.cuda.nvtx.range(trace_range) if trace_range else nullcontext():
         for _ in range(samples):
+            entered = perf_counter() if observe else None
             start.record(stream)
             for _ in repeats:
                 operation(*inputs)
             output = operation(*inputs)
             stop.record(stream)
+            submitted = perf_counter() if observe else None
             stop.synchronize()
             latencies.append(start.elapsed_time(stop))
+            if observe:
+                observe(latencies[-1], (submitted - entered) * 1e6, (perf_counter() - entered) * 1e6)
             del output
     return latencies
 

@@ -132,6 +132,7 @@ class Workbench:
                       model_proposal=False, holdouts=(), proposal_from=None, proposal_strategy="contextual", execution_feedback=False):
         import json
 
+        from .source_rules import validate_source_filename
         from .source_runtime import validate_inputs
         from .source_replay import MAX_INPUT_SPEC
         from .source_search import search_limits
@@ -139,8 +140,7 @@ class Workbench:
         folder = self.job_dir(run_id)
         if (folder / "job.json").exists():
             return self.read_job(run_id)
-        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,80}\.py", filename) or filename in {".py", "..py"}:
-            raise ValueError("source filename must be a simple .py basename")
+        validate_source_filename(filename)
         source_bytes, inputs_bytes = source.encode(), inputs.encode()
         if len(source_bytes) > 128 * 1024 or len(inputs_bytes) > MAX_INPUT_SPEC:
             raise ValueError("source or input specification exceeds the size limit")

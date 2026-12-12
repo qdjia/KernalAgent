@@ -16,8 +16,7 @@ from .portfolio import sha256
 from .source_calibration import stable_verdict
 from .source_replay import captured_digests
 from .source_runtime import load_entry, materialize_cases, validate_inputs
-from .source_search import FASTER
-from .source_task import (aa_threshold, cached, check_candidate, measure_pairs, open_source_evidence, pair_schedule,
+from .source_task import (aa_threshold, all_faster, cached, check_candidate, measure_pairs, open_source_evidence, pair_schedule,
                           read_checkpoint, sysinfo, verify_bound_pair, verify_measurements, verify_source_evidence)
 from .workbench import export_source_zip
 
@@ -96,7 +95,7 @@ def run_once(root, run, plan, calibration):
             result = {"timing_comparison": conditions, **{key: origin[key] for key in ("source_sha256", "inputs_sha256", "entry")},
                       "run_id": run["run_id"], "inputs": settings, "correctness": checks, "measurements": results,
                       "completed_pairs": len(pairs), "reused_pairs": sum(row["reused_pairs"] for row in results.values()),
-                      "review": None, "recommended": all(row["verdict"] == FASTER for row in results.values()),
+                      "review": None, "recommended": all_faster(results),
                       "model_calls": 0, "wall_ms": (perf_counter() - started) * 1000,
                       "pair_wall_ms": sum(pair["gpu_wall_ms"] for pair in pairs)}
             save_result(directory / "summary.json", result)
@@ -133,7 +132,7 @@ def verify_timing_run(bundle, summary, names):
         raise ValueError("counted pairs differ from the timing run")
     if not math.isclose(wall, summary["pair_wall_ms"]):
         raise ValueError("timing wall cost differs from the pairs")
-    if summary["recommended"] != all(row["verdict"] == FASTER for row in summary["measurements"].values()):
+    if summary["recommended"] != all_faster(summary["measurements"]):
         raise ValueError("recommended patch differs from the timing comparisons")
     return {"run_id": summary["run_id"], "pairs": len(files), "verified_files": len(names), "recommended": summary["recommended"]}
 

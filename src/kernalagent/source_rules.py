@@ -2,6 +2,7 @@
 
 import ast
 import math
+import re
 from dataclasses import dataclass
 
 
@@ -17,6 +18,11 @@ class Rewrite:
     @property
     def id(self):
         return f"{self.rule}:L{self.first}"
+
+
+def validate_source_filename(filename):
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{1,80}\.py", filename) or filename == "..py":
+        raise ValueError("source filename must be a simple .py basename")
 
 
 def parse_entry(source, entry):

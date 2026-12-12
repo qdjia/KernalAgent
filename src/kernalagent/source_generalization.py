@@ -57,10 +57,13 @@ def run_suite(suite, output, *, strategy="contextual"):
         service.submit_source(run_id, Path(item["source"]).name, *documents[name], item["entry"], item["goal"],
                               "planner" if phase == "model" else "rules", max_candidates=1,
                               pair_budget=item["pair_budget"], **proposal)
-        if service.status(run_id)["status"] == "recoverable":
+        status = service.status(run_id)
+        if status["status"] == "recoverable":
             service.resume(run_id)
-        while (status := service.status(run_id))["status"] == "running":
+            status = service.status(run_id)
+        while status["status"] == "running":
             sleep(0.25)
+            status = service.status(run_id)
         if status["status"] != "finished":
             raise RuntimeError(f"{name}/{phase} ({run_id}) {status['status']}: {status['job']['error'] or 'worker exited'}")
         folder = service.run_dir(run_id)

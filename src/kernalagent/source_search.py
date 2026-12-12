@@ -1,6 +1,5 @@
 """Budgeted one-site source search and its portable evidence format."""
 
-import hashlib
 import math
 from pathlib import Path
 from statistics import median
@@ -14,13 +13,12 @@ from .portfolio import sha256
 from .source_rules import find_rewrites, rewrite_source
 from .source_replay import captured_digests
 from .source_runtime import materialize_cases, validate_inputs
-from .source_task import (audit_call, cached, check_candidate, discover_candidates, git_diff_without_final_newline,
-                          measure_pairs, read_checkpoint, read_source_job, report_heading, save_candidate,
-                          profile_baseline, sysinfo, verify_measurements)
+from .source_task import (FASTER, all_faster, audit_call, cached, check_candidate, discover_candidates,
+                          measure_pairs, profile_baseline, read_checkpoint, read_source_job, report_heading,
+                          save_candidate, sysinfo, verify_candidate_files, verify_measurements)
 from .source_proposals import apply_proposal, proposal_decision, propose, visible_evidence
 from .source_execution import execution_comparison, execution_facts, revision_seed
 
-FASTER = "候选更快"
 SLOWER = "候选更慢"
 METRIC = "max_min_scene_median_speedup"
 
@@ -41,7 +39,7 @@ def score(correctness, measurements):
         return None, "correctness_failed"
     if any(result["verdict"] == SLOWER for result in measurements.values()):
         return None, "regression"
-    if set(correctness) != set(measurements) or any(row["verdict"] != FASTER for row in measurements.values()):
+    if correctness.keys() != measurements.keys() or not all_faster(measurements):
         return None, "within_noise"
     return min(row["speedup"] for row in measurements.values()), "passed"
 
@@ -302,7 +300,8 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
                     for pair in measurements[case["name"]]["pairs"]:
                         pair["evidence"] = (folder / pair["evidence"]).relative_to(directory).as_posix()
             value, outcome = score(checks, measurements)
-            return {"candidate_id": item["id"], "candidate_sha256": code_hash, "folder": folder.relative_to(directory).as_posix(),
+            return {"candidate_id": item["id"], "candidate_sha256": code_hash, "filename": job["filename"],
+                    "folder": folder.relative_to(directory).as_posix(),
                     "correctness": checks, "measurements": measurements, "score": value, "outcome": outcome}
 
         result = search(directory, catalog, limits, model, job["goal"], context, journal, attempt, progress,
@@ -490,14 +489,12 @@ def verify_search(bundle, summary, names):
                 remaining.remove(candidate)
                 continue
             code = apply_proposal(syntax, summary["entry"], sealed_proposal, facts, strategy=proposal_plan.get("strategy", "legacy"))
-            diff = git_diff_without_final_newline(syntax, code, proposal_plan["filename"])
-            if (bundle / folder / "patch.diff").read_bytes().decode("utf-8") != diff:
-                raise ValueError(f"diff differs from sealed proposal: {folder}")
+            filename = proposal_plan["filename"]
         else:
             code = rewrite_source(syntax, summary["entry"], rewrites[candidate])
-        saved = (bundle / folder / "candidate.py").read_bytes()
-        if saved != code.encode("utf-8") or trial["candidate_sha256"] != hashlib.sha256(saved).hexdigest():
-            raise ValueError(f"source trial applied an unexpected rewrite: {folder}")
+            filename = trial.get("filename")
+        if verify_candidate_files(bundle / folder, syntax, code, filename) != trial["candidate_sha256"]:
+            raise ValueError(f"source trial candidate fingerprint differs: {folder}")
         measurements, checks = trial["measurements"], trial["correctness"]
         if set(checks) != set(cases) or set(measurements) != (set(cases) if all(row["passed"] for row in checks.values()) else set()):
             raise ValueError(f"source trial scenario coverage differs: {folder}")

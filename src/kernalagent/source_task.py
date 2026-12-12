@@ -17,9 +17,11 @@ from .model_api import ChatBackend, model_settings
 from .pair import execution_lock, fingerprint
 from .portfolio import CONNECTION_FIELDS, sha256, verify_manifest
 from .rounds import NOISE_MULTIPLIER, evaluate
-from .source_rules import find_rewrites, parse_entry, rewrite_source
+from .source_rules import find_rewrites, parse_entry, rewrite_source, validate_source_filename
 from .source_runtime import (check_reference, checked_call, compare_outputs, compare_result, guard, inputs_for, load_entry,
                              measure_entry, profile_entry, validate_inputs)
+
+FASTER = "候选更快"
 
 
 def cached(path, identity, produce):
@@ -164,7 +166,7 @@ def measure_pairs(directory, name, functions, inputs, settings, context, progres
 
 
 def all_faster(timings):
-    return bool(timings) and all(row["verdict"] == "候选更快" for row in timings.values())
+    return bool(timings) and all(row["verdict"] == FASTER for row in timings.values())
 
 
 def review_results(settings, journal, correctness, timings, candidate):
@@ -277,6 +279,11 @@ def save_candidate(folder, job, source, code):
     return load_entry(code, path, job["entry"]), sha256(path)
 
 
+def legacy_context(record, runtime):
+    return fingerprint({"source": record["source_sha256"], "inputs": record["inputs_sha256"], "runtime": runtime,
+                        "entry": record["entry"], "contract": 1})
+
+
 def run_source(directory, job, source_path, inputs_path, *, measure=measure_entry):
     if job.get("search_version") == 2:
         from .source_search import run_source_search
@@ -289,8 +296,7 @@ def run_source(directory, job, source_path, inputs_path, *, measure=measure_entr
     if not torch.cuda.is_available():
         raise ValueError("CUDA is required for source measurement")
     metadata = sysinfo()
-    context = fingerprint({"source": job["source_sha256"], "inputs": job["inputs_sha256"], "runtime": metadata,
-                           "entry": job["entry"], "contract": 1})
+    context = legacy_context(job, metadata)
     progress_path = directory / "progress.json"
     completed = reused = 0
     previous = load_object(progress_path)["completed_pairs"] if progress_path.is_file() else 0
@@ -344,7 +350,8 @@ def run_source(directory, job, source_path, inputs_path, *, measure=measure_entr
                                           "contiguous B/H/L/D, no mask, noncausal, no dropout, matching heads and dtype")}
             review, _ = cached(directory / "review.json", scope, lambda: review_results(model, journal, correctness, timings, applicability))
         veto = review and review["status"] == "validated" and review["output"]["verdict"] == "reject"
-        summary = {"run_id": job["run_id"], "entry": job["entry"], "source_sha256": job["source_sha256"],
+        summary = {"run_id": job["run_id"], "entry": job["entry"], "filename": job["filename"],
+                   "source_sha256": job["source_sha256"],
                    "inputs_sha256": job["inputs_sha256"], "inputs": settings, "runtime": metadata,
                    "selected": selected, "selection": selection, "review": review, "correctness": correctness,
                    "measurements": timings, "completed_pairs": completed, "reused_pairs": reused,
@@ -358,6 +365,20 @@ def git_diff_without_final_newline(source, candidate, filename):
     lines = difflib.unified_diff(source.splitlines(keepends=True), candidate.splitlines(keepends=True),
                                  fromfile=f"a/{filename}", tofile=f"b/{filename}")
     return "".join(line if line.endswith("\n") else line + "\n\\ No newline at end of file\n" for line in lines)
+
+
+def verify_candidate_files(folder, source, code, filename):
+    candidate = (folder / "candidate.py").read_bytes()
+    if candidate != code.encode():
+        raise ValueError(f"candidate differs from the reconstructed rewrite: {folder.name}")
+    patch = (folder / "patch.diff").read_bytes()
+    # Legacy rule archives recorded the basename only in the unified diff.
+    if filename is None:
+        filename = patch.partition(b"\n")[0].removeprefix(b"--- a/").decode()
+    validate_source_filename(filename)
+    if patch != git_diff_without_final_newline(source, code, filename).encode():
+        raise ValueError(f"diff differs from the reconstructed rewrite: {folder.name}")
+    return hashlib.sha256(candidate).hexdigest()
 
 
 def verify_pair_samples(pair, samples, name):
@@ -416,30 +437,41 @@ def verify_source_evidence(bundle):
         from .source_timing_study import verify_timing_run
 
         return verify_timing_run(bundle, summary, names)
-    count = 0
+    # V1 pairs identify the measured code through the checkpoint scope, without a binding field.
+    context = legacy_context(summary, summary["runtime"])
+    selection = read_checkpoint(bundle / "selection.json", context)
+    selected = selection["selected"]
+    if selection != summary["selection"] or selected != summary["selected"]:
+        raise ValueError("legacy selection differs from the sealed choice")
+    measurements = summary["measurements"]
+    if selected:
+        source = (bundle / "original.py").read_bytes().decode()
+        rewrite = next((r for r in find_rewrites(source, summary["entry"]) if r.id == selected), None)
+        if not rewrite:
+            raise ValueError("legacy source rule does not match the selected rewrite")
+        code = rewrite_source(source, summary["entry"], rewrite)
+        digest = verify_candidate_files(bundle, source, code, summary.get("filename"))
+        scope = fingerprint([context, selected, digest])
+    elif measurements or {"candidate.py", "patch.diff"} & names:
+        raise ValueError("legacy evidence has artifacts without a selected rewrite")
     pair_names = set()
-    for label, result in summary["measurements"].items():
-        records = []
-        for expected in result["pairs"]:
-            name = expected["evidence"]
-            if name in pair_names or name not in names or not name.startswith("pairs/"):
-                raise ValueError("duplicate or missing committed pair")
-            pair_names.add(name)
-            record = load_object(bundle / name)
-            pair = record["result"]
-            if fingerprint(pair) != record["sha256"] or pair != {k: v for k, v in expected.items() if k != "evidence"}:
+    for label, result in measurements.items():
+        schedule = pair_schedule(label, summary["inputs"]["rounds"])
+        for expected, (pair_id, phase, order) in zip(result["pairs"], schedule, strict=True):
+            name = f"pairs/{pair_id}.json"
+            pair = read_checkpoint(bundle / name, fingerprint([scope, pair_id, order]))
+            if (pair["id"], pair["phase"], pair["order"]) != (pair_id, phase, order) or expected != {**pair, "evidence": name}:
                 raise ValueError(f"committed pair differs: {name}")
             verify_pair_samples(pair, summary["inputs"]["samples"], name)
-            records.append(pair)
-        stats = paired_statistics(records)
+            pair_names.add(name)
+        stats = paired_statistics(result["pairs"])
         if any(result[key] != value for key, value in stats.items()):
             raise ValueError(f"whole-function statistics differ: {label}")
-        count += len(records)
+    count = len(pair_names)
     if count != summary["completed_pairs"] or pair_names != {name for name in names if name.startswith("pairs/")}:
         raise ValueError("counted pairs differ from source evidence")
     review = summary["review"]
     vetoed = review and review["status"] == "validated" and review["output"]["verdict"] == "reject"
-    measurements = summary["measurements"]
     recommended = all_faster(measurements) and not vetoed and all(summary["correctness"][label]["passed"] for label in measurements)
     if recommended != summary["recommended"]:
         raise ValueError("recommended patch differs from correctness, comparisons or audit")

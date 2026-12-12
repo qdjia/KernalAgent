@@ -8,6 +8,7 @@ from shutil import copyfile
 
 from .experiment import load_object, save_result, save_text
 from .pair import check_output_path, pair_directory, pair_identity, read_completed_pair, spec_document
+from .facts import INCONCLUSIVE
 from .rounds import initial_pairs, make_pair_spec, read_saved_plan, save_plan, summarize_scenario, write_experiment_outputs
 
 CONNECTION_FIELDS = {"api_key", "authorization", "base_url", "access_token"}
@@ -181,6 +182,11 @@ def verify_evidence(bundle: Path, output: Path | None = None) -> dict:
         for baseline, comparison in item["comparisons"].items():
             statistical = {**comparison, "verdict": comparison["statistical_verdict"]}
             del statistical["statistical_verdict"]
+            if "quality" in statistical:
+                final = comparison["verdict"]
+                if (final not in (statistical["verdict"], INCONCLUSIVE) or
+                        expected["task"]["recommendations"][item["name"]][baseline]["verdict"] != final):
+                    raise ValueError("recommendation conflicts with measured quality or task verdict")
             if rows[item["name"]][baseline] != statistical:
                 raise ValueError(f"{item['name']}/{baseline}: recomputed statistics differ")
     result = {"run_id": plan["run_id"], "verified_files": len(names),

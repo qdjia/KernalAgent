@@ -42,6 +42,39 @@ uv run --no-sync kernalagent optimize status $id
 
 使用兼容 API 时，在本地 `.env` 配置 `KERNALAGENT_BASE_URL`、`KERNALAGENT_API_KEY`、`KERNALAGENT_PLANNER_MODEL` 和 `KERNALAGENT_REVIEWER_MODEL`，建议使用 HTTPS。运行 `uv run --no-sync --env-file .env kernalagent workbench`。仅向获准接收源码的服务发送提案。
 
+## 判断当前测量能否支持推荐
+
+新任务的 `optimize status`、工作台结果页和 `summary.json` 共用同一结论。展开“测量质量与归因”，可按候选和场景查看 `quality.issues`。历史归档按原协议核验，旧 Profiler 范围不能补算成新口径。
+
+- `profile.json` 与模型 `survey.json` 使用 Kineto CPU 标注范围。按线程包含关系和启动相关 ID 关联设备活动，`activity_ids` 索引同一 trace 的 `activities`。CPU 总时间含子调用，self 扣除子区间。CUDA 标注和 Runtime API 不计为 kernel。设备累计活动含 kernel、复制和置零，按追踪调用总数累计。阶段占比只比较同一 trace 中的子集。嵌套范围不能相加，多流重叠时累计活动可能大于首尾跨度。无法关联时显示空值或限制原因。
+- 正式计时使用当前流上无追踪的 CUDA Events，块耗时除以调用次数。预热、输入恢复和 Decode 缓存准备在区间外。主机提交包含入队和事件记录，同步墙钟还含等待。任务墙钟另含初始化、检查、调度等。可用 `uv run --no-sync kernalagent optimize profile-timing <解包目录> --output-dir results/trace` 分别观察。不同采样范围不能直接相减推算调度开销。
+- 先保留原 A/A 最大绝对差的两倍作为经验门槛，A/B 中位差须跨过门槛且各轮同向。新增质量检查只比较同一实现。每侧至少 5 个样本，比较首尾各三分之一窗口（至少 3 个）、A/A 两侧，以及同实现至少 4 批时首尾批次中位数窗口（至少 2 批）。高低比超过 1.5 且差值超过两侧较大 MAD 的 3 倍时标为漂移。双门槛用于识别幅度大且高于局部散布的变化。单个超过中位数 3 倍的尖峰单列，所有样本保留。小样本、预热过渡或中段短暂变化可能难以区分。这些阈值没有统计显著性保证。
+- 样本不足或漂移阻止推荐，源码搜索停止后续候选，配对 Agent 排除该对照的补测。质量合格但收益不明确时，仍可按原预算补测。规则模式无需联网。
+
+### SmolLM2 单层 Decode 预校准
+
+在下文下载权重后，设置 `$model` 为包含固定模型文件的目录。以下步骤仅替换第 6 层输入 RMSNorm，保持 SDPA。首次运行会创建新目录，恢复时只重复 run 命令。
+
+```powershell
+$study = "results/study-$([guid]::NewGuid().ToString('N'))"
+uv run --no-sync python -m kernalagent.model_transfer survey $model --output "$study.json"
+uv run --no-sync python -m kernalagent.model_transfer plan "$study.json" $study --decode-only --calibrate
+uv run --no-sync python -m kernalagent.model_transfer run $model $study
+uv run --no-sync python -m kernalagent.model_transfer verify $study
+```
+
+省略 `--calibrate` 使用完整配对调度。新诊断从缓存长度区分 Prefill 和 Decode。固定 token 与 greedy 独立重建缓存。新 logits 记录非有限计数与逐元素最大容差余量 `max(abs(actual-expected)-atol-rtol*abs(expected))`，应不大于零。旧包只有保存的通过标志和最大绝对误差，离线不能重做逐元素比较。
+
+预校准在每个进程正式测量前单独预算 2 对基线 A/A，每对另测 9 次同输入局部基线。漂移最多重校一次，共不超过 4 对。硬件快照位于校准前后，仅作辅助。对这处假设无重叠、其余路径不变的单层替换，用局部最大样本 L 作偏保守的条件式可消除时间，历史同补丁加速比 S 给出预计减时 L × (1 − 1/S)。经验门槛超过 4L 才因分辨能力停止，留出倍数余量。这个筛查不适用于跨区域融合、仅有活动占比或未知执行边界。继续探索与停止都不改变原始样本。查看 `summary.json` 的 `pilot`、`stop_reason` 和 `unexecuted_pairs`，或在工作台“结果与证据”输入相对于 results 的实验目录。
+
+离线复核正式历史样例时，不需要模型权重。replay 的反事实决策只读取各进程当时已完成的局部基线与前两对整段基线，潜在节省不能当作实测收益。
+
+```powershell
+$old = "results/replay-$([guid]::NewGuid().ToString('N'))"
+Expand-Archive portfolio/model-transfer/evidence.zip $old
+uv run --no-sync python -m kernalagent.model_transfer replay $old
+```
+
 ## RTX 4060 Laptop 实测
 
 下表是归档样例的结果。前三行测量单次入口调用，最后一行测量模型阶段。模型吞吐量需要单独验证。

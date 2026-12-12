@@ -50,6 +50,7 @@ def execution_comparison(paths, entry, settings, raw, holdouts):
             repeats = trace["repeats"]
             sequence = dispatches[:len(dispatches) // repeats]
             roles[role] = {"sha256": sha256(path), "repeats": repeats, "limitation": trace["limitation"],
+                           "activities": trace["activities"], "rows": trace["rows"],
                            "sequence": [{**row, "expression": lines[row["line"] - 1].strip() if row["line"] else None}
                                         for row in sequence],
                            "dispatch_count": len(dispatches), **{key: value for key, value in trace["execution"].items()

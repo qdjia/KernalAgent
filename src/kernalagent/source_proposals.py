@@ -156,7 +156,7 @@ def apply_proposal(source, entry, proposal, facts, *, strategy="contextual"):
 
 def visible_evidence(profiles, inputs, holdouts, frozen=None):
     facts = {row["id"]: row for profile in profiles if profile["name"] not in holdouts
-             for row in profile["rows"] if row["line"] is not None and row["cuda_us"] > 0}
+             for row in profile["rows"] if row["line"] is not None and (row["cuda_us"] or 0) > 0}
     layouts = {case["name"]: [{key: arg[key] for key in ("shape", "stride", "dtype") if key in arg} for arg in case["args"]]
                for case in inputs["scenarios"] if case["name"] not in holdouts}
     return (frozen["facts"] if frozen else dict(list(facts.items())[:32])), layouts

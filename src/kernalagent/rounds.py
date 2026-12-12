@@ -9,6 +9,7 @@ from uuid import uuid4
 from .compare import check_conditions
 from .attention_input import BACKENDS, DEFAULT, deployment_choice
 from .experiment import load_case, load_object, save_result, save_text, validate_block_size, validate_implementation
+from .quality import qualify
 from .pair import PairSpec, execution_lock, fingerprint, measure_pair
 from .workflow import bench, link, read_profile
 
@@ -193,6 +194,11 @@ def summarize_scenario(plan: dict, scenario: dict, pairs: list[tuple[PairSpec, d
             "median_speedup": median(pair["speedup"] for pair in pairs),
             "verdict": evaluate(deltas, threshold),
         }
+        series = [*aa[name], *aa[candidate], *pairs]
+        if all("samples_ms" in run for pair in series for run in pair["runs"]):
+            ordered = [{"id": pair["pair_id"], "phase": "aa" if pair["order"][0] == pair["order"][1] else "ab",
+                        "order": pair["order"], "samples_ms": [run["samples_ms"] for run in pair["runs"]]} for pair in series]
+            comparisons[name] = qualify(comparisons[name], ordered)
     return {
         "name": scenario["name"], "shape": list(config.shape), "dtype": config.dtype, "samples": config.samples,
         "config": scenario["config"], "aa": aa, "ab": ab, "noise_ms": noise, "comparisons": comparisons,
@@ -309,6 +315,9 @@ def write_experiment_report(plan: dict, scenarios: list[dict], destination: Path
                         f"{pair['delta_ms'] * 1000:+.3f} |"
                     )
             lines.append("")
+        for name, row in scene["comparisons"].items():
+            if "quality" in row:
+                lines.append(f"测量质量 · {name} · {row['quality']['status']}")
         first = scene["aa"][candidate][0]["runs"][0]["initialization"]
         if "nvrtc_version" in first:
             lines += [

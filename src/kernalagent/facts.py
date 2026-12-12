@@ -5,7 +5,7 @@ from math import isfinite
 INCONCLUSIVE = "当前数据不足以确认收益"
 VERDICTS = {INCONCLUSIVE: "inconclusive", "候选更快": "candidate_faster", "候选更慢": "candidate_slower"}
 UNITS = {"speedup": "ratio", "delta": "ms", "noise": "ms", "rounds": "pairs",
-         "correctness": "bool", "verdict": "category", "remaining_budget": "pairs"}
+         "correctness": "bool", "verdict": "category", "quality": "category", "remaining_budget": "pairs"}
 
 
 def fact_table(assessments, evidence, remaining):
@@ -28,6 +28,8 @@ def fact_table(assessments, evidence, remaining):
                 "correctness": (all(evidence[ref]["correctness_passed"] for ref in aa + ab), aa + ab),
                 "verdict": (VERDICTS[result["verdict"]], aa + ab),
             }
+            if "quality" in result:
+                values["quality"] = (result["quality"]["status"], aa + ab)
             for metric, (value, artifacts) in values.items():
                 identity = f"{scene}/{baseline}/{metric}/{len(ab)}"
                 facts[identity] = row(scene, baseline, metric, value, artifacts)
@@ -62,7 +64,11 @@ def reason_options(action, facts):
         if (not all(type(value) in (int, float) and isfinite(value) for value in (speedup, delta, noise))
             or speedup <= 0 or noise < 0 or type(rounds) is not int or rounds < 2):
             continue
-        if verdict == "inconclusive" and (action["kind"] == "finish" or budget["value"] > 0):
+        if "quality" in group and group["quality"][1]["value"] != "stable":
+            if action["kind"] != "finish":
+                continue
+            selected = "uncertain_evidence", ("verdict", "rounds", "quality")
+        elif verdict == "inconclusive" and (action["kind"] == "finish" or budget["value"] > 0):
             selected = ("below_noise", ("delta", "noise")) if abs(delta) <= noise else (
                 "uncertain_evidence", ("verdict", "rounds"),
             )
@@ -86,6 +92,8 @@ def explain(reason, fact_ids, facts):
     scene = next((facts[key]["scenario"] for key in fact_ids if facts[key]["scenario"] is not None), None)
     if reason == "budget_exhausted":
         return f"剩余配对预算为 {values['remaining_budget']['value']}。"
+    if reason == "uncertain_evidence" and "quality" in values:
+        return f"{scene} 的测量质量为 {values['quality']['value']}，保留原实现。"
     if reason == "uncertain_evidence":
         return f"{scene} 的 {values['rounds']['value']} 轮 A/B 证据仍不足。"
     delta = values["delta"]["value"] * 1000

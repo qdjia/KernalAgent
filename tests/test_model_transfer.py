@@ -1,11 +1,14 @@
+from copy import deepcopy
+from shutil import unpack_archive
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from kernalagent.experiment import save_result
+from kernalagent.experiment import load_object, save_result, save_text
 from kernalagent.attention_input import describe
-from kernalagent.model_transfer import make_guarded, run_transfer
+from kernalagent.model_transfer import (guarded_model, logit_check, make_guarded, run_transfer, transfer_manifest,
+                                        verify_diagnosis, verify_transfer)
 from kernalagent.pair import fingerprint
 from kernalagent.source_search import FASTER, score
 from kernalagent.source_task import check_candidate
@@ -90,3 +93,65 @@ class ModelTransferTests(unittest.TestCase):
                     run_transfer(root, root)
             self.assertFalse((root / "runs").exists())
             worker.assert_not_called()
+
+    def test_transfer_consistency_even_with_new_manifest(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            unpack_archive(Path(__file__).resolve().parents[1] / "portfolio/model-transfer/evidence.zip", root)
+            plan = load_object(root / "plan.json")
+            diagnosis = load_object(root / "diagnosis.json")
+            self.assertEqual(verify_transfer(root)["pairs"], 108)
+            for path, value in (
+                ("fixed_logits.decode.passed", False), ("greedy.candidate_tokens", [1, 2]),
+                ("fixed_logits.decode.candidate_dtype", "torch.float32"), ("fixed_logits.prefill.candidate_shape", [1]),
+                ("fixed_logits.decode.max_abs_error", float("nan")), ("fixed_logits.decode.candidate_token", 1),
+                ("consumed_decode_token", -1), ("fixed_calls.candidate", 0), ("dispatch_by_phase.decode.candidate", 0),
+            ):
+                with self.subTest(path=path):
+                    changed = deepcopy(diagnosis)
+                    row = changed["validation"]["out_of_domain" if path.startswith("dispatch") else "primary"]
+                    *keys, field = path.split(".")
+                    for key in keys:
+                        row = row[key]
+                    row[field] = value
+                    with self.assertRaises(ValueError):
+                        verify_diagnosis(plan, changed)
+            for path in ("postcheck.json", "runs/01/summary.json", "diagnosis.json"):
+                saved = (root / path).read_bytes()
+                doc = load_object(root / path)
+                report = doc["model_correctness"] if "runs" in path else doc["validation"]["held_out"] if "diagnosis" in path else doc
+                report["fixed_logits"]["decode"]["passed"] = False
+                save_result(root / path, doc)
+                save_text(root / "SHA256SUMS", "\n".join(transfer_manifest(root, plan)) + "\n")
+                with self.assertRaisesRegex(ValueError, "numerical"):
+                    verify_transfer(root)
+                (root / path).write_bytes(saved)
+
+    @unittest.skipIf(torch is None, "PyTorch required")
+    def test_logit_relative_margin(self):
+        x = torch.tensor([100.])
+        tolerance = {"atol": .01, "rtol": .01}
+        row = logit_check(x, x + .5, tolerance)
+        self.assertGreater(row["max_abs_error"], tolerance["atol"])
+        self.assertTrue(row["passed"])
+        self.assertFalse(logit_check(x, x + 2, tolerance)["passed"])
+        self.assertFalse(logit_check(x, x * float("inf"), tolerance)["passed"])
+
+    @unittest.skipIf(torch is None, "PyTorch required")
+    def test_cached_decode_and_single_prefill_share_layout(self):
+        from types import SimpleNamespace
+        x = torch.ones(1, 1, 576, dtype=torch.float16)
+        norm = SimpleNamespace(forward=lambda hidden: hidden, weight=None, variance_epsilon=None)
+        model = torch.nn.Module()
+        model.forward = lambda value, **kwargs: norm.forward(value)
+        plan = {"domains": [describe(x)], "target_phases": ["decode"]}
+        calls, seen = {"candidate": 0, "fallback": 0}, []
+        with guarded_model(model, norm, lambda hidden, *_: hidden + 1, plan, calls, seen):
+            self.assertIs(model(x), x)
+            for n in range(5):
+                cache = SimpleNamespace(get_seq_length=lambda: n)
+                self.assertEqual(model(x, past_key_values=cache).mean().item(), 2 if n else 1)
+            for bad in (x.float(), x.expand(1, 2, 576), torch.ones(1, 1, 1152, dtype=x.dtype)[..., ::2]):
+                self.assertIs(model(bad, past_key_values=cache), bad)
+        self.assertEqual(calls, {"candidate": 4, "fallback": 5})
+        self.assertEqual(seen[:6], [0, 0, 1, 2, 3, 4])

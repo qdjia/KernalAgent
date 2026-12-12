@@ -187,7 +187,7 @@ class Workbench:
                 proposal["execution_feedback"] = True
         limits = search_limits(parsed, max_candidates, pair_budget)
         job = {"run_id": run_id, "kind": "source", "filename": filename, "entry": entry, "goal": goal.strip(),
-               "mode": mode, "search_version": 2, "budget": limits["pair_budget"], "max_candidates": max_candidates,
+               "mode": mode, "search_version": 2, "quality_version": 1, "budget": limits["pair_budget"], "max_candidates": max_candidates,
                "pairs_per_candidate": limits["pairs_per_candidate"], "source_sha256": source_hash, "inputs_sha256": inputs_hash}
         if proposal:
             job["proposal"] = proposal
@@ -254,6 +254,11 @@ class Workbench:
         pattern = "trials/*/pairs/*.json" if job.get("search_version") == 2 else "pairs/*.json"
         committed = sum(1 for _ in directory.glob(pattern))
         if (directory / "summary.json").is_file():
+            summary = load_object(directory / "summary.json")
+            if job.get("quality_version"):
+                progress.update(stop=summary["stop"], recommended=summary["recommended"],
+                                quality={trial["candidate_id"]: {label: row["quality"]["status"]
+                                         for label, row in trial["measurements"].items()} for trial in summary["attempts"]})
             status = "finished"
         elif running:
             status = "running"

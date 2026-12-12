@@ -16,6 +16,7 @@ from .experiment import load_object, save_result, save_text
 from .model_api import ChatBackend, model_settings
 from .pair import execution_lock, fingerprint
 from .portfolio import CONNECTION_FIELDS, sha256, verify_manifest
+from .quality import qualify
 from .rounds import NOISE_MULTIPLIER, evaluate
 from .source_rules import find_rewrites, parse_entry, rewrite_source, validate_source_filename
 from .source_runtime import (check_reference, checked_call, compare_outputs, compare_result, guard, inputs_for, load_entry,
@@ -66,7 +67,7 @@ def discover_candidates(rewrites, profiles, syntax, entry, scenarios):
         regions = [(rewrite.first, rewrite.last)]
         if rewrite.helper_lines:
             regions.append(rewrite.helper_lines)
-        relevant = [row for profile in profiles for row in profile["rows"] if row["line"] is not None and row["cuda_us"] > 0
+        relevant = [row for profile in profiles for row in profile["rows"] if row["line"] is not None and (row["cuda_us"] or 0) > 0
                     and any(start <= row["line"] <= end for start, end in regions)]
         if reason or not relevant:
             rejected.append({"id": rewrite.id, "reason": reason or "no measured CUDA hotspot at these lines"})
@@ -121,15 +122,16 @@ def aa_threshold(pairs):
     return NOISE_MULTIPLIER * max(abs(item["medians_ms"][0] - item["medians_ms"][1]) for item in pairs if item["phase"] == "aa")
 
 
-def paired_statistics(pairs):
+def paired_statistics(pairs, *, quality=False):
     ab = [item for item in pairs if item["phase"] == "ab"]
     by_role = [dict(zip(item["order"], item["medians_ms"])) for item in ab]
     differences = [item["baseline"] - item["candidate"] for item in by_role]
     threshold = aa_threshold(pairs)
-    return {"baseline_ms": median(item["baseline"] for item in by_role),
+    stats = {"baseline_ms": median(item["baseline"] for item in by_role),
             "candidate_ms": median(item["candidate"] for item in by_role),
             "speedup": median(item["baseline"] / item["candidate"] for item in by_role),
             "deltas_ms": differences, "threshold_ms": threshold, "verdict": evaluate(differences, threshold)}
+    return qualify(stats, pairs) if quality else stats
 
 
 def pair_schedule(name, rounds, *, aa_roles=("baseline", "candidate"), compare=True):
@@ -141,7 +143,7 @@ def pair_schedule(name, rounds, *, aa_roles=("baseline", "candidate"), compare=T
 
 
 def measure_pairs(directory, name, functions, inputs, settings, context, progress, *, measure=measure_entry, binding=None,
-                  compare=True):
+                  compare=True, quality=False):
     rounds, reused = [], 0
     roles = ("baseline", "candidate") if compare else tuple(functions)
     for filename, phase, order in pair_schedule(name, settings["rounds"], aa_roles=roles, compare=compare):
@@ -161,7 +163,7 @@ def measure_pairs(directory, name, functions, inputs, settings, context, progres
         rounds.append({**record, "evidence": path.relative_to(directory).as_posix()})
         reused += int(cached_pair)
         progress(pair_id, cached_pair)
-    stats = paired_statistics(rounds) if compare else {"threshold_ms": aa_threshold(rounds)}
+    stats = paired_statistics(rounds, quality=quality) if compare else {"threshold_ms": aa_threshold(rounds)}
     return {**stats, "pairs": rounds, "reused_pairs": reused}
 
 
@@ -401,15 +403,15 @@ def verify_bound_pair(bundle, name, pair, scheduled, binding, samples):
     verify_pair_samples(pair, samples, name)
 
 
-def verify_measurements(bundle, result, binding, settings, files, *, folder=""):
+def verify_measurements(bundle, result, binding, settings, files, *, folder="", quality=False):
     label = binding["scenario"]
     schedule = pair_schedule(label, settings["rounds"])
     for pair, scheduled in zip(result["pairs"], schedule, strict=True):
         name = f"{folder}pairs/{scheduled[0]}.json"
         verify_bound_pair(bundle, name, pair, scheduled, binding, settings["samples"])
         files.add(name)
-    stats = paired_statistics(result["pairs"])
-    if any(result[key] != value for key, value in stats.items()):
+    stats = paired_statistics(result["pairs"], quality=quality)
+    if any(result.get(key) != value for key, value in stats.items()):
         raise ValueError(f"source statistics differ: {folder}{label}")
     return stats
 

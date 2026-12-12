@@ -320,6 +320,8 @@ def show_scene(scene, plan, summary, source):
     pairs = scene["ab"][baseline]
     runs = [run for pair in pairs for run in pair["runs"]]
     result = scene["comparisons"][baseline]
+    with st.expander("测量质量"):
+        st.write(result.get("quality", "历史归档未采集"))
     verdict = summary["task"].get("recommendations", {}).get(name, {}).get(baseline, {})
     st.subheader(SCENES.get(name, name))
     keys = scene.get("conditions", {}).get("tensor_layout", {}).get("k", {}).get("shape")
@@ -371,6 +373,26 @@ def show_results(workbench):
         if st.button("打开实测演示", type="primary"):
             navigate("results", demo=True)
         st.caption("也可从已完成的任务打开结果。")
+        with st.expander("SmolLM2 模型迁移实验"):
+            relative = st.text_input("实验目录（相对于 results）", placeholder="study")
+            if st.button("核验模型实验", disabled=not relative):
+                from kernalagent.model_transfer import verify_transfer
+
+                root = Path("results").resolve()
+                folder = (root / relative).resolve()
+                try:
+                    if not folder.is_relative_to(root):
+                        raise ValueError("请使用 results 下的实验目录")
+                    result = verify_transfer(folder)
+                except (OSError, ValueError, KeyError) as error:
+                    st.error(f"证据核验失败。{redact(str(error))}")
+                    return
+                st.write("采用域内补丁" if result["recommendation"] == "apply_in_domain" else "保留原实现")
+                st.caption(f"预校准 {result.get('pilot_pairs', '历史归档未采集')} 对 · 正式 {result['pairs']} 对")
+                if result.get("stop_reason"):
+                    step = result["pilot"][-1]
+                    st.warning(f"停止测量 · {step['reason']} · 经验噪声 {step['empirical_noise_ms']:.3f} ms")
+                st.json(result, expanded=False)
         return
     try:
         source = Path(os.getenv("KERNALAGENT_WORKBENCH_DEMO", str(DEMO))) if demo else workbench.run_dir(run_id)
@@ -406,6 +428,14 @@ def show_results(workbench):
 def show_source_results(source, run_id):
     summary = redact(load_object(source / "summary.json"))
     st.subheader(f"入口 · {summary['entry']}")
+    with st.expander("测量质量与归因"):
+        diagnostics = {f"{trial['candidate_id']} / {name}": row["quality"] for trial in summary.get("attempts", [])
+                       for name, row in trial["measurements"].items() if "quality" in row}
+        if diagnostics:
+            st.json(diagnostics)
+        else:
+            st.caption("历史归档未采集或尚未执行正式测量")
+        st.caption("Profiler 按追踪调用累计设备活动，正式延迟为无追踪 CUDA Events 单次调用。")
     banner = st.success if summary["recommended"] else st.warning
     banner("推荐补丁" if summary["recommended"] else "保留原实现")
     st.caption(summary["reason"])
@@ -447,10 +477,13 @@ def show_source_results(source, run_id):
     st.subheader("热点与源码位置")
     for profile in profiles:
         st.markdown(f"**{profile['name']}**")
+        if profile["timing"] != "kineto_linked_activity_us":
+            st.caption("历史归档未区分同名 CPU 和 GPU 标记，仅展示原口径。")
         if profile["limitation"]:
             st.caption(profile["limitation"])
         st.dataframe([{"行": row["line"], "表达式": row["expression"], "算子": row["operator"],
-                       "CUDA µs": round(row["cuda_us"], 3), "次数": row["calls"], "事实 ID": row["id"]}
+                       "CPU 范围 µs": row.get("cpu_us"), "设备活动 µs": row["cuda_us"], "Kernel 数": row.get("kernel_count"),
+                       "次数": row["calls"], "事实 ID": row["id"]}
                       for row in profile["rows"][:15]], hide_index=True)
     if not search:
         with st.expander("主控决策与审查", expanded=True):
@@ -489,10 +522,10 @@ def show_source_captures(captures, profiles):
 
 
 def show_candidate_comparison(source, summary):
-    outcomes = {"passed": "通过验收", "within_noise": "收益未超过波动", "regression": "场景性能回退",
+    outcomes = {"measurement_unstable": "运行状态漂移", "measurement_insufficient_data": "测量样本不足", "passed": "通过验收", "within_noise": "收益未超过波动", "regression": "场景性能回退",
                 "correctness_failed": "正确性失败", "untried": "未尝试", "proposal_rejected": "提案被拒绝",
                 "keep_original": "建议保留原实现"}
-    stops = {"candidate_limit": "达到候选上限", "pair_budget": "剩余预算不足以完成另一候选", "all_candidates_attempted": "候选已全部尝试",
+    stops = {"measurement_unstable": "运行状态漂移，停止测量", "measurement_insufficient_data": "测量样本不足", "candidate_limit": "达到候选上限", "pair_budget": "剩余预算不足以完成另一候选", "all_candidates_attempted": "候选已全部尝试",
              "no_eligible_candidate": "没有合法候选"}
     st.subheader("候选对照")
     stop = "首个通过验收的提案已选中" if summary.get("proposal") and summary["selected"] else stops[summary["stop"]]

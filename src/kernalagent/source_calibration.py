@@ -3,10 +3,12 @@
 import gzip
 import json
 import subprocess
+from time import perf_counter, time
 from collections import defaultdict
 from pathlib import Path
 from statistics import median
 
+from .activity import capture_trace
 from .experiment import load_object, save_result
 from .pair import execution_lock
 from .source_search import FASTER, SLOWER
@@ -53,10 +55,18 @@ def summarize_runs(bundles):
 
 
 def gpu_snapshot():
-    fields = "timestamp,pstate,temperature.gpu,clocks.sm,clocks.mem,power.draw,utilization.gpu"
-    row = subprocess.check_output(["nvidia-smi", f"--query-gpu={fields}", "--format=csv,noheader,nounits"],
-                                  text=True, timeout=5).splitlines()[0]
-    return dict(zip(fields.split(","), [part.strip() for part in row.split(",")], strict=True))
+    fields = "name,pstate,temperature.gpu,clocks.sm,clocks.mem,power.draw,power.limit,utilization.gpu,memory.used,driver_version"
+    started = perf_counter()
+    result = {"timestamp_s": time()}
+    try:
+        row = subprocess.check_output(["nvidia-smi", "-i", "0", f"--query-gpu={fields}", "--format=csv,noheader,nounits"],
+                                      text=True, timeout=5, stderr=subprocess.PIPE).strip()
+        result.update({key: None if "N/A" in value or "Not Supported" in value else value.strip()
+                       for key, value in zip(fields.split(","), row.split(","), strict=True)})
+    except (OSError, subprocess.SubprocessError) as error:
+        result["unavailable"] = str(error)
+    result["query_ms"] = (perf_counter() - started) * 1000
+    return result
 
 
 def timing_trace_metrics(path):
@@ -77,12 +87,14 @@ def timing_trace_metrics(path):
     trace_blocks = []
     for block in (event for event in annotations if event["name"] == "kernalagent.block"):
         observed = [event for event in kernels if block["ts"] <= event["ts"] < block["ts"] + block["dur"]]
-        trace_blocks.append({"kernel_count": len(observed), "kernel_sum_us": sum(event["dur"] for event in observed),
+        trace_blocks.append({"kernel_count": len(observed) or None,
+                             "kernel_sum_us": sum(event["dur"] for event in observed) if observed else None,
                              "kernel_span_us": (max(event["ts"] + event["dur"] for event in observed) -
                                                 min(event["ts"] for event in observed)) if observed else None})
-    return {"profile_submit_us_by_block": submitted, "profile_gpu_by_block": trace_blocks,
-            "profile_cpu_submit_block_us": median(submitted), "profile_launch_calls": len(launches),
-            "profile_kernel_count": len(kernels), "profile_kernel_sum_us": sum(event["dur"] for event in kernels),
+    return {"scope": "Temporal observations inside synchronized host blocks, not attribution to CPU launches.",
+            "profile_submit_us_by_block": submitted, "profile_gpu_by_block": trace_blocks,
+            "profile_cpu_submit_block_us": median(submitted) if submitted else None, "profile_launch_calls": len(launches),
+            "profile_kernel_count": len(kernels) or None, "profile_kernel_sum_us": sum(event["dur"] for event in kernels) if kernels else None,
             "profile_max_kernel_gap_us": max(gaps, default=None)}
 
 
@@ -128,8 +140,7 @@ def profile_timing(bundle, output, *, candidate=None, diagnostic_sides=2, profil
                     sides.append(side)
                 after = gpu_snapshot()
                 name = f"{case['name']}-{role}.json.gz"
-                activity = torch.profiler.ProfilerActivity
-                with torch.profiler.profile(activities=[activity.CPU, activity.CUDA]) as capture:
+                with capture_trace() as (capture, failure):
                     for _ in range(profile_blocks):
                         with torch.profiler.record_function("kernalagent.block"):
                             with torch.profiler.record_function("kernalagent.submit_block"):
@@ -140,7 +151,7 @@ def profile_timing(bundle, output, *, candidate=None, diagnostic_sides=2, profil
                             del last
                 capture.export_chrome_trace(str(output / name))
                 wall = sides[0]["wall_us_per_block"]
-                scene[role] = {"trace": name, "untraced_wall_block_us": wall, "wall_median_us_per_call": median(wall) / repeats,
+                scene[role] = {"trace": name, "limitation": failure, "untraced_wall_block_us": wall, "wall_median_us_per_call": median(wall) / repeats,
                                "diagnostic_sides": sides, "gpu_before": before, "gpu_after": after,
                                **timing_trace_metrics(output / name)}
     save_result(output / "profile.json", result)

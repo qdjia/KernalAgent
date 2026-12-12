@@ -37,6 +37,9 @@ def search_limits(settings, max_candidates, pair_budget):
 def score(correctness, measurements):
     if not correctness or not all(check["passed"] for check in correctness.values()):
         return None, "correctness_failed"
+    for row in measurements.values():
+        if "quality" in row and row["quality"]["status"] != "stable":
+            return None, "measurement_" + row["quality"]["status"]
     if any(result["verdict"] == SLOWER for result in measurements.values()):
         return None, "regression"
     if correctness.keys() != measurements.keys() or not all_faster(measurements):
@@ -97,16 +100,24 @@ def choose(remaining, previous, goal, budget, settings, journal, turn, backend):
     return decision
 
 
+def ends_search(trial, proposals):
+    return trial["outcome"].startswith("measurement_") or (bool(proposals) and trial["outcome"] == "passed")
+
+
 def podium(attempts):
+    if attempts and attempts[-1]["outcome"].startswith("measurement_"):
+        return []
     return sorted((row for row in attempts if row["score"] is not None), key=lambda row: (-row["score"], row["candidate_id"]))
 
 
-def stop_reason(catalog, remaining, attempted, limits):
+def stop_reason(catalog, remaining, attempts, limits):
+    if attempts and attempts[-1]["outcome"].startswith("measurement_"):
+        return attempts[-1]["outcome"]
     if not catalog["eligible"]:
         return "no_eligible_candidate"
     if not remaining:
         return "all_candidates_attempted"
-    if attempted >= limits["max_candidates"]:
+    if len(attempts) >= limits["max_candidates"]:
         return "candidate_limit"
     return "pair_budget"
 
@@ -180,9 +191,9 @@ def search(directory, catalog, limits, settings, goal, context, journal, attempt
         remaining.remove(candidate)
         attempts.append(trial)
         choices.append(action)
-        if propose_candidate and trial["outcome"] == "passed":
+        if ends_search(trial, propose_candidate):
             remaining.clear()
-    stop = stop_reason(catalog, remaining, len(attempts), limits)
+    stop = stop_reason(catalog, remaining, attempts, limits)
     progress("reviewing", None, attempts)
     ranked = podium(attempts)
     review, _ = cached(directory / "final-review.json", fingerprint([context, attempts, stop]),
@@ -224,6 +235,8 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
         runtime = sysinfo()
         conditions = {"source_sha256": job["source_sha256"], "inputs_sha256": job["inputs_sha256"], "runtime": runtime,
                       "entry": job["entry"], "mode": job["mode"], "goal": job["goal"], "limits": limits, "contract": 2}
+        if job.get("quality_version"):
+            conditions["quality_version"] = job["quality_version"]
         if proposal_plan:
             conditions["proposal"] = proposal_plan
         context = fingerprint(conditions)
@@ -296,7 +309,7 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
 
                     measurements[case["name"]] = measure_pairs(folder, case["name"], {"baseline": baseline, "candidate": candidate},
                                                                inputs, inputs_settings, fingerprint(binding), on_pair,
-                                                               measure=measure, binding=binding)
+                                                               measure=measure, binding=binding, quality="quality_version" in conditions)
                     for pair in measurements[case["name"]]["pairs"]:
                         pair["evidence"] = (folder / pair["evidence"]).relative_to(directory).as_posix()
             value, outcome = score(checks, measurements)
@@ -320,6 +333,7 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
                    "measurements": winner["measurements"] if winner else {}, "recommended": winner is not None,
                    "reason": (f"{winner['candidate_id']} maximized the minimum measured scenario speedup" if winner else
                               "review withheld the proposed patch" if result["review"]["withheld"] else
+                              result["stop"] if result["stop"].startswith("measurement_") else
                               catalog["reason"] if not catalog["eligible"] else "no attempted candidate passed all acceptance gates"),
                    "completed_pairs": len(pairs), "reused_pairs": len(present),
                    "elapsed_current_process_ms": (perf_counter() - started) * 1000,
@@ -387,6 +401,10 @@ def write_search_report(directory, summary):
                 lines.append(f"[Diff]({attempt['folder']}/patch.diff) · 引用 {', '.join(item['fact_ids'])}")
             else:
                 lines.append(choice.get("keep_original") or choice["audit"].get("detail") or choice["audit"]["reason"])
+    for trial in summary["attempts"]:
+        for label, row in trial["measurements"].items():
+            if "quality" in row:
+                lines.append(f"- {trial['candidate_id']} / {label} · {row['quality']['status']} · A/A {row['threshold_ms']*1000:.3f} µs")
     if summary["recommended"]:
         lines.append("[推荐候选代码](candidate.py) · [Unified diff](patch.diff)")
     save_text(directory / "report.md", "\n".join(lines) + "\n")
@@ -509,17 +527,18 @@ def verify_search(bundle, summary, names):
                 continue
             binding = {"candidate_id": candidate, "candidate_sha256": trial["candidate_sha256"], "input_sha256": digests,
                        "condition_sha256": context, "scenario": label}
-            verify_measurements(bundle, measurements[label], binding, inputs, pair_names, folder=f"{folder}/")
+            verify_measurements(bundle, measurements[label], binding, inputs, pair_names,
+                                folder=f"{folder}/", quality="quality_version" in plan)
         if score(checks, measurements) != (trial["score"], trial["outcome"]):
             raise ValueError(f"source trial verdict differs: {folder}")
         checked.append(candidate)
         remaining.remove(candidate)
-        if proposal_plan and trial["outcome"] == "passed":
+        if ends_search(trial, proposal_plan):
             remaining.clear()
         budget -= len(trial_pairs(trial))
     if remaining and len(attempts) < limits["max_candidates"] and budget >= limits["pairs_per_candidate"]:
         raise ValueError("source search stopped with an affordable candidate")
-    expected_stop = stop_reason(catalog, remaining, len(attempts), limits)
+    expected_stop = stop_reason(catalog, remaining, attempts, limits)
     review = sealed("final-review.json", fingerprint([context, attempts, expected_stop]))
     ranked = podium(attempts)
     winner = ranked[0] if ranked and not review["withheld"] else None

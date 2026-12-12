@@ -53,18 +53,24 @@ def benchmark_action(spec: PairSpec, output: Path, rationale: str, evidence: lis
 
 def decision_actions(plan, output, assessments, evidence, remaining):
     followups = []
+    blocked = False
     for scenario in plan["scenarios"]:
         for baseline, assessment in assessments[scenario["name"]].items():
             if assessment["verdict"] != INCONCLUSIVE:
+                continue
+            if "quality" in assessment and assessment["quality"]["status"] != "stable":
+                blocked = True
                 continue
             spec = make_pair_spec(plan, scenario, "ab", baseline, assessment["rounds"] + 1)
             references = [ref for ref in evidence if ref.startswith(f"{scenario['name']}/")]
             followups.append(benchmark_action(spec, output, "现有 A/B 结论不明确，追加一轮交替顺序的对照。", references))
     eligible = sorted(followups, key=lambda action: action["parameters"]["round_number"]) if remaining else []
     reason = "early_uncertainty" if eligible else ("budget_exhausted" if followups else "evidence_sufficient")
+    if blocked and not followups:
+        reason = "measurement_unreliable"
     eligible.append({
         "action_id": f"{plan['run_id']}/finish", "kind": "finish", "parameters": {"stop_reason": reason},
-        "rationale": {"early_uncertainty": "保留不确定结论并停止。", "budget_exhausted": "配对预算已耗尽。",
+        "rationale": {"measurement_unreliable": "同实现漂移或样本不足，停止补测。", "early_uncertainty": "保留不确定结论并停止。", "budget_exhausted": "配对预算已耗尽。",
                       "evidence_sufficient": "各对照组已达到现有判定规则的证据要求。"}[reason],
         "evidence": evidence,
     })
@@ -315,7 +321,7 @@ class TaskRunner:
 
     def report(self, state: TaskState, plan: dict, output: Path) -> dict:
         reason = state["pending"]["parameters"]["stop_reason"]
-        label = {"budget_exhausted": "预算耗尽", "evidence_sufficient": "证据已足够",
+        label = {"measurement_unreliable": "测量质量不足", "budget_exhausted": "预算耗尽", "evidence_sufficient": "证据已足够",
                  "early_uncertainty": "保留不确定结论"}[reason]
         source = "本机 GPU 实测" if state["source"] == "local_gpu" else "测试证据"
         measures = self.measurements(state, plan, output)

@@ -50,6 +50,7 @@ def verify(actual: torch.Tensor, expected: torch.Tensor, rtol: float, atol: floa
 
 def measure(
     operation: Callable[..., Any], inputs: tuple[Any, ...], *, warmup: int, samples: int, block_size: int,
+    costs: dict | None = None,
     observe: Callable[[float, float, float], None] | None = None,
     prepare: Callable[[], tuple[Any, ...]] | None = None,
 ) -> list[float]:
@@ -61,10 +62,13 @@ def measure(
     stop = torch.cuda.Event(enable_timing=True)
     start.record(stream)
     stop.record(stream)
+    warming = perf_counter()
     for _ in range(warmup):
         operation(*(prepare() if prepare is not None else inputs))
     stream.synchronize()
 
+    if costs is not None:
+        costs["warmup_ms"] += (perf_counter() - warming) * 1000
     latencies = []
     repeats = range(block_size - 1)
     trace_range = os.environ.get("KERNALAGENT_NVTX_RANGE")
@@ -148,7 +152,7 @@ def run_benchmark(
     del config_fields["operator"]
 
     return {
-        "schema_version": SCHEMA_VERSION,
+        "schema_version": SCHEMA_VERSION, "quality_version": 1,
         "implementation": implementation,
         "source": source,
         "implementation_details": details,

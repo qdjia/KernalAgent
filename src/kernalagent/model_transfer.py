@@ -4,24 +4,26 @@ import argparse
 import hashlib
 import inspect
 import json
+import math
 import shutil
 import subprocess
 import sys
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from statistics import median
 from time import perf_counter
 from unittest.mock import patch
 from uuid import uuid4
 
-from .attention_capture import MODEL, REVISION, generation_inputs, load_smol
+from .attention_capture import MODEL, PINNED_SHA256, REVISION, generation_inputs, load_smol
 from .attention_input import describe, tensor_bytes
 from .experiment import load_object, save_result, save_text
 from .pair import execution_lock, fingerprint
 from .portfolio import sha256
-from .source_calibration import stable_verdict
+from .source_calibration import gpu_snapshot, stable_verdict
+from .quality import measurement_quality, resolution
 from .source_runtime import load_entry, measure_entry, profile_entry
-from .source_task import (cached, check_candidate, measure_pairs, open_source_evidence,
+from .source_task import (aa_threshold, verify_pair_samples, cached, check_candidate, measure_pairs, open_source_evidence,
                           read_checkpoint, sysinfo, verify_measurements)
 
 REPO = Path(__file__).resolve().parents[2]
@@ -29,6 +31,7 @@ PORTFOLIO = REPO / "portfolio"
 PHASES = ("prefill", "decode")
 LAYER = 6
 STAGE_SETTINGS = {"warmup": 3, "samples": 9, "block_size": 1, "rounds": 3}
+PILOT_SETTINGS = {"pairs": 2, "attempts": 2, "local_samples": 9}
 HELD_OUT_PROMPT = "A river gauge reports water level every hour. Explain how to flag missing readings and compare two days."
 POST_STUDY_PROMPT = "A library records daily loans and returns. Explain how to check the totals, identify gaps, and summarize one week."
 
@@ -77,9 +80,9 @@ class ForwardSteps:
         return self.model(input_ids=token, attention_mask=self.decode_mask, position_ids=self.decode_position,
                           past_key_values=cache, use_cache=True, logits_to_keep=1)
 
-    def greedy(self):
+    def greedy(self, count):
         return self.model.generate(input_ids=self.ids, attention_mask=self.mask, do_sample=False,
-                                   max_new_tokens=2, min_new_tokens=2, use_cache=True)[0, -2:].tolist()
+                                   max_new_tokens=count, min_new_tokens=count, use_cache=True)[0, -count:].tolist()
 
 
 def profile_stages(steps, target, owner, name, *, layer=None):
@@ -97,8 +100,8 @@ def profile_stages(steps, target, owner, name, *, layer=None):
     steps.decode(*steps.prepare_decode())
     torch.cuda.synchronize()
     start = perf_counter()
-    activities = torch.profiler.ProfilerActivity
-    with patch.object(owner, name, timed), torch.profiler.profile(activities=[activities.CPU, activities.CUDA]) as trace:
+    from .activity import capture_trace, read_trace
+    with patch.object(owner, name, timed), capture_trace() as (trace, failure):
         phase = "prefill"
         with torch.profiler.record_function("stage_prefill"):
             prepared = steps.prefill(steps.ids)
@@ -106,12 +109,16 @@ def profile_stages(steps, target, owner, name, *, layer=None):
         with torch.profiler.record_function("stage_decode"):
             steps.decode(steps.token, prepared.past_key_values)
         torch.cuda.synchronize()
-    events = {event.key: event for event in trace.key_averages()}
-    return {"trace_wall_ms": (perf_counter() - start) * 1000, "stages": {phase: {
-        "target_calls": events[f"target_{phase}"].count, "stage_cuda_activity_us": events[f"stage_{phase}"].device_time_total,
-        "target_cuda_activity_us": events[f"target_{phase}"].device_time_total,
-        "target_cpu_us": events[f"target_{phase}"].cpu_time_total,
-    } for phase in PHASES}}
+    data = read_trace(trace, {f"{scope}_{phase}" for scope in ("stage", "target") for phase in PHASES})
+    stages = {}
+    for phase in PHASES:
+        target_row, stage = (data["scopes"][f"{scope}_{phase}"] for scope in ("target", "stage"))
+        linked = set(target_row["activity_ids"]) <= set(stage["activity_ids"])
+        stages[phase] = {"target_calls": target_row["calls"], "stage_cuda_activity_us": stage["cuda_us"],
+                         "target_cuda_activity_us": target_row["cuda_us"] if linked else None,
+                         "target_cpu_us": target_row["cpu_us"], "target": target_row, "stage": stage}
+    return {"trace_wall_ms": (perf_counter() - start) * 1000, "stages": stages,
+            "activities": data["activities"], "limitation": failure or data["limitation"]}
 
 
 def survey(model_dir, output):
@@ -137,14 +144,14 @@ def survey(model_dir, output):
                               "attention_backend": backend, "prompt": workload["prompt"], "ids": workload["input_ids"],
                               "mask": workload["attention_mask"], "fixed_token": token, "layer": LAYER, "initialization_ms": init_ms,
                               "scope": "one target call; traced shares are summed CUDA activity, stage samples are independent CUDA Events",
-                              "trace_wall_ms": profile["trace_wall_ms"], "stages": {}}
+                              **profile, "stages": {}}
                 for phase, samples in zip(PHASES, (prefill, decode), strict=True):
                     activity = profile["stages"][phase]
                     local = trial["measurements"][phase]
                     whole = median(samples)
                     fraction = local["baseline_ms"] / whole
                     stage = {**activity, "trace_target_share": (activity["target_cuda_activity_us"] / activity["stage_cuda_activity_us"]
-                                                               if activity["stage_cuda_activity_us"] else None),
+                                                               if activity["stage_cuda_activity_us"] and activity["target_cuda_activity_us"] is not None else None),
                              "stage_samples_ms": samples, "stage_median_ms": whole, "archived_local_baseline_ms": local["baseline_ms"],
                              "archived_local_speedup": local["speedup"], "event_target_share_estimate": fraction,
                              "amdahl_latency_reduction_estimate": fraction * (1 - 1 / local["speedup"])}
@@ -154,11 +161,11 @@ def survey(model_dir, output):
     return rows
 
 
-def make_guarded(norm, candidate, domains, counters=None):
+def make_guarded(norm, candidate, domains, counters=None, *, context=None):
     original = norm.forward
 
     def forward(hidden):
-        if describe(hidden) in domains:
+        if (context is None or context["phase"] in context["targets"]) and describe(hidden) in domains:
             if counters is not None:
                 counters["candidate"] += 1
             return candidate(hidden, norm.weight, norm.variance_epsilon)
@@ -169,12 +176,23 @@ def make_guarded(norm, candidate, domains, counters=None):
     return forward
 
 
-def planned_dispatch(plan):
-    target = plan.get("target_phases", PHASES)
-    return {phase: {"candidate": int(phase in target), "fallback": int(phase not in target)} for phase in PHASES}
+@contextmanager
+def guarded_model(model, norm, candidate, plan, counters=None, lengths=None):
+    context = {"phase": None, "targets": plan["target_phases"]}
+
+    def stage(module, args, kwargs):
+        cache = kwargs.get("past_key_values")
+        past = cache.get_seq_length() if cache is not None else 0
+        context["phase"] = "decode" if past > 0 else "prefill"
+        if lengths is not None:
+            lengths.append(past)
+
+    guarded = make_guarded(norm, candidate, plan["domains"], counters, context=context)
+    with model.register_forward_pre_hook(stage, with_kwargs=True), patch.object(norm, "forward", guarded):
+        yield
 
 
-def freeze_transfer(survey_path, output, *, decode_only=False):
+def freeze_transfer(survey_path, output, *, decode_only=False, calibrate=False):
     origin_path = PORTFOLIO / "source-rmsnorm/evidence.zip"
     scan = load_object(survey_path)
     with archived_operator(origin_path) as (_, summary, trial, workload):
@@ -202,6 +220,12 @@ def freeze_transfer(survey_path, output, *, decode_only=False):
                 "bound_assumption": "Archive single-call CUDA Events baseline divided by the original whole forward Events median on matching workload. Assuming unchanged rest, no guard cost or overlap, p*(1-1/S) estimates stage latency reduction. Traced shares are separate.",
                 "stop": "Require fixed-logit/greedy/domain validation, then exactly three independent processes without extending the budget. Recommend only a stage faster in all three without a confirmed regression in the other stage.",
                 "run_ids": [uuid4().hex for _ in range(3)]}
+        if calibrate:
+            if not decode_only:
+                raise ValueError("preflight currently requires --decode-only")
+            plan["pilot"] = PILOT_SETTINGS
+            plan["stop"] = "Check Decode baseline before formal pairs. Recalibrate once on drift. Stop on repeated drift or insufficient resolution."
+        plan.update(validation_version=2, validation_steps=4, calibrate=calibrate)
         plan["target_phases"] = ["decode"] if decode_only else list(PHASES)
         if decode_only:
             plan["domains"] = [plan["domains"][1]]
@@ -229,46 +253,123 @@ def bind_model(model_dir, plan, folder, trial):
     return norm, candidate, model, tokenizer, init_ms
 
 
-def compare_workload(steps, norm, candidate, plan, *, greedy=False):
+def logit_check(left, right, tolerance):
     import torch
-    from .benchmark import verify
 
-    observed = []
-    original = norm.forward
-    with norm.register_forward_pre_hook(lambda _m, args: observed.append(args[0])):
-        prefill = steps.prefill(steps.ids)
-        predicted = prefill.logits.argmax(-1)
-        if steps.token is None:
-            steps.token = predicted
-        baseline = (prefill.logits, steps.decode(steps.token, prefill.past_key_values).logits)
+    expected, actual = left.float(), right.float()
+    error = (actual - expected).abs()
+    excess = error - (tolerance["atol"] + tolerance["rtol"] * expected.abs())
+    finite = torch.isfinite(excess)
+    count = int((~finite).sum().item())
+    worst = None if count else excess.max().item()
+    return {"passed": not count and worst <= 0 and left.shape == right.shape and left.dtype == right.dtype,
+            "max_abs_error": None if count else error.max().item(), "max_excess": worst,
+            "nonfinite_count": count, "tolerance": tolerance,
+            "baseline_dtype": str(left.dtype), "candidate_dtype": str(right.dtype),
+            "baseline_shape": list(left.shape), "candidate_shape": list(right.shape),
+            "baseline_token": int(left.argmax(-1).item()), "candidate_token": int(right.argmax(-1).item())}
+
+
+def phase_labels(count):
+    return [*PHASES, *(f"decode_{i}" for i in range(2, count + 1))]
+
+
+def compare_workload(steps, norm, candidate, plan, *, greedy=False, count=1):
+    import torch
+
+    observed, lengths, tokens = [], [], []
     counters = {"candidate": 0, "fallback": 0}
-    guarded = make_guarded(norm, candidate, plan["domains"], counters)
-    with patch.object(norm, "forward", guarded):
-        prepared = steps.prefill(steps.ids)
-        prefill_calls = dict(counters)
-        proposed = (prepared.logits, steps.decode(steps.token, prepared.past_key_values).logits)
-    fixed_calls = dict(counters)
-    checks = {}
-    for phase, left, right in zip(PHASES, baseline, proposed, strict=True):
-        measure = verify(right, left, **plan["logit_tolerance"])
-        checks[phase] = {**measure, "baseline_dtype": str(left.dtype), "candidate_dtype": str(right.dtype),
-                         "baseline_shape": list(left.shape), "candidate_shape": list(right.shape),
-                         "baseline_token": int(left.argmax(-1).item()), "candidate_token": int(right.argmax(-1).item())}
-    passed = all(row["passed"] and row["baseline_token"] == row["candidate_token"] and
-                 row["baseline_dtype"] == row["candidate_dtype"] for row in checks.values())
-    report = {"fixed_logits": checks, "fixed_calls": fixed_calls, "consumed_decode_token": int(steps.token.item()),
-              "dispatch_by_phase": {"prefill": prefill_calls, "decode": {key: counters[key] - prefill_calls[key] for key in counters}},
-              "guards": {phase: describe(arg) for phase, arg in zip(PHASES, observed, strict=True)}}
+    dispatch = {}
+    labels = phase_labels(count)
+
+    def sequence(reference):
+        outputs = {}
+        for index, label in enumerate(labels):
+            before = counters.copy()
+            if not index:
+                result = steps.prefill(steps.ids)
+            else:
+                if reference:
+                    tokens.append(steps.token if index == 1 and steps.token is not None else result.logits.argmax(-1))
+                token = tokens[index - 1]
+                if index == 1:
+                    result = steps.decode(token, result.past_key_values)
+                else:
+                    mask = torch.cat((steps.mask, steps.mask.new_ones((1, index))), dim=1)
+                    result = steps.model(input_ids=token, attention_mask=mask, position_ids=steps.decode_position + index - 1,
+                                         past_key_values=result.past_key_values, use_cache=True, logits_to_keep=1)
+            outputs[label] = result.logits
+            if not reference:
+                dispatch[label] = {key: value - before[key] for key, value in counters.items()}
+        return outputs
+
+    with norm.register_forward_pre_hook(lambda _m, args: observed.append(args[0])):
+        baseline = sequence(True)
+    with guarded_model(steps.model, norm, candidate, plan, counters, lengths):
+        proposed = sequence(False)
+    checks = {label: logit_check(baseline[label], proposed[label], plan["logit_tolerance"]) for label in labels}
+    consumed = [int(token.item()) for token in tokens]
+    report = {"fixed_logits": checks, "fixed_calls": counters.copy(), "consumed_decode_token": consumed[0],
+              "consumed_tokens": consumed, "cache_lengths": lengths, "dispatch_by_phase": dispatch,
+              "guards": {phase: describe(arg) for phase, arg in zip(labels, observed, strict=True)}}
     if greedy:
-        torch.cuda.synchronize()
-        baseline_tokens = steps.greedy()
         counters.update(candidate=0, fallback=0)
-        with patch.object(norm, "forward", guarded):
-            proposed_tokens = steps.greedy()
+        baseline_tokens = steps.greedy(count + 1)
+        with guarded_model(steps.model, norm, candidate, plan, counters):
+            proposed_tokens = steps.greedy(count + 1)
         report["greedy"] = {"baseline_tokens": baseline_tokens, "candidate_tokens": proposed_tokens, "calls": counters}
-        passed &= baseline_tokens == proposed_tokens == [row["baseline_token"] for row in checks.values()]
-    report["passed"] = passed
+    report["passed"] = all(row["passed"] and row["baseline_token"] == row["candidate_token"] for row in checks.values())
+    verify_workload(plan, report, steps.ids.shape[1], greedy=greedy, count=count, primary=steps.token is not None)
     return report, tuple((x, norm.weight, norm.variance_epsilon) for x in observed)
+
+
+def verify_workload(plan, report, length, *, greedy, count=1, primary=False):
+    labels = phase_labels(count)
+    predictions = []
+    hits = 0
+    modern = plan.get("validation_version") == 2
+    try:
+        if any(set(report[key]) != set(labels) for key in ("fixed_logits", "dispatch_by_phase", "guards")):
+            raise ValueError("incomplete phase evidence")
+        for index, phase in enumerate(labels):
+            row = report["fixed_logits"][phase]
+            layout = report["guards"][phase]
+            width = 1 if index else length
+            if layout != {"shape": [1, width, 576], "stride": [width * 576, 576, 1], "dtype": plan["dtype"]}:
+                raise ValueError(f"{phase}: input layout differs from the workload")
+            hit = layout in plan["domains"] and ("decode" if index else "prefill") in plan["target_phases"]
+            hits += hit
+            if report["dispatch_by_phase"][phase] != {"candidate": int(hit), "fallback": int(not hit)}:
+                raise ValueError(f"{phase}: dispatch differs from domain")
+            if (row["baseline_shape"] != row["candidate_shape"] or row["baseline_shape"] != [1, 1, 49152]
+                    or row["baseline_dtype"] != row["candidate_dtype"] or row["baseline_dtype"] != "torch." + plan["dtype"]):
+                raise ValueError(f"{phase}: output shape or dtype mismatch")
+            if (row["passed"] is not True or type(row["max_abs_error"]) not in (int, float)
+                    or not math.isfinite(row["max_abs_error"]) or row["max_abs_error"] < 0):
+                raise ValueError(f"{phase}: numerical verification failed")
+            if modern and (row["tolerance"] != plan["logit_tolerance"] or row["nonfinite_count"] != 0 or
+                           type(row["max_excess"]) not in (int, float) or not math.isfinite(row["max_excess"]) or
+                           row["max_excess"] > 0):
+                raise ValueError(f"{phase}: numerical tolerance exceeded")
+            if row["candidate_token"] != row["baseline_token"] or not 0 <= row["baseline_token"] < 49152:
+                raise ValueError(f"{phase}: argmax token mismatch")
+            predictions.append(row["baseline_token"])
+        totals = {"candidate": hits, "fallback": len(labels) - hits}
+        if report["fixed_calls"] != totals:
+            raise ValueError("fixed dispatch count mismatch")
+        if (report["consumed_decode_token"] != predictions[0] or (primary and predictions[0] != plan["primary"]["fixed_token"])
+                or modern and (report["consumed_tokens"] != predictions[:-1] or
+                               report["cache_lengths"] != [0, *range(length, length + count)])):
+            raise ValueError("decode input token or cache mismatch")
+        if greedy:
+            generated = report["greedy"]
+            if (generated["calls"] != totals or generated["baseline_tokens"] != predictions
+                    or generated["candidate_tokens"] != predictions):
+                raise ValueError("greedy output or dispatch mismatch")
+        if report["passed"] is not True:
+            raise ValueError("inconsistent model verdict")
+    except KeyError as error:
+        raise ValueError(f"incomplete model evidence: {error}") from error
 
 
 def diagnose(model_dir, root):
@@ -288,7 +389,10 @@ def diagnose(model_dir, root):
             ids, mask = generation_inputs(tokenizer, length, 8, prompt)
             tests[label], _ = compare_workload(ForwardSteps(model, ids, mask, None), norm, candidate, plan, greedy=True)
             tests[label].update(ids=ids, mask=mask, prompt=prompt)
-        check_dispatch(plan, tests)
+        if plan.get("validation_version") == 2:
+            single = ForwardSteps(model, primary["ids"][-1:], [1], None)
+            tests["single_token"], _ = compare_workload(single, norm, candidate, plan, greedy=True, count=plan["validation_steps"])
+            tests["single_token"].update(ids=primary["ids"][-1:], mask=[1])
         paths = {"baseline": folder / "original.py", "candidate": folder / trial["folder"] / "candidate.py"}
         profiles = {phase: {} for phase in PHASES}
         trace_started = perf_counter()
@@ -299,6 +403,7 @@ def diagnose(model_dir, root):
         result = {"plan_sha256": fingerprint(plan), "initialization_ms": init_ms,
                   "trace_wall_ms": (perf_counter() - trace_started) * 1000,
                   "diagnostic_wall_ms": (perf_counter() - started) * 1000, "validation": tests, "profiles": profiles}
+    verify_diagnosis(plan, result)
     save_result(root / "diagnosis.json", result)
     return result
 
@@ -315,6 +420,36 @@ def post_study_check(model_dir, root, plan):
                 "mask": mask, "initialization_ms": init_ms, **report})
 
 
+def preflight(directory, plan, context, sample=None):
+    """Replay or commit only the prefix required by the frozen stopping policy."""
+    config = plan["pilot"]
+    attempts = []
+    for index in range(config["attempts"]):
+        pairs = []
+        for number in range(config["pairs"]):
+            key = f"pilot-{index}-{number}"
+            path = directory / f"{key}.json"
+            identity = fingerprint([context, key])
+            pair = (read_checkpoint(path, identity) if sample is None else
+                    cached(path, identity, lambda: sample(key))[0])
+            verify_pair_samples(pair, plan["stage_settings"]["samples"], key)
+            if pair["id"] != key or pair["phase"] != "aa" or pair["order"] != ["baseline"] * 2:
+                raise ValueError("pilot schedule mismatch")
+            pairs.append(pair)
+        local = [x for pair in pairs for x in pair["local_ms"]]
+        if len(local) != config["local_samples"] * len(pairs) or not all(math.isfinite(x) and x > 0 for x in local):
+            raise ValueError("invalid local pilot measurements")
+        quality = measurement_quality(pairs)
+        choice = resolution(quality, aa_threshold(pairs), stage_ms=median(x for p in pairs for x in p["medians_ms"]),
+                            local_ms=max(local), speedup=plan["bound"]["decode"]["archived_local_speedup"],
+                            isolated=True, retry=index + 1 < config["attempts"])
+        attempts.append({**choice, "quality": quality, "pairs": [p["id"] for p in pairs],
+                         "wall_ms": sum(p["wall_ms"] for p in pairs), "warmup_ms": sum(p["warmup_ms"] for p in pairs)})
+        if choice["action"] != "recalibrate":
+            break
+    return attempts
+
+
 def run_once(model_dir, root, number):
     import torch
     from .benchmark import measure
@@ -322,10 +457,21 @@ def run_once(model_dir, root, number):
     plan = load_object(root / "plan.json")
     if sha256(root / "origin.zip") != plan["origin_sha256"]:
         raise ValueError("model study origin archive differs")
+    verify_diagnosis(plan, load_object(root / "diagnosis.json"))
+    if not 1 <= number <= len(plan["run_ids"]):
+        raise ValueError("worker outside frozen budget")
+    if plan.get("calibrate") and (plan["target_phases"] != ["decode"] or plan["pilot"] != PILOT_SETTINGS):
+        raise ValueError("unsupported preflight scope or budget")
+    if number > 1 and plan.get("calibrate"):
+        prior = load_object(root / "runs" / f"{number-1:02d}" / "summary.json")
+        if prior["pilot"][-1]["action"] == "stop":
+            raise ValueError("worker blocked by preflight decision")
     directory = root / "runs" / f"{number:02d}"
     with execution_lock(directory.with_suffix(".lock")), execution_lock(Path.home() / ".kernalagent/gpu-benchmark.lock"), (
             archived_operator(root / "origin.zip")) as (folder, _, trial, _), torch.no_grad():
-        directory.mkdir(exist_ok=True)
+        directory.mkdir(parents=True, exist_ok=True)
+        if (directory / "summary.json").exists():
+            return load_object(directory / "summary.json")
         norm, candidate, model, _, init_ms = bind_model(model_dir, plan, folder, trial)
         started = perf_counter()
         conditions = {"run_id": plan["run_ids"][number - 1], "plan_sha256": fingerprint(plan), "runtime": sysinfo()}
@@ -334,8 +480,6 @@ def run_once(model_dir, root, number):
         primary = plan["primary"]
         steps = ForwardSteps(model, primary["ids"], primary["mask"], primary["fixed_token"])
         report, local = compare_workload(steps, norm, candidate, plan)
-        if not report["passed"] or report["dispatch_by_phase"] != planned_dispatch(plan):
-            raise ValueError("fixed-token model logits or dispatch failed before timing")
         functions = {"baseline": load_entry((folder / "original.py").read_bytes().decode(), folder / "original.py", plan["entry"]),
                      "candidate": candidate}
         original = norm.forward
@@ -351,7 +495,28 @@ def run_once(model_dir, root, number):
                 raise ValueError(f"local {phase} failed correctness: {checks[phase]}")
             digests[phase] = [hashlib.sha256(tensor_bytes(arg)).hexdigest()
                               if isinstance(arg, torch.Tensor) else fingerprint(arg) for arg in inputs]
+        costs = {"warmup_ms": 0}
+        pilot = []
+        telemetry = []
+        if plan.get("calibrate"):
+            def sample(key):
+                setup = perf_counter()
+                cost = {"warmup_ms": 0}
+                timing = plan["stage_settings"]
+                local_ms = measure(functions["baseline"], local[1], warmup=timing["warmup"],
+                                   samples=plan["pilot"]["local_samples"], block_size=1, costs=cost)
+                sides = [measure(steps.decode, (steps.token,), prepare=steps.prepare_decode, warmup=timing["warmup"],
+                                 samples=timing["samples"], block_size=1, costs=cost) for _ in range(2)]
+                return {"phase": "aa", "id": key, "order": ["baseline"] * 2, "local_ms": local_ms,
+                        "samples_ms": sides, "medians_ms": list(map(median, sides)), **cost,
+                        "wall_ms": (perf_counter() - setup) * 1000}
+
+            telemetry.append(cached(directory / "before.json", context, gpu_snapshot)[0])
+            pilot = preflight(directory, plan, context, sample)
+            telemetry.append(cached(directory / "after.json", context, gpu_snapshot)[0])
         for phase, inputs in zip(PHASES, local, strict=True):
+            if pilot and pilot[-1]["action"] == "stop":
+                break
             for scope in ("local", "model"):
                 label = f"{scope}_{phase}"
                 identity = {"candidate_id": "rmsnorm", "candidate_sha256": plan["candidate_sha256"], "condition_sha256": context,
@@ -361,17 +526,21 @@ def run_once(model_dir, root, number):
                                                      (steps.decode, (steps.token,), steps.prepare_decode))
 
                     def measure_stage(forward, _, settings):
-                        with patch.object(norm, "forward", forward):
+                        with guarded_model(model, norm, candidate, plan) if forward is candidate else nullcontext():
                             return measure(operation, arguments, warmup=settings["warmup"], samples=settings["samples"],
-                                           block_size=settings["block_size"], prepare=prepare)
+                                           block_size=settings["block_size"], prepare=prepare, costs=costs)
 
-                    arms = {"baseline": original, "candidate": make_guarded(norm, candidate, plan["domains"])}
+                    arms = {"baseline": original, "candidate": candidate}
                     settings, timer = plan["stage_settings"], measure_stage
                 else:
-                    arms, settings, timer = functions, plan["local_settings"], measure_entry
+                    arms, settings = functions, plan["local_settings"]
+
+                    def timer(fn, args, settings):
+                        return measure_entry(fn, args, settings, costs=costs)
                 results[label] = measure_pairs(directory, label, arms, inputs, settings, fingerprint(identity), lambda *_: None,
-                                               measure=timer, binding=identity)
-        result = {"conditions": conditions, "initialization_ms": init_ms, "worker_wall_ms": (perf_counter() - started) * 1000,
+                                               measure=timer, binding=identity, quality="validation_version" in plan)
+        result = {"pilot": pilot, "telemetry": telemetry, "formal_warmup_ms": costs["warmup_ms"],
+                  "conditions": conditions, "initialization_ms": init_ms, "worker_wall_ms": (perf_counter() - started) * 1000,
                   "model_correctness": report, "local_correctness": checks, "local_input_sha256": digests, "measurements": results}
         save_result(directory / "summary.json", result)
     return result
@@ -381,8 +550,23 @@ def summarize_transfer(root):
     plan = load_object(root / "plan.json")
     if sha256(root / "origin.zip") != plan["origin_sha256"]:
         raise ValueError("model study origin archive differs")
-    with archived_operator(root / "origin.zip") as (_, _, trial, _):
-        if trial["candidate_sha256"] != plan["candidate_sha256"]:
+    survey_row = load_object(root / "survey.json")["rmsnorm"]
+    with archived_operator(root / "origin.zip") as (_, origin, trial, workload):
+        domains = [{key: case["args"][0][key] for key in ("shape", "stride", "dtype")}
+                   for case in origin["inputs"]["scenarios"] if case["name"] in plan["target_phases"]]
+        inputs = {case["name"]: [arg["sha256"] if "sha256" in arg else fingerprint(arg["scalar"]) for arg in case["args"]]
+                  for case in origin["inputs"]["scenarios"]}
+        if (trial["candidate_sha256"] != plan["candidate_sha256"] or plan["domains"] != domains
+                or plan["assets_sha256"] != PINNED_SHA256 or plan["model"] != MODEL or plan["layer"] != LAYER
+                or plan["target"] != workload["module"] or plan["entry"] != origin["entry"]
+                or plan["backend"] != survey_row["attention_backend"] or plan["target_phases"] not in (["decode"], list(PHASES))
+                or plan["primary"]["ids"] != workload["input_ids"] or plan["primary"]["mask"] != workload["attention_mask"]
+                or plan["primary"]["fixed_token"] != workload["generated_token_ids"][0]
+                or plan["bound"]["decode"]["archived_local_speedup"] != trial["measurements"]["decode"]["speedup"]
+                or plan["source_sha256"] != origin["source_sha256"] or plan["revision"] != REVISION
+                or plan["official_forward_sha256"] != workload["upstream_forward_sha256"]
+                or any(plan[key] != survey_row[key] for key in ("assets_sha256", "transformers", "runtime", "origin_sha256"))
+                or any(survey_row[key] != value for key, value in plan["primary"].items())):
             raise ValueError("model study candidate fingerprint differs")
     diagnosis = load_object(root / "diagnosis.json")
     verify_diagnosis(plan, diagnosis)
@@ -390,7 +574,9 @@ def summarize_transfer(root):
         raise ValueError("model validation requires at least three independent run IDs")
     labels = [f"{scope}_{phase}" for phase in PHASES for scope in ("local", "model")]
     rows = {label: [] for label in labels}
-    completed, inputs = 0, None
+    completed = 0
+    pilots, stopped = [], None
+    modern = "validation_version" in plan
     for number, run_id in enumerate(plan["run_ids"], 1):
         directory = root / "runs" / f"{number:02d}"
         run = load_object(directory / "summary.json")
@@ -398,13 +584,29 @@ def summarize_transfer(root):
         context = fingerprint(conditions)
         if run["conditions"] != conditions or read_checkpoint(directory / "plan.json", context) != conditions:
             raise ValueError("model worker conditions differ")
-        if (not run["model_correctness"]["passed"] or run["model_correctness"]["dispatch_by_phase"] != planned_dispatch(plan)
-                or any(not check["passed"] for phase in run["local_correctness"].values() for check in phase.values())):
-            raise ValueError("worker timed a rejected model or local candidate")
-        if inputs is None:
-            inputs = run["local_input_sha256"]
-        elif inputs != run["local_input_sha256"]:
-            raise ValueError("captured local inputs differ across model workers")
+        verify_workload(plan, run["model_correctness"], len(plan["primary"]["ids"]), greedy=False, primary=True)
+        for phase in PHASES:
+            for role in ("official_adapter", "local_candidate"):
+                check = run["local_correctness"][phase][role]
+                if not check["passed"] or not math.isfinite(check["max_abs_error"]) or (
+                        role == "official_adapter" and check["max_abs_error"] != 0):
+                    raise ValueError("worker timed a rejected local candidate")
+        if inputs != run["local_input_sha256"]:
+            raise ValueError("captured local inputs differ from the frozen operator")
+        if plan.get("calibrate"):
+            if plan["target_phases"] != ["decode"] or plan["pilot"] != PILOT_SETTINGS:
+                raise ValueError("unsupported preflight scope or budget")
+            attempts = preflight(directory, plan, context)
+            if (run["pilot"] != attempts or {p.stem for p in directory.glob("pilot-*.json")} !=
+                    {key for trial in attempts for key in trial["pairs"]} or
+                    run["telemetry"] != [read_checkpoint(directory / key, context) for key in ("before.json", "after.json")]):
+                raise ValueError("preflight evidence differs")
+            pilots.extend(attempts)
+            if attempts[-1]["action"] == "stop":
+                if run["measurements"] or any((directory / "pairs").glob("*.json")) or (root / "runs" / f"{number + 1:02d}").exists():
+                    raise ValueError("formal measurements after stop")
+                stopped = attempts[-1]["reason"]
+                break
         files = set()
         for label in labels:
             scope, phase = label.split("_")
@@ -412,8 +614,8 @@ def summarize_transfer(root):
             result = run["measurements"][label]
             binding = {"candidate_id": "rmsnorm", "candidate_sha256": plan["candidate_sha256"], "condition_sha256": context,
                        "input_sha256": run["local_input_sha256"][phase], "scenario": label}
-            stats = verify_measurements(directory, result, binding, settings, files)
-            if result["reused_pairs"]:
+            stats = verify_measurements(directory, result, binding, settings, files, quality=modern)
+            if result["reused_pairs"] and not modern:
                 raise ValueError("model timing worker is not independent")
             rows[label].append({"run_id": run_id, **stats, "median_delta_ms": median(stats["deltas_ms"]),
                                 "pair_wall_ms": sum(pair["gpu_wall_ms"] for pair in result["pairs"]),
@@ -421,30 +623,47 @@ def summarize_transfer(root):
         if files != {path.relative_to(directory).as_posix() for path in (directory / "pairs").glob("*.json")}:
             raise ValueError("model worker evidence includes unexpected pairs")
         completed += len(files)
-    measurements = {label: {"verdict": stable_verdict([row["verdict"] for row in records]), "runs": records}
+    measurements = {label: {"verdict": ("未执行正式测量" if not records else "独立复测不足" if stopped else
+                                        stable_verdict([row["verdict"] for row in records])), "runs": records}
                     for label, records in rows.items()}
     final_check = load_object(root / "postcheck.json")
-    if final_check["plan_sha256"] != fingerprint(plan) or final_check["dispatch_by_phase"] != planned_dispatch(plan):
+    verify_workload(plan, final_check, len(plan["primary"]["ids"]), greedy=True)
+    if (final_check["plan_sha256"] != fingerprint(plan) or final_check["prompt"] != POST_STUDY_PROMPT
+            or len(final_check["ids"]) != len(plan["primary"]["ids"]) or final_check["mask"] != plan["primary"]["mask"]):
         raise ValueError("post-study held-out result differs from the sealed plan or domain")
-    accepted = (final_check["passed"] and
+    accepted = (not stopped and
+                (not modern or all(row["quality"]["status"] == "stable" for phase in PHASES
+                                   for row in rows[f"model_{phase}"])) and
                 all(measurements[f"model_{phase}"]["verdict"] == "候选稳定更快" for phase in plan["target_phases"]) and
                 not any(row["verdict"] == "候选更慢" for phase in PHASES for row in rows[f"model_{phase}"]))
-    return {"plan_sha256": fingerprint(plan), "runs": len(plan["run_ids"]), "pairs": completed, "model_calls": 0,
+    return {**({"pilot": pilots, "pilot_pairs": sum(len(r["pairs"]) for r in pilots), "stop_reason": stopped,
+                "unexecuted_pairs": len(plan["run_ids"]) * sum(6 * plan[key]["rounds"] for key in
+                    ("local_settings", "stage_settings")) - completed} if modern else {}),
+            "plan_sha256": fingerprint(plan), "runs": number, "pairs": completed, "model_calls": 0,
             "measurements": measurements, "post_study_held_out_passed": final_check["passed"],
             "recommendation": "apply_in_domain" if accepted else "retain_original"}
 
 
 def verify_diagnosis(plan, diagnosis):
-    if diagnosis["plan_sha256"] != fingerprint(plan) or not all(row["passed"] for row in diagnosis["validation"].values()):
+    if diagnosis["plan_sha256"] != fingerprint(plan) or not all(row.get("passed") is True for row in diagnosis["validation"].values()):
         raise ValueError("model diagnostics failed frozen acceptance; see diagnosis.json")
-    check_dispatch(plan, diagnosis["validation"])
-
-
-def check_dispatch(plan, scenes):
-    expected = planned_dispatch(plan)
-    if any(scenes[label]["dispatch_by_phase"] != expected for label in ("primary", "held_out")) or (
-            scenes["out_of_domain"]["dispatch_by_phase"]["prefill"] != {"candidate": 0, "fallback": 1}):
-        raise ValueError("model diagnostics dispatch differs from the frozen domain")
+    length = len(plan["primary"]["ids"])
+    cases = {"primary": length, "held_out": length, "out_of_domain": plan["out_of_domain_length"]}
+    if plan.get("validation_version") == 2:
+        cases["single_token"] = 1
+    if set(diagnosis["validation"]) != set(cases):
+        raise ValueError("incomplete model diagnostics")
+    for name, size in cases.items():
+        row = diagnosis["validation"][name]
+        workload = plan["primary"] if name == "primary" else row
+        if name == "held_out" and row["prompt"] != plan["held_out_prompt"]:
+            raise ValueError("held-out prompt differs")
+        if name == "single_token" and (row["ids"] != plan["primary"]["ids"][-1:] or row["mask"] != [1]):
+            raise ValueError("single-token input differs")
+        if len(workload["ids"]) != size or len(workload["mask"]) != size:
+            raise ValueError("diagnostic workload size differs")
+        verify_workload(plan, row, size, greedy=True, primary=name == "primary",
+                        count=plan["validation_steps"] if name == "single_token" else 1)
 
 
 def transfer_manifest(root, plan):
@@ -456,18 +675,23 @@ def transfer_manifest(root, plan):
 
 def run_transfer(model_dir, root):
     plan = load_object(root / "plan.json")
+    if (root / "SHA256SUMS").is_file():
+        return verify_transfer(root)
     if not (root / "diagnosis.json").is_file():
         diagnose(model_dir, root)
-    verify_diagnosis(plan, load_object(root / "diagnosis.json"))
+    else:
+        verify_diagnosis(plan, load_object(root / "diagnosis.json"))
     for number, run_id in enumerate(plan["run_ids"], 1):
         directory = root / "runs" / f"{number:02d}"
-        if (directory / "summary.json").is_file():
-            continue
-        if directory.exists():
-            with execution_lock(directory.with_suffix(".lock")):
-                directory.rename(directory.with_name(f"{number:02d}-interrupted-{uuid4().hex[:8]}"))
-        print(f"model worker {number}: {run_id}", file=sys.stderr, flush=True)
-        subprocess.run([sys.executable, "-m", "kernalagent.model_transfer", "worker", str(model_dir), str(root), str(number)], check=True)
+        if not (directory / "summary.json").is_file():
+            if directory.exists() and "validation_version" not in plan:
+                with execution_lock(directory.with_suffix(".lock")):
+                    directory.rename(directory.with_name(f"{number:02d}-interrupted-{uuid4().hex[:8]}"))
+            print(f"model worker {number}: {run_id}", file=sys.stderr, flush=True)
+            subprocess.run([sys.executable, "-m", "kernalagent.model_transfer", "worker", str(model_dir), str(root), str(number)], check=True)
+        prior = load_object(directory / "summary.json").get("pilot")
+        if prior and prior[-1]["action"] == "stop":
+            break
     if not (root / "postcheck.json").is_file():
         post_study_check(model_dir, root, plan)
     summary = summarize_transfer(root)
@@ -486,6 +710,36 @@ def verify_transfer(root):
     return summary
 
 
+def replay_quality(root):
+    """Counterfactual decisions use only completed local A/A and the first two stage A/A pairs."""
+    study = verify_transfer(root)
+    plan = load_object(root / "plan.json")
+    runs = []
+    for number in range(1, study["runs"] + 1):
+        run = load_object(root / "runs" / f"{number:02d}" / "summary.json")
+        scenes = run["measurements"]
+        if not scenes:
+            continue
+        decode = scenes["model_decode"]
+        pairs = decode["pairs"]
+        prefix = pairs[:2]
+        local = scenes["local_decode"]["pairs"][:2]
+        choice = resolution(measurement_quality(prefix), aa_threshold(prefix),
+                            stage_ms=median(x for p in prefix for x in p["medians_ms"]),
+                            local_ms=max(x for p in local for side in p["samples_ms"] for x in side),
+                            speedup=plan["bound"]["decode"]["archived_local_speedup"],
+                            isolated=plan["target_phases"] == ["decode"], retry=True)
+        history = {}
+        for name, row in scenes.items():
+            samples = [x for p in row["pairs"] for side in p["samples_ms"] for x in side]
+            history[name] = {"min_ms": min(samples), "median_ms": median(samples), "max_ms": max(samples),
+                             "count": len(samples), "threshold_ms": row["threshold_ms"], "verdict": row["verdict"],
+                             "quality": measurement_quality(row["pairs"])}
+        runs.append({"run": number, "observed": history, "pilot_prefix": [p["id"] for p in prefix],
+                     "counterfactual": choice, "avoidable_decode_pairs": len(pairs) - len(prefix) if choice["action"] == "stop" else 0})
+    return {"source": "post_hoc_only", "original_pairs": study["pairs"], "runs": runs}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -496,6 +750,7 @@ def main():
     freeze.add_argument("survey", type=Path)
     freeze.add_argument("output", type=Path)
     freeze.add_argument("--decode-only", action="store_true")
+    freeze.add_argument("--calibrate", action="store_true")
     diagnostic = commands.add_parser("diagnose")
     diagnostic.add_argument("model_dir", type=Path)
     diagnostic.add_argument("root", type=Path)
@@ -505,13 +760,14 @@ def main():
         action.add_argument("root", type=Path)
         if command == "worker":
             action.add_argument("number", type=int)
+    commands.add_parser("replay").add_argument("root", type=Path)
     verify = commands.add_parser("verify")
     verify.add_argument("root", type=Path)
     args = parser.parse_args()
     if args.command == "survey":
         result = survey(args.model_dir, args.output)
     elif args.command == "plan":
-        result = freeze_transfer(args.survey, args.output, decode_only=args.decode_only)
+        result = freeze_transfer(args.survey, args.output, decode_only=args.decode_only, calibrate=args.calibrate)
     elif args.command == "diagnose":
         result = diagnose(args.model_dir, args.root)
     elif args.command == "run":
@@ -520,8 +776,13 @@ def main():
     elif args.command == "worker":
         run_once(args.model_dir, args.root, args.number)
         return
+    elif args.command == "replay":
+        result = replay_quality(args.root)
     else:
         result = verify_transfer(args.root)
+    if args.command == "verify":
+        result = {**result, "numeric_evidence": ("compact_tolerance_margin" if "pilot" in result else
+                                                  "legacy_saved_pass_and_max_abs_error_only")}
     print(json.dumps(result, ensure_ascii=True, indent=2))
 
 

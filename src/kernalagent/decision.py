@@ -231,6 +231,9 @@ def decide(context: DecisionContext, settings: dict, backend, journal: CallJourn
     facts = fact_table(context.assessments, context.evidence, context.remaining_budget)
     audit = {"decision_source": "rules", "calls": [], "withheld": [], "facts": facts if context.assessments else {},
              "routing": {}, "review_triggers": []}
+    if fallback["parameters"].get("stop_reason") == "measurement_unreliable":
+        audit["routing"] = dict.fromkeys(("planner", "reviewer"), "measurement_unreliable")
+        return fallback, audit
     if not context.assessments or mode == "rules":
         why = "initial_round" if not context.assessments else "strategy_disabled"
         audit["routing"] = dict.fromkeys(("planner", "reviewer"), why)

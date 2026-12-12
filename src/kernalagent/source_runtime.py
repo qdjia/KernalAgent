@@ -214,12 +214,11 @@ def profile_entry(function, filename, inputs, *, repeats=3, execution=False):
     from torch.utils._python_dispatch import TorchDispatchMode
     from torch.utils._pytree import tree_leaves
 
-    labels, intervals, dispatches = {}, [], []
+    from .activity import capture_trace, read_trace
+
+    labels, dispatches = {}, []
 
     class Capture(TorchDispatchMode):
-        def __init__(self, profiler_active):
-            self.profiler_active = profiler_active
-
         def __torch_dispatch__(self, func, types, args=(), kwargs=None):
             frame = sys._getframe(1)
             line = None
@@ -232,72 +231,42 @@ def profile_entry(function, filename, inputs, *, repeats=3, execution=False):
             shapes = tuple(tuple(arg.shape) for arg in args if isinstance(arg, torch.Tensor))
             key = (line, operator, shapes)
             label = labels.setdefault(key, f"source-op-{len(labels) + 1}")
-            if self.profiler_active:
-                with torch.profiler.record_function(label):
-                    output = func(*args, **(kwargs or {}))
-                if execution:
-                    storage = {arg.untyped_storage().data_ptr() for arg in tree_leaves((args, kwargs))
-                               if isinstance(arg, torch.Tensor)}
-                    dispatches.append({"line": line, "operator": operator,
-                                       "distinct_outputs": [{"shape": list(arg.shape), "dtype": str(arg.dtype)}
-                                                            for arg in tree_leaves(output) if isinstance(arg, torch.Tensor)
-                                                            and arg.untyped_storage().data_ptr() not in storage]})
-                return output
-            start, stop = torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True)
-            start.record()
-            output = func(*args, **(kwargs or {}))
-            stop.record()
-            intervals.append((label, start, stop))
+            with torch.profiler.record_function(label):
+                output = func(*args, **(kwargs or {}))
+            if execution:
+                storage = {arg.untyped_storage().data_ptr() for arg in tree_leaves((args, kwargs))
+                           if isinstance(arg, torch.Tensor)}
+                dispatches.append({"line": line, "operator": operator,
+                                   "distinct_outputs": [{"shape": list(arg.shape), "dtype": str(arg.dtype)}
+                                                        for arg in tree_leaves(output) if isinstance(arg, torch.Tensor)
+                                                        and arg.untyped_storage().data_ptr() not in storage]})
             return output
 
-    def execute(profile):
-        with Capture(profile):
-            for _ in range(repeats):
-                function(*inputs)
-        torch.cuda.synchronize()
-
-    activities = torch.profiler.ProfilerActivity
-    limitation = None
-    try:
-        with torch.profiler.profile(activities=[activities.CPU, activities.CUDA], record_shapes=True) as trace:
-            execute(True)
-    except (OSError, RuntimeError) as error:
-        limitation = f"CUDA profiler unavailable ({type(error).__name__}); used CPU ATen events and per-operator CUDA events."
-        labels.clear()
-        dispatches.clear()
-        with torch.profiler.profile(activities=[activities.CPU], record_shapes=True) as trace:
-            execute(True)
-    events = {event.key: event for event in trace.key_averages() if event.key.startswith("source-op-")}
-    attributed = any(event.device_time_total > 0 for event in events.values())
-    elapsed = {}
-    if not attributed:
-        limitation = limitation or "Profiler did not attribute CUDA time to source scopes; used per-operator CUDA events."
-        execute(False)
-        for label, start, stop in intervals:
-            elapsed[label] = elapsed.get(label, 0.0) + start.elapsed_time(stop) * 1000
-    rows = []
-    for (line, operator, shapes), label in labels.items():
-        event = events.get(label)
-        if event is not None:
-            rows.append({"line": line, "operator": operator, "shapes": [list(shape) for shape in shapes], "calls": event.count,
-                         "cuda_us": event.device_time_total if attributed else elapsed.get(label, 0.0),
-                         "cpu_us": event.cpu_time_total})
-    result = {"rows": sorted(rows, key=lambda item: item["cuda_us"], reverse=True), "limitation": limitation,
-              "timing": "pytorch_profiler_cuda_us" if attributed else "cuda_events_per_aten_us", "repeats": repeats}
+    with capture_trace() as (trace, failure), Capture():
+        for _ in range(repeats):
+            function(*inputs)
+        if torch.cuda.is_available():
+            torch.cuda.synchronize()
+    data = read_trace(trace, set(labels.values()))
+    rows = [{"line": line, "operator": operator, "shapes": [list(shape) for shape in shapes], **data["scopes"][label]}
+            for (line, operator, shapes), label in labels.items() if label in data["scopes"]]
+    records = data["activities"]
+    result = {"rows": sorted(rows, key=lambda item: item["cuda_us"] or 0, reverse=True),
+              "activities": records, "limitation": failure or data["limitation"],
+              "timing": "kineto_linked_activity_us", "repeats": repeats}
     if execution:
-        device = [event for event in trace.events() if str(event.device_type) == "DeviceType.CUDA"
-                  and not event.is_user_annotation]
-        transfers = [event for event in device if event.name.casefold().startswith(("memcpy", "memset"))]
-        kernels = [event for event in device if event not in transfers]
-        result["execution"] = {"dispatches": dispatches, "kernel_count": len(kernels) if device else None,
-                               "kernel_cuda_us": sum(event.time_range.elapsed_us() for event in kernels) if device else None,
-                               "kernel_names": [event.name for event in kernels] if device else None,
-                               "device_copy_or_set_events": len(transfers) if device else None}
+        kernels = [event for event in records if event["kind"] == "kernel"]
+        result["execution"] = {"dispatches": dispatches, "kernel_count": len(kernels) if records else None,
+                               "kernel_cuda_us": sum(event["duration_us"] for event in kernels) if records else None,
+                               "kernel_names": [event["name"] for event in kernels] if records else None,
+                               "device_copy_or_set_events": len(records) - len(kernels) if records else None}
     return result
 
 
-def measure_entry(function, inputs, settings):
+def measure_entry(function, inputs, settings, *, costs=None):
     from .benchmark import measure
 
     block = settings["block_size"]
-    return [value / block for value in measure(function, inputs, warmup=settings["warmup"], samples=settings["samples"], block_size=block)]
+    samples = measure(function, inputs, warmup=settings["warmup"], samples=settings["samples"],
+                      block_size=block, costs=costs)
+    return [value / block for value in samples]

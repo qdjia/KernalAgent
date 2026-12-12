@@ -105,7 +105,7 @@ class RecoveryTests(unittest.TestCase):
             "from pathlib import Path; from kernalagent.pair import execution_lock; import sys\n"
             "with execution_lock(Path(sys.argv[1])):\n"
             "    print('locked', flush=True)\n"
-            "    input()\n"
+            "    sys.stdin.readline()\n"
         ), str(directory / "pair.lock")]
         child = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         try:

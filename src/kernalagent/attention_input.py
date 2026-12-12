@@ -32,9 +32,13 @@ def describe(tensor):
             "dtype": str(tensor.dtype).removeprefix("torch.")}
 
 
-def pack_tensor(tensor):
+def tensor_bytes(tensor):
     contiguous = tensor.detach().cpu().contiguous()
-    data = string_at(contiguous.data_ptr(), contiguous.numel() * contiguous.element_size())
+    return string_at(contiguous.data_ptr(), contiguous.numel() * contiguous.element_size())
+
+
+def pack_tensor(tensor):
+    data = tensor_bytes(tensor)
     return {**describe(tensor), "data": base64.b64encode(zlib.compress(data, level=6)).decode("ascii")}
 
 

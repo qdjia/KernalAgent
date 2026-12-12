@@ -4,8 +4,8 @@ import hashlib
 import math
 import re
 import sys
-from ctypes import string_at
 
+from .attention_input import tensor_bytes
 from .source_replay import capture_metadata, captured_digests, restore_arguments, restore_capture
 from .source_rules import parse_entry
 
@@ -83,7 +83,7 @@ def inputs_for(case):
     for spec in case["args"]:
         raw = torch.randn(spec["shape"], dtype=torch.float32, generator=generator)
         cpu = raw.gt(0) if spec["dtype"] == "bool" else raw.to(getattr(torch, spec["dtype"]))
-        digests.append(hashlib.sha256(string_at(cpu.data_ptr(), cpu.numel() * cpu.element_size())).hexdigest())
+        digests.append(hashlib.sha256(tensor_bytes(cpu)).hexdigest())
         values.append(cpu.to("cuda"))
     return tuple(values), digests
 

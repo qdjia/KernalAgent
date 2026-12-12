@@ -1,5 +1,6 @@
 """Budgeted one-site source search and its portable evidence format."""
 
+import hashlib
 import math
 from pathlib import Path
 from statistics import median
@@ -12,10 +13,10 @@ from .pair import execution_lock, fingerprint
 from .portfolio import sha256
 from .source_rules import find_rewrites, rewrite_source
 from .source_replay import captured_digests
-from .source_runtime import load_entry, materialize_cases, validate_inputs
+from .source_runtime import materialize_cases, validate_inputs
 from .source_task import (audit_call, cached, check_candidate, discover_candidates, git_diff_without_final_newline,
-                          measure_pairs, pair_schedule, paired_statistics, read_checkpoint, report_heading,
-                          source_profiles, sysinfo, verify_bound_pair)
+                          measure_pairs, read_checkpoint, read_source_job, report_heading, save_candidate,
+                          profile_baseline, sysinfo, verify_measurements)
 from .source_proposals import apply_proposal, proposal_decision, propose, visible_evidence
 from .source_execution import execution_comparison, execution_facts, revision_seed
 
@@ -215,12 +216,7 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
 
     started = perf_counter()
     directory.mkdir(parents=True, exist_ok=True)
-    if sha256(source_path) != job["source_sha256"] or sha256(inputs_path) != job["inputs_sha256"]:
-        raise ValueError("source or input specification fingerprint changed")
-    source = source_path.read_bytes().decode("utf-8")
-    inputs_text = inputs_path.read_bytes().decode("utf-8")
-    raw_inputs = load_object(inputs_path)
-    inputs_settings = validate_inputs(raw_inputs, source, job["entry"])
+    source, inputs_text, raw_inputs, inputs_settings = read_source_job(job, source_path, inputs_path)
     limits = search_limits(inputs_settings, job["max_candidates"], job["budget"])
     proposal_plan = job.get("proposal")
     proposal_strategy = proposal_plan.get("strategy", "legacy") if proposal_plan else "legacy"
@@ -245,18 +241,13 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
                         "total_pairs": limits["pair_budget"], "reused_pairs": len(present)})
 
         progress("profiling")
-        save_text(directory / "original.py", source)
-        save_text(directory / "input-spec.json", inputs_text)
-        baseline = load_entry(source, directory / "original.py", job["entry"])
         journal = CallJournal(directory / "journal.sqlite3", job["run_id"])
         model_mode = ("rules" if proposal_plan["frozen"] else "planner") if proposal_plan else job["mode"]
         model = model_settings(model_mode, timeout=75, max_tokens=1200 if proposal_plan else 512,
                                planner_calls=limits["max_candidates"], reviewer_calls=1)
         cases, references = materialize_cases(inputs_settings, raw_inputs)
-        profiles, _ = cached(directory / "profile.json", context, lambda: seed[2] if seed else source_profiles(
-            baseline, directory / "original.py", source, cases, references=references, settings=inputs_settings))
-        if any(case[2] != profile["input_sha256"] for case, profile in zip(cases, profiles, strict=True)):
-            raise ValueError("replay input hashes changed")
+        baseline, profiles = profile_baseline(directory, job, source, inputs_text, context, cases, inputs_settings,
+                                              references=references, seed=seed[2] if seed else None)
         del cases, references
         rewrites = {item.id: item for item in find_rewrites(source, job["entry"])}
         catalog, _ = cached(directory / "selection.json", context, lambda: proposal_catalog(discover_candidates(
@@ -288,11 +279,7 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
                 return rejected_trial(item["id"], folder.relative_to(directory).as_posix(), keep=item["keep"])
             code = (apply_proposal(source, job["entry"], item["proposal"], facts, strategy=proposal_strategy) if proposal_plan else
                     rewrite_source(source, job["entry"], rewrites[item["id"]]))
-            saved = folder / "candidate.py"
-            save_text(saved, code)
-            save_text(folder / "patch.diff", git_diff_without_final_newline(source, code, job["filename"]))
-            candidate = load_entry(code, saved, job["entry"])
-            code_hash = sha256(saved)
+            candidate, code_hash = save_candidate(folder, job, source, code)
             cases, _ = materialize_cases(inputs_settings, raw_inputs, include_references=False)
             checks, measurements = {}, {}
             for case, inputs, digests in cases:
@@ -437,8 +424,9 @@ def verify_search(bundle, summary, names):
         first, _, archived_profiles, _ = revision_seed(bundle / "seed.zip", proposal_plan, plan)
         if profiles != archived_profiles:
             raise ValueError("revision baseline hotspots differ from the common seed")
+    elif live_trace:
+        first = summary["attempts"][0]
     if live_trace or (revision and revision["execution_feedback"]):
-        first = first if revision else summary["attempts"][0]
         observed = sealed("execution.json", context)
         visible = {row["name"]: row["input_sha256"] for row in profiles if row["name"] not in proposal_plan["holdouts"]}
         if set(observed["scenarios"]) != set(visible) or any(
@@ -507,8 +495,8 @@ def verify_search(bundle, summary, names):
                 raise ValueError(f"diff differs from sealed proposal: {folder}")
         else:
             code = rewrite_source(syntax, summary["entry"], rewrites[candidate])
-        saved = bundle / folder / "candidate.py"
-        if saved.read_bytes().decode("utf-8") != code or trial["candidate_sha256"] != sha256(saved):
+        saved = (bundle / folder / "candidate.py").read_bytes()
+        if saved != code.encode("utf-8") or trial["candidate_sha256"] != hashlib.sha256(saved).hexdigest():
             raise ValueError(f"source trial applied an unexpected rewrite: {folder}")
         measurements, checks = trial["measurements"], trial["correctness"]
         if set(checks) != set(cases) or set(measurements) != (set(cases) if all(row["passed"] for row in checks.values()) else set()):
@@ -524,16 +512,7 @@ def verify_search(bundle, summary, names):
                 continue
             binding = {"candidate_id": candidate, "candidate_sha256": trial["candidate_sha256"], "input_sha256": digests,
                        "condition_sha256": context, "scenario": label}
-            result = measurements[label]
-            rounds = inputs["rounds"]
-            if len(result["pairs"]) != rounds * 3:
-                raise ValueError(f"source trial pair count differs: {folder}/{label}")
-            for pair, scheduled in zip(result["pairs"], pair_schedule(label, rounds), strict=True):
-                name = f"{folder}/pairs/{scheduled[0]}.json"
-                verify_bound_pair(bundle, name, pair, scheduled, binding, inputs["samples"])
-                pair_names.add(name)
-            if any(result[key] != value for key, value in paired_statistics(result["pairs"]).items()):
-                raise ValueError(f"source trial statistics differ: {folder}/{label}")
+            verify_measurements(bundle, measurements[label], binding, inputs, pair_names, folder=f"{folder}/")
         if score(checks, measurements) != (trial["score"], trial["outcome"]):
             raise ValueError(f"source trial verdict differs: {folder}")
         checked.append(candidate)

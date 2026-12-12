@@ -1,51 +1,64 @@
-# KernalAgent 作品集证据
+# 实测证据与复算
 
-## 初版复核与真实模型对照
+在仓库根目录按[快速开始](../README.md#快速开始)安装依赖。已有证据的核验不需要模型 API、权重或 CUDA。命令使用 PowerShell，`--offline --no-sync` 沿用当前 uv 环境。
 
-- [两条可离线演示的源码优化路径](model-transfer/README.md#初版复核)涵盖残差更新的局部稳定加速和 Normalized Blend 的保留原实现结论。
-- [SmolLM2 模型对照](model-transfer/README.md#放回真实模型)记录第 6 层 LlamaRMSNorm 的局部与整阶段复测，结论为保留原实现。[可复算证据包](model-transfer/evidence.zip)
+## 查看案例
 
-## 真实 LLM Attention
+| 案例 | 核验对象 |
+|---|---|
+| [Softmax](source-softmax.zip) · [多候选](source-search/evidence.zip) | 从手写归一化到 `torch.softmax` 的源码、热点、补丁和完整入口计时。多候选包支持 `optimize evaluate` 回放排序。 |
+| [残差更新](source-model-proposal/evidence.zip) · [四次汇总](source-model-proposal/summary.json) | 模型将乘法与加法合为 `torch.addcmul`。合成 FP32 可见输入 4096×2048，留出输入 1536×3584。工作台选择 **残差更新 · 模型提案样例**。 |
+| [Normalized Blend](source-proposal-revision/normalized_blend/evidence.zip) | 修订去掉冗余 `clamp`，两组输入误差为零。可见和本地选择场景分别节省 6.824、10.096 µs，低于 442.096、193.136 µs 门槛，保留原实现。 |
+| [RMSNorm](source-rmsnorm/evidence.zip) · [六次独立复测](source-rmsnorm/calibration/summary.json) | 原权重乘法与类型转换保留，FP32 归一化改用 `rms_norm`。该组独立复测中 Prefill 和 Decode 各 6/6 确认局部加速。 |
+| [Eager Attention](source-eager-attention/evidence.zip) · [四次汇总](source-eager-attention/summary.json) | 在 `repeat_kv` 前捕获 Q/K/V，保留 mask 和 scale。候选分组计算，核对输出和注意力权重。Decode 4/4、Prefill 3/4 超过门槛，后者跨运行收益未确认。 |
+| [模型阶段对照](model-transfer/README.md) | RMSNorm 补丁移回 SmolLM2 后，分别核对 logits、greedy token 和阶段延迟。 |
+| [Attention 任务](attention/report.md) · [恢复记录](attention-studies/recovery.json) · [Softmax 任务](live/report.md) | 计划、决策、审查、预算与实测配对。Attention 的第 13 对在登记前已落盘，恢复复用该对。 |
 
-- [SmolLM2 Prefill / Decode 实测报告与原始样本](attention/report.md)
-- [模型决策与事实](attention/decisions.json) · [最小复跑计划](attention/rerun.json) · [SHA-256 清单](attention/SHA256SUMS)
-- [冻结规则和自适应对照](attention-studies/frozen-models.json) · [真实 CUDA 中断恢复核对](attention-studies/recovery.json)
-
-Attention 包只保存一次真实生成的两组 SDPA 输入、捕获输出和实验产物。`uv run --locked kernalagent evidence verify portfolio/attention` 可离线核验。报告的 CUDA Events 延迟覆盖单层 SDPA 调用。 [固定权重下载、采集与运行命令](../README.md#smollm2-prefill--decode-后端实验)
-
-## Softmax
-
-三个来源分别记录，便于核对每个数字的含义。
-
-| 来源 | 内容 | 入口 |
-|---|---|---|
-| 脚本化测试 | 九个版本化用例、四种策略、原始基准调用计数和进程恢复结果 | [逐用例 JSON](evaluation/scripted.json) · [标签依据](../examples/decision-cases.json) |
-| 真实模型读冻结证据 | Qwen2.5-Coder 1.5B 和 Qwen3.5 4B 对相同的 12 个初始配对决策，分别给出一轮和零轮剩余预算 | [逐用例原始模型回复](evaluation/frozen-models.json) · [冻结 CUDA 报告和样本](frozen/report.md) |
-| 真实模型触发 CUDA 执行 | RTX 4060 Laptop 上完成的自适应任务。主控选择 ResNet-18 第 3 轮，审查接受，预算耗尽后直接结束 | [报告和样本](live/report.md) · [事实表与审计](live/decisions.json) · [最小复跑计划](live/rerun.json) |
-
-`live` 和 `frozen` 各自独立，均包含相对路径、配对规格、原始样本、`SHA256SUMS` 和原始产物指纹 `origin.json`。导出时重新封存了配置路径与配对身份，测量样本和计时条件保留。决策审计中的事实 ID 指向同一包内的完成记录。冻结回放的证据路径相对于 `frozen`。真实模型、SQLite 和 CUDA 测量可通过仓库的任务命令复跑。
-
-### 离线核验
-
-在仓库根目录执行。也可把 `portfolio/live` 复制到其他目录，然后把该路径传给命令。验证输出必须写在证据包外。
+## 离线核验
 
 ```powershell
-uv run --locked kernalagent evidence verify portfolio/live --output results/recomputed.json
-uv run --locked kernalagent evidence verify portfolio/frozen
+uv run --offline --no-sync kernalagent evidence verify portfolio/attention
+uv run --offline --no-sync kernalagent evidence verify portfolio/live
+$root = Join-Path $env:TEMP ('ka-' + [guid]::NewGuid().ToString('N'))
+$batch = 'source-model-proposal'
+$runs = @('evidence','85','86','87') | ForEach-Object {
+    $dir = Join-Path $root $_
+    Expand-Archive "portfolio/$batch/$_.zip" $dir
+    uv run --offline --no-sync kernalagent optimize verify $dir | Out-Host
+    $dir
+}
+uv run --offline --no-sync kernalagent optimize summarize @runs
 ```
 
-重新导出自己的一次已完成任务时，选择一个新的短目录。
+复算其他批次时换用新目录。`source-eager-attention` 对应 `evidence,72,73,74`，`source-rmsnorm/calibration` 对应 `61,62,63,64,65,66`。单个源码 ZIP 解压后直接用 `optimize verify`。工作台的 **准备源码证据包** 使用同一格式。
+
+## 重新测量
+
+以下命令需安装 CUDA 依赖。首条沿用上面的残差更新解包目录，不再调用模型。重新提案时将 `--proposal-from $runs[0] --mode rules` 换成 `--model-proposal --holdout held_out`，加载 API 环境变量。
 
 ```powershell
-uv run --locked kernalagent evidence pack "results/v/$id" --output-dir results/b
+uv run --no-sync kernalagent optimize start examples/source/residual_update.py --entry residual_update --inputs examples/source/residual_update.json --proposal-from $runs[0] --mode rules --max-candidates 1 --pair-budget 18
+$replay = Join-Path $env:TEMP ('ka-rms-' + [guid]::NewGuid().ToString('N'))
+Expand-Archive portfolio/source-rmsnorm/evidence.zip $replay
+uv run --no-sync kernalagent optimize start "$replay/original.py" --entry llama_rms_norm --inputs "$replay/input-spec.json" --mode rules --max-candidates 1 --pair-budget 18
 ```
 
-### 真实模型读取冻结证据
+Eager Attention 使用 `source-eager-attention/evidence.zip` 和入口 `llama_eager_attention`。两组输入来自 SmolLM2 第 6 层的 [greedy 生成](../src/kernalagent/attention_capture.py)。回放恢复 FP16 张量和 stride，计时覆盖局部入口含布局转换。基线从 Transformers 4.57.6 的 [LlamaRMSNorm](https://github.com/huggingface/transformers/blob/v4.57.6/src/transformers/models/llama/modeling_llama.py#L62) 与 [eager_attention_forward](https://github.com/huggingface/transformers/blob/v4.57.6/src/transformers/models/llama/modeling_llama.py#L171) 提取，将模块属性改为显式参数。[上游许可](source-rmsnorm/LICENSE-TRANSFORMERS)
 
-Ollama 和模型准备见[仓库 README](../README.md)。冻结回放使用验证过的初始配对，只生成补测建议。
+重新采集时先[准备权重](../README.md#从固定权重采集并运行)，再运行 `uv run --no-sync kernalagent optimize capture-rmsnorm results/model-assets/smol --output-dir results/rms-capture`，或改用 `capture-eager-attention` 和新的输出目录。
+
+## 研究复现
+
+`optimize proposal-batch` 使用[提案评测集](../examples/source-generalization/suite.json)或[质量对照集](../examples/source-proposal-quality/suite.json)。`revision-study` 使用[可见执行反馈配置](../examples/source-execution-feedback/study.json)，`timing-study` 使用[封存候选与块大小配置](../examples/source-timing-study.json)。命令都需要 `--output-dir`，建议写入 `results/`。
+
+使用[固定提交中的历史研究包](https://github.com/qdjia/KernalAgent/tree/3b6c38de02f3930aec8c1fb576408ead82bda2b0/portfolio)时保留完整目录。将 `source-generalization`、`source-execution-feedback` 或 `source-timing-study` 分别交给 `optimize proposal-summary`、`optimize revision-summary` 或 `optimize timing-summary` 即可离线复算。
+
+在有完整 Git 历史的本地副本中可用以下命令提取研究数据。禁用这次导出的自动换行转换可以保留历史清单引用的原始字节。
 
 ```powershell
-uv run --locked --extra graph kernalagent evaluate --frozen portfolio/frozen --output-dir results/f --base-url 'http://127.0.0.1:11439/v1' --planner-model 'kernalagent-reviewer:1.5b' --reviewer-model 'qwen3.5:4b' --model-timeout 100 --max-model-tokens 384 --max-planner-calls 1 --max-reviewer-calls 2 --reasoning-effort none --json-schema
+$history = Join-Path $env:TEMP ('ka-old-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory $history | Out-Null
+git -c core.autocrlf=false archive --format=tar -o "$history/data.tar" 3b6c38de02f3930aec8c1fb576408ead82bda2b0 portfolio/source-timing-study
+tar -xf "$history/data.tar" -C $history
+uv run --offline --no-sync kernalagent optimize timing-summary "$history/portfolio/source-timing-study"
 ```
-
-四种模式均无误报加速。脚本化评估中，固定和自适应双 Agent 均命中 9/9，各补测 6 对，调用数分别为 21 和 20。冻结证据回放中，固定双 Agent 误选合成场景一次，自适应模式命中 2/2，少执行一次审查。样本规模适合验证工作流和记录本次成本差异。

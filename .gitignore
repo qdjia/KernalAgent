@@ -1,21 +1,43 @@
-# Python-generated files
+# Python and packaging
 __pycache__/
-*.py[oc]
+*.py[co]
+.venv/
+.pytest_cache/
+.ruff_cache/
 build/
 dist/
 wheels/
-*.egg-info
+*.egg-info/
 
-# Virtual environments
-.venv
-
-# Local environment variables
+# Developer credentials
 .env
 .env.*
 !.env.example
+.streamlit/secrets.toml
+*.key
+*.pem
 
-# Local benchmark reruns
+# Local runs, downloads and unpublished experiments
 /results/
+/runs/
+/artifacts/
+/scratch/
+/tmp/
+/models/
+/weights/
+/.cache/
+/portfolio/_drafts/
+*.safetensors
+/*.pt
+/*.pth
+
+# Worker state and profiler exports. Published evidence may contain SQLite files.
+/*.db
+/*.sqlite*
+checkpoints.sqlite3
+journal.sqlite3
 *.sqlite3-wal
 *.sqlite3-shm
-checkpoints.sqlite3
+/profile-*/
+/*.nsys-rep
+/examples/nsight/

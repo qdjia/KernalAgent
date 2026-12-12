@@ -1,9 +1,9 @@
+import hashlib
 import json
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
-from zipfile import ZipFile
 
 from kernalagent.attention_input import pack_tensor
 from kernalagent.decision import CallJournal
@@ -24,18 +24,26 @@ SOURCE = "import torch\n\ndef entry(x, up):\n    gate = x * torch.sigmoid(x)\n  
 FACT = {"id": "shown/op-1", "line": 4, "cuda_us": 10}
 PATCH = {"start_line": 4, "end_line": 5, "replacement": "return torch.nn.functional.silu(x) * up",
          "hypothesis": "Remove a temporary tensor.", "fact_ids": [FACT["id"]]}
-ARCHIVE = Path(__file__).resolve().parents[1] / "portfolio" / "source-generalization"
-QUALITY = ARCHIVE.with_name("source-proposal-quality")
+EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
+EDITS = {
+    "gelu_tanh": (9, 9, "    return x * math.sqrt(2.0)"),
+    "rope_query": (16, 17, "rotated = rotate_half(q)\nreturn torch.addcmul(q, cos, rotated * sin)"),
+    "centered_energy": (5, 7, "mean_val = x.mean(dim=-1, keepdim=True)\nreturn ((x + 64.0 - mean_val) ** 2).mean(dim=-1)"),
+    "relu6": (6, 6, "return torch.clamp(x, 0, 6)"),
+    "logit_softcap": (5, 6, "scaled = torch.div(logits, 20.0, out=None)\nreturn torch.mul(torch.tanh(scaled), 20.0)"),
+}
 
 
-def archived_proposal(name, root=ARCHIVE):
-    folder = root / name
-    proposal, = json.loads((folder / "api.json").read_bytes())["calls"]
-    with ZipFile(folder / "model.zip") as archive:
-        summary = json.loads(archive.read("summary.json"))
-        profiles = json.loads(archive.read("profile.json"))["result"]
-        facts, _ = visible_evidence(profiles, summary["inputs"], summary["proposal"]["holdouts"])
-        return json.loads(proposal["raw_reply"]), archive.read("original.py").decode(), facts
+def example_path(name):
+    folder = "source-proposal-quality" if name == "logit_softcap" else "source-generalization"
+    return EXAMPLES / folder / name
+
+
+def example(name):
+    source = example_path(name).with_suffix(".py").read_text(encoding="utf-8")
+    start, end, text = EDITS[name]
+    reply = dict(PATCH, start_line=start, end_line=end, replacement=text)
+    return reply, source, {FACT["id"]: dict(FACT, line=start)}
 
 
 class ProposalTests(unittest.TestCase):
@@ -51,29 +59,34 @@ class ProposalTests(unittest.TestCase):
         code = apply_proposal(unsupported + allowed + entry, "entry", patch, facts)
         self.assertTrue(code.startswith(unsupported + allowed))
 
-    def test_archived_division_contract(self):
-        reply, source, facts = archived_proposal("logit_softcap", QUALITY / "legacy")
+    def test_division_contract(self):
+        reply, source, facts = example("logit_softcap")
         with self.assertRaisesRegex(ValueError, "unsupported call: torch.div"):
             apply_proposal(source, "logit_softcap", reply, facts, strategy="legacy")
         self.assertIn("torch.div(logits, 20.0, out=None)", apply_proposal(source, "logit_softcap", reply, facts))
-        rejected, _, _ = archived_proposal("logit_softcap", QUALITY / "contextual")
+        rejected = dict(reply, replacement=reply["replacement"].replace("out=None", "out_dtype=torch.float16"))
         for edit in (rejected, {**reply, "replacement": reply["replacement"].replace("out=None", "out=logits")},
                      {**reply, "replacement": reply["replacement"].replace("out=None", "rounding_mode='trunc'")}):
             with self.assertRaisesRegex(ValueError, "unsupported torch.div arguments.*a / b"):
                 apply_proposal(source, "logit_softcap", edit, facts)
 
-    def test_revision_receives_only_visible_archived_failure_evidence(self):
-        examples = [("logit_softcap", QUALITY / "contextual"), ("centered_energy", ARCHIVE), ("relu6", ARCHIVE)]
-        for name, root in examples:
+    def test_revision_receives_only_visible_failure_evidence(self):
+        for name in ("logit_softcap", "centered_energy", "relu6"):
             with self.subTest(entry=name), tempfile.TemporaryDirectory() as temp:
-                reply, source, facts = archived_proposal(name, root)
-                with ZipFile(root / name / "model.zip") as archive:
-                    summary = json.loads(archive.read("summary.json"))
-                    profiles = json.loads(archive.read("profile.json"))["result"]
-                holdouts = summary["proposal"]["holdouts"]
-                _, layouts = visible_evidence(profiles, summary["inputs"], holdouts)
-                plan = {**summary["proposal"], "strategy": "contextual"}
-                previous, = summary["attempts"]
+                reply, source, facts = example(name)
+                plan = {"holdouts": ["held_out"], "strategy": "contextual", "frozen": None}
+                layouts = {"visible": [{"shape": [8], "dtype": "float32"}]}
+                previous = {"candidate_sha256": None, "correctness": {"held_out": {"reason": "private"}},
+                            "measurements": {}}
+                if name == "logit_softcap":
+                    reply["replacement"] = reply["replacement"].replace("out=None", "out_dtype=torch.float16")
+                elif name == "centered_energy":
+                    previous["correctness"]["visible"] = {"passed": False, "reason": "Greatest absolute difference: 4096"}
+                else:
+                    code = apply_proposal(source, name, reply, facts)
+                    previous["candidate_sha256"] = hashlib.sha256(code.encode()).hexdigest()
+                    timing = {"verdict": "within_noise", "deltas_ms": [0.1, -0.1], "threshold_ms": 0.2}
+                    previous["measurements"] = {"visible": timing, "held_out": dict(timing, verdict="private")}
                 requests = []
 
                 class Backend:
@@ -100,7 +113,7 @@ class ProposalTests(unittest.TestCase):
                 self.assertEqual(second["revision_feedback"], payload["previous_attempts"])
                 feedback, = payload["previous_attempts"]
                 self.assertNotIn("outcome", feedback)
-                self.assertTrue(all(hidden not in json.dumps(payload) for hidden in holdouts))
+                self.assertTrue(all(hidden not in json.dumps(payload) for hidden in ("held_out", "private")))
                 self.assertIn("reduction axes and broadcasting", prompt)
                 self.assertEqual(feedback["edit_lines"], [reply["start_line"], reply["end_line"]])
                 if name == "logit_softcap":
@@ -117,8 +130,8 @@ class ProposalTests(unittest.TestCase):
                     self.assertIn("Whole entry", feedback["timing_scope"])
                     self.assertEqual(second["audit"]["detail"], "revision repeated the previous proposal")
 
-    def test_archived_indentation_and_helper_boundary(self):
-        reply, source, facts = archived_proposal("gelu_tanh")
+    def test_indentation_and_helper_boundary(self):
+        reply, source, facts = example("gelu_tanh")
         with self.assertRaisesRegex(ValueError, "unexpected indent"):
             apply_proposal(source, "gelu_tanh", reply, facts, strategy="legacy")
         with self.assertRaisesRegex(ValueError, "unsupported call: math.sqrt"):
@@ -128,7 +141,7 @@ class ProposalTests(unittest.TestCase):
         self.assertIn("\n        torch.nn.functional.gelu", code)
         with self.assertRaisesRegex(ValueError, "replacement syntax"):
             apply_proposal(source, "gelu_tanh", dict(valid, replacement="    return ("), facts)
-        reply, source, facts = archived_proposal("rope_query")
+        reply, source, facts = example("rope_query")
         with self.assertRaisesRegex(ValueError, "rotate_half"):
             apply_proposal(source, "rope_query", reply, facts, strategy="legacy")
         code = apply_proposal(source, "rope_query", reply, facts)
@@ -139,9 +152,11 @@ class ProposalTests(unittest.TestCase):
                 apply_proposal(source, "rope_query", dict(reply, replacement=text), facts)
 
     @unittest.skipUnless(torch is not None and torch.cuda.is_available(), "CUDA required")
-    def test_archived_semantic_errors_use_no_cuda_pairs(self):
-        for name, evidence in (("centered_energy", ARCHIVE), ("rope_query", ARCHIVE), ("logit_softcap", QUALITY / "legacy")):
-            reply, source, _ = archived_proposal(name, evidence)
+    def test_semantic_errors_use_no_cuda_pairs(self):
+        for name in ("centered_energy", "rope_query", "logit_softcap"):
+            reply, source, _ = example(name)
+            spec = example_path(name).with_suffix(".json")
+            holdout = "held_out" if name == "centered_energy" else "decode"
             messages = []
 
             class Backend:
@@ -154,29 +169,24 @@ class ProposalTests(unittest.TestCase):
 
             with self.subTest(entry=name), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
-                bundle = evidence / name / "model.zip"
-                with ZipFile(bundle) as archive:
-                    spec = root / "inputs.json"
-                    spec.write_bytes(archive.read("input-spec.json"))
-                    old = json.loads(archive.read("summary.json"))
                 path = root / "entry.py"
                 path.write_bytes(source.encode())
-                job = {"run_id": "archived", "entry": name, "mode": "planner", "goal": "keep semantics",
+                job = {"run_id": "test", "entry": name, "mode": "planner", "goal": "keep semantics",
                        "source_sha256": sha256(path), "inputs_sha256": sha256(spec), "filename": path.name,
-                       "max_candidates": 1, "budget": 18, "proposal": {**old["proposal"], "filename": path.name,
+                       "max_candidates": 1, "budget": 18, "proposal": {"holdouts": [holdout], "frozen": None, "filename": path.name,
                                                                        "strategy": "contextual"}}
                 measure = Mock()
                 run_source_search(root / "run", job, path, spec, measure=measure, backend=Backend())
                 summary = json.loads((root / "run" / "summary.json").read_bytes())
                 trial, = summary["attempts"]
                 self.assertEqual(trial["outcome"], "correctness_failed")
-                self.assertFalse(trial["correctness"][old["proposal"]["holdouts"][0]]["passed"])
+                self.assertFalse(trial["correctness"][holdout]["passed"])
                 if name == "logit_softcap":
                     self.assertIn("torch.float32 != torch.float16", trial["correctness"]["prefill"]["reason"])
                 self.assertEqual(summary["remaining_budget"], 18)
                 measure.assert_not_called()
                 payload, = messages
-                self.assertEqual(set(payload["input_layouts"]) & set(old["proposal"]["holdouts"]), set())
+                self.assertEqual(set(payload["input_layouts"]) & {holdout}, set())
                 self.assertTrue(payload["entry_flow"])
                 self.assertEqual(bool(payload["retained_helpers"]), name == "rope_query")
 

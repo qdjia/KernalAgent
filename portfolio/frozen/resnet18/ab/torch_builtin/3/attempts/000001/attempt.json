@@ -1,7 +1,0 @@
-{
-  "pair_id": "40600000000000000000000000000010/resnet18/ab/torch_builtin/3",
-  "spec_sha256": "16adb36152e2c87c5468b69f2f0e4cedf457658909be69d6ad396b331919a7a5",
-  "config_sha256": "0805ee15463d511f59bc67128f18fd872fdfdb36b3e35dbeaf32ddaf16975f28",
-  "input_sha256": "f275eac8d9ef7ebf6aae219772bdb08a3629ae1ab34fc85560895c19d57139bc",
-  "attempt": 1
-}

@@ -15,7 +15,7 @@ from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile
 from .experiment import load_case, load_object, save_result, save_text
 from .model_api import MODES
 from .pair import execution_lock
-from .portfolio import pack_evidence, sha256, verify_evidence
+from .portfolio import CONNECTION_FIELDS, pack_evidence, sha256, verify_evidence
 from .rounds import candidate_for, initial_pairs, read_saved_plan
 
 REPO = Path(__file__).resolve().parents[2]
@@ -62,7 +62,7 @@ def validate_run_id(run_id):
 def redact(value):
     if isinstance(value, dict):
         return {key: redact(item) for key, item in value.items()
-                if key.lower() not in {"api_key", "authorization", "access_token", "base_url"}}
+                if key.lower() not in CONNECTION_FIELDS}
     if isinstance(value, list):
         return [redact(item) for item in value]
     if isinstance(value, str):
@@ -85,7 +85,7 @@ def preview_plan(plan_key, budget=None):
                           "key_shape": recorded.get("tensors", {}).get("k", {}).get("shape") if recorded else None,
                           "input": recorded["workload"]["model"] if recorded else "合成随机输入",
                           "input_sha256": scene["input_sha256"], "backends": probe})
-    initial = sum(sum(1 for _ in initial_pairs(plan, scene)) for scene in plan["scenarios"])
+    initial = sum(1 for scene in plan["scenarios"] for _ in initial_pairs(plan, scene))
     if budget is not None and (type(budget) is not int or budget < initial):
         raise ValueError(f"总预算至少需要 {initial} 对，当前为 {budget} 对。")
     return {"scenarios": scenarios, "initial": initial, "remaining": None if budget is None else budget - initial,
@@ -115,8 +115,6 @@ class Workbench:
         return load_object(self.job_dir(run_id) / "job.json")
 
     def history(self):
-        if not self.jobs.exists():
-            return []
         return sorted((load_object(path) for path in self.jobs.glob("*/job.json")),
                       key=lambda value: value["submitted_at"], reverse=True)
 
@@ -127,14 +125,8 @@ class Workbench:
         if not goal.strip() or mode not in MODES:
             raise ValueError("请提供实验目标及有效策略。")
         preview = preview_plan(plan_key, budget)
-        with execution_lock(folder / "dispatch.lock"):
-            if (folder / "job.json").exists():
-                return self.read_job(run_id)
-            if self.run_dir(run_id).exists():
-                raise ValueError("该 run_id 已被其他任务使用。")
-            job = {"run_id": run_id, "plan_key": plan_key, "plan_digest": preview["digest"], "goal": goal.strip(),
-                   "mode": mode, "budget": budget, "initial": preview["initial"], "submitted_at": time()}
-            return self._launch(folder, job, "start")
+        return self._submit(folder, {"run_id": run_id, "plan_key": plan_key, "plan_digest": preview["digest"],
+                                     "goal": goal.strip(), "mode": mode, "budget": budget, "initial": preview["initial"]})
 
     def submit_source(self, run_id, filename, source, inputs, entry, goal, mode, *, max_candidates=2, pair_budget=None,
                       model_proposal=False, holdouts=(), proposal_from=None, proposal_strategy="contextual", execution_feedback=False):
@@ -149,12 +141,15 @@ class Workbench:
             return self.read_job(run_id)
         if not re.fullmatch(r"[A-Za-z0-9_.-]{1,80}\.py", filename) or filename in {".py", "..py"}:
             raise ValueError("source filename must be a simple .py basename")
-        if len(source.encode("utf-8")) > 128 * 1024 or len(inputs.encode("utf-8")) > MAX_INPUT_SPEC:
+        source_bytes, inputs_bytes = source.encode(), inputs.encode()
+        if len(source_bytes) > 128 * 1024 or len(inputs_bytes) > MAX_INPUT_SPEC:
             raise ValueError("source or input specification exceeds the size limit")
         if mode not in MODES or not goal.strip():
             raise ValueError("provide a goal and a supported strategy")
         if redact(source) != source or redact(goal) != goal:
             raise ValueError("remove model credentials from the source and goal before submitting")
+        source_hash = hashlib.sha256(source_bytes).hexdigest()
+        inputs_hash = hashlib.sha256(inputs_bytes).hexdigest()
         parsed = validate_inputs(json.loads(inputs), source, entry)
         proposal = None
         if execution_feedback and not model_proposal:
@@ -168,8 +163,7 @@ class Workbench:
                 verify_source_evidence(proposal_from)
                 previous = load_object(proposal_from / "summary.json")
                 if (not previous.get("proposal") or not previous["selected"] or previous["entry"] != entry or
-                        previous["source_sha256"] != hashlib.sha256(source.encode()).hexdigest() or
-                        previous["inputs_sha256"] != hashlib.sha256(inputs.encode()).hexdigest()):
+                        previous["source_sha256"] != source_hash or previous["inputs_sha256"] != inputs_hash):
                     raise ValueError("replay requires a verified winning proposal with the same source, entry and inputs")
                 choice = next(choice for choice in previous["choices"] if choice["candidate_id"] == previous["selected"])
                 holdouts = previous["proposal"]["holdouts"]
@@ -182,28 +176,34 @@ class Workbench:
                               "facts": {ref: facts[ref] for ref in choice["proposal"]["fact_ids"]}}
                 max_candidates = 1
             names = {case["name"] for case in parsed["scenarios"]}
-            if not 0 < len(set(holdouts)) < len(names) or set(holdouts) - names:
+            holdouts = set(holdouts)
+            if not holdouts or not holdouts < names:
                 raise ValueError("model proposals require a named holdout and at least one visible scenario")
             if max_candidates not in (1, 2):
                 raise ValueError("model proposal mode allows one initial proposal and at most one revision")
-            proposal = {"holdouts": sorted(set(holdouts)), "frozen": frozen, "filename": filename,
+            proposal = {"holdouts": sorted(holdouts), "frozen": frozen, "filename": filename,
                         "strategy": proposal_strategy}
             if execution_feedback:
                 proposal["execution_feedback"] = True
         limits = search_limits(parsed, max_candidates, pair_budget)
+        job = {"run_id": run_id, "kind": "source", "filename": filename, "entry": entry, "goal": goal.strip(),
+               "mode": mode, "search_version": 2, "budget": limits["pair_budget"], "max_candidates": max_candidates,
+               "pairs_per_candidate": limits["pairs_per_candidate"], "source_sha256": source_hash, "inputs_sha256": inputs_hash}
+        if proposal:
+            job["proposal"] = proposal
+        return self._submit(folder, job, source=source, inputs=inputs)
+
+    def _submit(self, folder, job, *, source=None, inputs=None):
+        run_id = job["run_id"]
         with execution_lock(folder / "dispatch.lock"):
             if (folder / "job.json").exists():
                 return self.read_job(run_id)
             if self.run_dir(run_id).exists():
-                raise ValueError("run_id is already in use")
-            save_text(folder / "source.py", source)
-            save_text(folder / "inputs.json", inputs)
-            job = {"run_id": run_id, "kind": "source", "filename": filename, "entry": entry, "goal": goal.strip(),
-                   "mode": mode, "search_version": 2, "budget": limits["pair_budget"], "max_candidates": max_candidates,
-                   "pairs_per_candidate": limits["pairs_per_candidate"], "submitted_at": time(),
-                   "source_sha256": sha256(folder / "source.py"), "inputs_sha256": sha256(folder / "inputs.json")}
-            if proposal:
-                job["proposal"] = proposal
+                raise ValueError("该 run_id 已被其他任务使用。")
+            if source is not None:
+                save_text(folder / "source.py", source)
+                save_text(folder / "inputs.json", inputs)
+            job["submitted_at"] = time()
             return self._launch(folder, job, "start")
 
     def _launch(self, folder, job, action):
@@ -233,7 +233,7 @@ class Workbench:
             from .task import TaskRunner
 
             try:
-                state = TaskRunner(self.root).workbench_status(run_id)
+                state = TaskRunner(self.root).status(run_id, details=True)
             except ValueError:
                 if job["worker"] == "finished":
                     raise
@@ -251,9 +251,8 @@ class Workbench:
     @staticmethod
     def source_status(job, directory, running):
         progress = load_object(directory / "progress.json") if (directory / "progress.json").is_file() else {}
-        committed = sum(1 for _ in (directory / "pairs").glob("*.json"))
-        if job.get("search_version") == 2:
-            committed = sum(1 for _ in directory.glob("trials/*/pairs/*.json"))
+        pattern = "trials/*/pairs/*.json" if job.get("search_version") == 2 else "pairs/*.json"
+        committed = sum(1 for _ in directory.glob(pattern))
         if (directory / "summary.json").is_file():
             status = "finished"
         elif running:
@@ -295,27 +294,34 @@ def read_round(source, reference):
     return redact(record), runs
 
 
-def export_zip(source, *, verified_bundle=False):
+def zip_bundle(bundle, *, binary=()):
     output = io.BytesIO()
+    with ZipFile(output, "w", ZIP_DEFLATED) as archive:
+        for path in sorted(bundle.rglob("*")):
+            if not path.is_file():
+                continue
+            name = path.relative_to(bundle).as_posix()
+            content = path.read_bytes()
+            if name not in binary:
+                text = content.decode("utf-8")
+                if redact(text) != text:
+                    raise ValueError("证据包含凭据或认证字段值，无法安全导出。")
+            archive.writestr(name, content)
+    return output.getvalue()
+
+
+def export_zip(source, *, verified_bundle=False):
     with TemporaryDirectory(prefix="ka-") as temporary:
         bundle = source if verified_bundle else Path(temporary) / "b"
         if not verified_bundle:
             pack_evidence(source, bundle)
         verify_evidence(bundle)
-        with ZipFile(output, "w", ZIP_DEFLATED) as archive:
-            for path in sorted(bundle.rglob("*")):
-                if path.is_file():
-                    content = path.read_text(encoding="utf-8")
-                    if redact(content) != content:
-                        raise ValueError("证据包含凭据或认证字段值，无法安全导出。")
-                    archive.write(path, path.relative_to(bundle).as_posix())
-    return output.getvalue()
+        return zip_bundle(bundle)
 
 
 def export_source_zip(source):
     from .source_task import verify_source_evidence
 
-    output = io.BytesIO()
     names = {"original.py", "candidate.py", "patch.diff", "input-spec.json", "inputs.json", "summary.json", "report.md",
              "profile.json", "selection.json", "review.json", "plan.json", "final-review.json", "execution.json", "seed.zip"}
     files = [path for path in source.iterdir() if path.name in names or path.match("check-*.json")]
@@ -330,16 +336,10 @@ def export_source_zip(source):
         for path in sorted(files):
             name = path.relative_to(source).as_posix()
             content = path.read_bytes()
-            if name != "seed.zip" and redact(decoded := content.decode("utf-8")) != decoded:
-                raise ValueError("evidence contains credentials and cannot be exported")
             destination = bundle / name
             destination.parent.mkdir(parents=True, exist_ok=True)
             destination.write_bytes(content)
             manifest.append(f"{hashlib.sha256(content).hexdigest()}  {name}")
         save_text(bundle / "SHA256SUMS", "\n".join(manifest) + "\n")
         verify_source_evidence(bundle)
-        with ZipFile(output, "w", ZIP_DEFLATED) as archive:
-            for path in sorted(bundle.rglob("*")):
-                if path.is_file():
-                    archive.write(path, path.relative_to(bundle).as_posix())
-    return output.getvalue()
+        return zip_bundle(bundle, binary=("seed.zip",))

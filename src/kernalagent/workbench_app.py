@@ -417,7 +417,7 @@ def show_source_results(source, run_id):
     if search:
         show_candidate_comparison(source, summary)
         calibration_path = SOURCE_CALIBRATIONS.get(summary["entry"])
-        if calibration_path and calibration_path.is_file():
+        if calibration_path:
             calibration = load_object(calibration_path)
             conditions = calibration["conditions"]
             hashes = ("source_sha256", "inputs_sha256")
@@ -569,7 +569,6 @@ def main():
         [data-testid="stAppDeployButton"] {display: none;}
     </style>""")
     workbench = Workbench(os.getenv("KERNALAGENT_WORKBENCH_ROOT", "results/w"))
-    # The existing entry stays available when a browser opens a saved legacy URL.
     page = st.query_params.get("page", "source")
     with st.sidebar:
         st.header("KernalAgent")

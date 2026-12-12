@@ -15,13 +15,14 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from .attention_capture import MODEL, REVISION, generation_inputs, load_smol
+from .attention_input import describe, tensor_bytes
 from .experiment import load_object, save_result, save_text
 from .pair import execution_lock, fingerprint
 from .portfolio import sha256
 from .source_calibration import stable_verdict
 from .source_runtime import load_entry, measure_entry, profile_entry
-from .source_task import (cached, check_candidate, measure_pairs, open_source_evidence, pair_schedule,
-                          paired_statistics, read_checkpoint, sysinfo, verify_bound_pair)
+from .source_task import (cached, check_candidate, measure_pairs, open_source_evidence,
+                          read_checkpoint, sysinfo, verify_measurements)
 
 REPO = Path(__file__).resolve().parents[2]
 PORTFOLIO = REPO / "portfolio"
@@ -151,10 +152,6 @@ def survey(model_dir, output):
                 del steps, norm, model
     save_result(output, rows)
     return rows
-
-
-def describe(tensor):
-    return {"shape": list(tensor.shape), "stride": list(tensor.stride()), "dtype": str(tensor.dtype).removeprefix("torch.")}
 
 
 def make_guarded(norm, candidate, domains, counters=None):
@@ -291,10 +288,7 @@ def diagnose(model_dir, root):
             ids, mask = generation_inputs(tokenizer, length, 8, prompt)
             tests[label], _ = compare_workload(ForwardSteps(model, ids, mask, None), norm, candidate, plan, greedy=True)
             tests[label].update(ids=ids, mask=mask, prompt=prompt)
-        expected = planned_dispatch(plan)
-        if any(tests[label]["dispatch_by_phase"] != expected for label in ("primary", "held_out")) or (
-                tests["out_of_domain"]["dispatch_by_phase"]["prefill"] != {"candidate": 0, "fallback": 1}):
-            raise ValueError("observed model dispatch differs from the patch domain")
+        check_dispatch(plan, tests)
         paths = {"baseline": folder / "original.py", "candidate": folder / trial["folder"] / "candidate.py"}
         profiles = {phase: {} for phase in PHASES}
         trace_started = perf_counter()
@@ -323,7 +317,6 @@ def post_study_check(model_dir, root, plan):
 
 def run_once(model_dir, root, number):
     import torch
-    from .attention_input import pack_tensor, tensor_payload
     from .benchmark import measure
 
     plan = load_object(root / "plan.json")
@@ -356,7 +349,7 @@ def run_once(model_dir, root, number):
                              "local_candidate": check_candidate(official, candidate, inputs, plan["local_settings"])}
             if not all(check["passed"] for check in checks[phase].values()):
                 raise ValueError(f"local {phase} failed correctness: {checks[phase]}")
-            digests[phase] = [hashlib.sha256(tensor_payload(pack_tensor(arg), ranks=range(1, 6))).hexdigest()
+            digests[phase] = [hashlib.sha256(tensor_bytes(arg)).hexdigest()
                               if isinstance(arg, torch.Tensor) else fingerprint(arg) for arg in inputs]
         for phase, inputs in zip(PHASES, local, strict=True):
             for scope in ("local", "model"):
@@ -419,13 +412,9 @@ def summarize_transfer(root):
             result = run["measurements"][label]
             binding = {"candidate_id": "rmsnorm", "candidate_sha256": plan["candidate_sha256"], "condition_sha256": context,
                        "input_sha256": run["local_input_sha256"][phase], "scenario": label}
-            for pair, scheduled in zip(result["pairs"], pair_schedule(label, settings["rounds"]), strict=True):
-                path = f"pairs/{scheduled[0]}.json"
-                verify_bound_pair(directory, path, pair, scheduled, binding, settings["samples"])
-                files.add(path)
-            stats = paired_statistics(result["pairs"])
-            if any(result[key] != value for key, value in stats.items()) or result["reused_pairs"]:
-                raise ValueError("model timing statistics differ or worker is not independent")
+            stats = verify_measurements(directory, result, binding, settings, files)
+            if result["reused_pairs"]:
+                raise ValueError("model timing worker is not independent")
             rows[label].append({"run_id": run_id, **stats, "median_delta_ms": median(stats["deltas_ms"]),
                                 "pair_wall_ms": sum(pair["gpu_wall_ms"] for pair in result["pairs"]),
                                 "wall_ms": run["worker_wall_ms"], "initialization_ms": run["initialization_ms"]})
@@ -448,18 +437,21 @@ def summarize_transfer(root):
 def verify_diagnosis(plan, diagnosis):
     if diagnosis["plan_sha256"] != fingerprint(plan) or not all(row["passed"] for row in diagnosis["validation"].values()):
         raise ValueError("model diagnostics failed frozen acceptance; see diagnosis.json")
-    scenes = diagnosis["validation"]
+    check_dispatch(plan, diagnosis["validation"])
+
+
+def check_dispatch(plan, scenes):
     expected = planned_dispatch(plan)
     if any(scenes[label]["dispatch_by_phase"] != expected for label in ("primary", "held_out")) or (
             scenes["out_of_domain"]["dispatch_by_phase"]["prefill"] != {"candidate": 0, "fallback": 1}):
         raise ValueError("model diagnostics dispatch differs from the frozen domain")
 
 
-def transfer_files(root, plan):
+def transfer_manifest(root, plan):
     files = [root / name for name in ("origin.zip", "plan.json", "survey.json", "diagnosis.json", "postcheck.json", "summary.json")]
     for number in range(1, len(plan["run_ids"]) + 1):
         files.extend(sorted((root / "runs" / f"{number:02d}").rglob("*.json")))
-    return files
+    return [f"{sha256(path)}  {path.relative_to(root).as_posix()}" for path in files]
 
 
 def run_transfer(model_dir, root):
@@ -480,13 +472,12 @@ def run_transfer(model_dir, root):
         post_study_check(model_dir, root, plan)
     summary = summarize_transfer(root)
     save_result(root / "summary.json", summary)
-    save_text(root / "SHA256SUMS", "".join(f"{sha256(path)}  {path.relative_to(root).as_posix()}\n"
-                                          for path in transfer_files(root, plan)))
+    save_text(root / "SHA256SUMS", "\n".join(transfer_manifest(root, plan)) + "\n")
     return summary
 
 
 def verify_transfer(root):
-    manifest = [f"{sha256(path)}  {path.relative_to(root).as_posix()}" for path in transfer_files(root, load_object(root / "plan.json"))]
+    manifest = transfer_manifest(root, load_object(root / "plan.json"))
     if manifest != (root / "SHA256SUMS").read_text(encoding="utf-8").splitlines():
         raise ValueError("model evidence SHA-256 manifest differs")
     summary = summarize_transfer(root)

@@ -4,7 +4,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from kernalagent.experiment import save_result
-from kernalagent.model_transfer import describe, make_guarded, run_transfer
+from kernalagent.attention_input import describe
+from kernalagent.model_transfer import make_guarded, run_transfer
 from kernalagent.pair import fingerprint
 from kernalagent.source_search import FASTER, score
 from kernalagent.source_task import check_candidate

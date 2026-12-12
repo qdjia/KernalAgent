@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from .attention_input import BACKENDS
 from .compare import compare
-from .experiment import IMPLEMENTATIONS
+from .experiment import IMPLEMENTATIONS, save_result
 from .model_api import MODES, model_settings
 from .workflow import bench, write_report
 
@@ -300,41 +300,34 @@ def main() -> int:
 
                     payload = verify_source_evidence(args.bundle)
                 elif args.optimize_command == "summarize":
-                    from .experiment import save_result
                     from .source_calibration import summarize_runs
 
                     payload = summarize_runs(args.bundles)
-                    if args.output:
-                        save_result(args.output, payload)
                 elif args.optimize_command == "profile-timing":
                     from .source_calibration import profile_timing
 
                     payload = profile_timing(args.bundle, args.output_dir, candidate=args.candidate,
                                              diagnostic_sides=args.diagnostic_sides, profile_blocks=args.profile_blocks)
-                elif args.optimize_command in ("timing-study", "timing-summary"):
+                elif args.optimize_command in ("timing-study", "revision-study"):
                     from .pair import execution_lock
-                    from .source_timing_study import run_study, summarize_study
+                    from .source_revision_study import run_revision_study
+                    from .source_timing_study import run_study
 
-                    if args.optimize_command == "timing-study":
-                        with execution_lock(args.output_dir / "study.lock"):
-                            payload = run_study(args.specification, args.output_dir)
-                    else:
-                        payload = summarize_study(args.directory)
+                    study = run_study if args.optimize_command == "timing-study" else run_revision_study
+                    with execution_lock(args.output_dir / "study.lock"):
+                        payload = study(args.specification, args.output_dir)
+                elif args.optimize_command == "timing-summary":
+                    from .source_timing_study import summarize_study
+
+                    payload = summarize_study(args.directory)
+                elif args.optimize_command == "revision-summary":
+                    from .source_revision_study import summarize_revision_study
+
+                    payload = summarize_revision_study(args.directory)
                 elif args.optimize_command == "execution-diff":
-                    from .experiment import save_result
                     from .source_execution import trace_bundle
 
                     payload = trace_bundle(args.bundle, args.candidate)
-                    save_result(args.output, payload)
-                elif args.optimize_command in ("revision-study", "revision-summary"):
-                    from .pair import execution_lock
-                    from .source_revision_study import run_revision_study, summarize_revision_study
-
-                    if args.optimize_command == "revision-study":
-                        with execution_lock(args.output_dir / "study.lock"):
-                            payload = run_revision_study(args.specification, args.output_dir)
-                    else:
-                        payload = summarize_revision_study(args.directory)
                 elif args.optimize_command in source_captures:
                     from .source_capture import capture_smol_source
 
@@ -344,10 +337,6 @@ def main() -> int:
                     from .source_evaluation import evaluate_source
 
                     payload = evaluate_source(args.bundle, live_models=args.live_models)
-                    if args.output:
-                        from .experiment import save_result
-
-                        save_result(args.output, payload)
                 elif args.optimize_command in ("proposal-batch", "proposal-summary"):
                     from .source_generalization import run_suite, summarize_suite
 
@@ -369,6 +358,8 @@ def main() -> int:
                         if args.optimize_command == "resume":
                             service.resume(run_id)
                     payload = service.status(run_id)
+                if getattr(args, "output", None):
+                    save_result(args.output, payload)
                 print(json.dumps(payload, ensure_ascii=True, indent=2, allow_nan=False))
         return 0
     except (ImportError, OSError, RuntimeError, ValueError, SyntaxError, sqlite3.Error, subprocess.CalledProcessError) as error:

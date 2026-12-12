@@ -17,8 +17,8 @@ from .source_calibration import stable_verdict
 from .source_replay import captured_digests
 from .source_runtime import load_entry, materialize_cases, validate_inputs
 from .source_search import FASTER
-from .source_task import (aa_threshold, cached, check_candidate, measure_pairs, pair_schedule, paired_statistics,
-                          read_checkpoint, sysinfo, verify_bound_pair, verify_source_evidence)
+from .source_task import (aa_threshold, cached, check_candidate, measure_pairs, open_source_evidence, pair_schedule,
+                          read_checkpoint, sysinfo, verify_bound_pair, verify_measurements, verify_source_evidence)
 from .workbench import export_source_zip
 
 TIMING = "untraced current-stream CUDA Events per call, elapsed block divided by its call count"
@@ -123,16 +123,12 @@ def verify_timing_run(bundle, summary, names):
         result = summary["measurements"][label]
         digests = captured_digests(case) if "capture" in case else result["pairs"][0]["binding"]["input_sha256"]
         identity = binding(conditions, label, digests)
-        for pair, scheduled in zip(result["pairs"], pair_schedule(label, settings["rounds"]), strict=True):
-            filename = f"pairs/{scheduled[0]}.json"
-            verify_bound_pair(bundle, filename, pair, scheduled, identity, settings["samples"])
-            files.add(filename)
+        verify_measurements(bundle, result, identity, settings, files)
+        for pair in result["pairs"]:
             wall += pair["gpu_wall_ms"]
         check = read_checkpoint(bundle / f"check-{label}.json", fingerprint(identity))
         if check != summary["correctness"][label] or not check["passed"]:
             raise ValueError(f"invalid timing correctness evidence: {label}")
-        if any(result[key] != value for key, value in paired_statistics(result["pairs"]).items()):
-            raise ValueError(f"timing statistics differ: {label}")
     if files != {name for name in names if name.startswith("pairs/")} or len(files) != summary["completed_pairs"]:
         raise ValueError("counted pairs differ from the timing run")
     if not math.isclose(wall, summary["pair_wall_ms"]):
@@ -237,10 +233,7 @@ def summarize_study(root):
     rows, digests = [], {}
     for run in plan["runs"]:
         archive = root / "runs" / f"{run['name']}.zip"
-        with TemporaryDirectory(prefix="ka-v-") as folder, ZipFile(archive) as zipped:
-            bundle = Path(folder)
-            zipped.extractall(bundle)
-            verify_source_evidence(bundle)
+        with open_source_evidence(archive) as (bundle, _):
             summary = load_object(bundle / "summary.json")
             comparison = summary["timing_comparison"]
             block = pilot["original_block_size" if run["protocol"] == "original" else "selected_block_size"]

@@ -9,7 +9,7 @@ from pathlib import Path
 from statistics import mean
 from time import perf_counter
 
-from .decision import INCONCLUSIVE, CallJournal, DecisionContext, call_metrics, decide, recommendations
+from .decision import CallJournal, DecisionContext, call_metrics, decide, recommendations
 from .experiment import BLOCK_TIMING_METHOD, TIMING_METHOD, load_object, save_result, save_text
 from .model_api import MODES, ModelReply, model_settings
 from .pair import check_output_path, measure_pair, read_completed_pair

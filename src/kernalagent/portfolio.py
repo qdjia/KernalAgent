@@ -143,10 +143,7 @@ def pack_evidence(source: Path, destination: Path) -> Path:
     return report
 
 
-def verify_evidence(bundle: Path, output: Path | None = None) -> dict:
-    bundle = bundle.resolve()
-    if output is not None and output.resolve().is_relative_to(bundle):
-        raise ValueError("write verification output outside the evidence bundle")
+def verify_manifest(bundle):
     manifest = bundle / "SHA256SUMS"
     names = set()
     for entry in manifest.read_text(encoding="utf-8").splitlines():
@@ -159,6 +156,14 @@ def verify_evidence(bundle: Path, output: Path | None = None) -> dict:
     measured_files = {path.relative_to(bundle).as_posix() for path in bundle.rglob("*") if path.is_file() and path != manifest}
     if names != measured_files:
         raise ValueError("evidence manifest does not cover the complete directory")
+    return names
+
+
+def verify_evidence(bundle: Path, output: Path | None = None) -> dict:
+    bundle = bundle.resolve()
+    if output is not None and output.resolve().is_relative_to(bundle):
+        raise ValueError("write verification output outside the evidence bundle")
+    names = verify_manifest(bundle)
     for scene in load_object(bundle / "plan.json")["scenarios"]:
         config = (bundle / scene["config"]).resolve()
         if not config.is_relative_to(bundle) or config.relative_to(bundle).as_posix() not in names:

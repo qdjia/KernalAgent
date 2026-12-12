@@ -2,13 +2,12 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from zipfile import ZipFile
 
 from kernalagent.decision import CallJournal
 from kernalagent.model_api import ModelReply, model_settings
 from kernalagent.portfolio import sha256
 from kernalagent.source_execution import execution_signature
-from kernalagent.source_proposals import propose, visible_evidence
+from kernalagent.source_proposals import propose
 from kernalagent.source_search import run_source_search
 
 try:
@@ -16,7 +15,8 @@ try:
 except ImportError:
     torch = None
 
-ARCHIVE = Path(__file__).resolve().parents[1] / "portfolio" / "source-proposal-revision" / "normalized_blend" / "evidence.zip"
+EXAMPLES = Path(__file__).resolve().parents[1] / "examples/source-proposal-revision"
+PLAN = {"holdouts": ["held_out"], "frozen": None, "strategy": "contextual", "filename": "normalized_blend.py"}
 
 
 class SourceExecutionTests(unittest.TestCase):
@@ -28,13 +28,12 @@ class SourceExecutionTests(unittest.TestCase):
         self.assertNotEqual(execution_signature(row), execution_signature({**other, "kernel_names": ["different"] * 3}))
 
     def test_revision_can_keep_original_with_only_visible_execution_citations(self):
-        with ZipFile(ARCHIVE) as archive:
-            summary = json.loads(archive.read("summary.json"))
-            profiles = json.loads(archive.read("profile.json"))["result"]
-            source = archive.read("original.py").decode()
-        old = summary["proposal"]
-        plan = {**old, "revision_seed": {"execution_feedback": True}}
-        facts, layouts = visible_evidence(profiles, summary["inputs"], old["holdouts"])
+        source = (EXAMPLES / PLAN["filename"]).read_text(encoding="utf-8")
+        plan = {**PLAN, "revision_seed": {"execution_feedback": True}}
+        facts = {"visible/op": {"id": "visible/op", "line": 9, "cuda_us": 1}}
+        layouts = {"visible": [{"shape": [8]}] * 2}
+        previous = {"candidate_sha256": "seed", "correctness": {"held_out": {"passed": True}}, "measurements": {}}
+        choice = {"audit": {}, "proposal": None}
         trace = {"repeats": 3, "dispatch_count": 15, "kernel_count": 15, "kernel_cuda_us": 10,
                  "device_copy_or_set_events": 0, "sequence": []}
         execution = {"scope": "trace only", "scenarios": {"visible": {"baseline": trace, "candidate": trace}}}
@@ -51,7 +50,7 @@ class SourceExecutionTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as temp:
             journal = CallJournal(Path(temp) / "audit.sqlite3", "revision")
-            action = propose(source, summary["entry"], "preserve the result", summary["attempts"][:1], summary["choices"][:1],
+            action = propose(source, "normalized_blend", "preserve the result", [previous], [choice],
                              "proposal-2", plan, facts, layouts, journal, model_settings("planner", planner_calls=1),
                              2, Backend(), execution=execution)
         payload, = requests
@@ -63,12 +62,10 @@ class SourceExecutionTests(unittest.TestCase):
     @unittest.skipUnless(torch is not None and torch.cuda.is_available(), "CUDA required")
     def test_live_opt_in_traces_once_after_an_inconclusive_candidate(self):
         requests = []
-        with ZipFile(ARCHIVE) as archive, tempfile.TemporaryDirectory() as temp:
+        with tempfile.TemporaryDirectory() as temp:
             folder = Path(temp)
-            source, inputs = folder / "original.py", folder / "input-spec.json"
-            source.write_bytes(archive.read("original.py"))
-            inputs.write_bytes(archive.read("input-spec.json"))
-            published = json.loads(archive.read("summary.json"))
+            source = EXAMPLES / PLAN["filename"]
+            inputs = source.with_suffix(".json")
 
             class Backend:
                 source = "scripted"
@@ -76,16 +73,19 @@ class SourceExecutionTests(unittest.TestCase):
                 def complete(self, role, settings, prompt, payload):
                     requests.append(payload)
                     if len(requests) == 1:
-                        reply = {**published["choices"][0]["proposal"], "fact_ids": [payload["hotspots"][0]["id"]]}
+                        ref = next(row["id"] for row in payload["hotspots"] if row["line"] == 9)
+                        reply = {"start_line": 9, "end_line": 9, "fact_ids": [ref],
+                                 "replacement": "return torch.div(numerator, denominator)",
+                                 "hypothesis": "Use explicit division."}
                     else:
                         reply = {"keep_original": "Neither timing nor the trace supports another edit.",
                                  "fact_ids": [payload["hotspots"][0]["id"]],
                                  "execution_fact_ids": ["execution/visible/candidate/totals"]}
                     return ModelReply(json.dumps(reply), {})
 
-            job = {"run_id": "live-test", "entry": published["entry"], "mode": "planner", "goal": "preserve output",
-                   "filename": published["proposal"]["filename"], "source_sha256": sha256(source), "inputs_sha256": sha256(inputs),
-                   "budget": 36, "max_candidates": 2, "proposal": {**published["proposal"], "execution_feedback": True}}
+            job = {"run_id": "live-test", "entry": "normalized_blend", "mode": "planner", "goal": "preserve output",
+                   "filename": PLAN["filename"], "source_sha256": sha256(source), "inputs_sha256": sha256(inputs),
+                   "budget": 36, "max_candidates": 2, "proposal": {**PLAN, "execution_feedback": True}}
             run = folder / "run"
             for _ in range(2):
                 run_source_search(run, job, source, inputs, measure=lambda fn, values, settings: [1] * settings["samples"],

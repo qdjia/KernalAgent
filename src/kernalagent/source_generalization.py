@@ -3,10 +3,10 @@
 import hashlib
 import json
 from pathlib import Path
+from shutil import unpack_archive
 from tempfile import TemporaryDirectory
 from time import sleep
 from uuid import uuid4
-from zipfile import ZipFile
 
 from .decision import CallJournal
 from .experiment import load_object, save_result
@@ -21,7 +21,7 @@ from .workbench import Workbench, export_source_zip, redact
 REPEATS = ("repeat-1", "repeat-2", "repeat-3")
 
 
-def suite_plan(suite):
+def suite_plan(suite, strategy):
     model = model_settings("planner")
     cases, documents = [], {}
     for item in load_object(suite)["cases"]:
@@ -40,12 +40,12 @@ def suite_plan(suite):
                       "source_sha256": hashlib.sha256(source.encode()).hexdigest(),
                       "inputs_sha256": hashlib.sha256(inputs.encode()).hexdigest()})
         documents[name] = (source, inputs)
-    return {"protocol": 1, "model": model["planner_model"], "api_config_sha256": fingerprint(model), "cases": cases}, documents
+    return {"protocol": 2, "proposal_strategy": strategy, "model": model["planner_model"],
+            "api_config_sha256": fingerprint(model), "cases": cases}, documents
 
 
 def run_suite(suite, output, *, strategy="contextual"):
-    plan, documents = suite_plan(suite)
-    plan.update(protocol=2, proposal_strategy=strategy)
+    plan, documents = suite_plan(suite, strategy)
     sealed, _ = cached(output / "plan.json", fingerprint(plan), lambda: {
         **plan, "run_ids": {item["id"]: {phase: uuid4().hex for phase in ("rules", "model", *REPEATS)}
                             for item in plan["cases"]}})
@@ -57,8 +57,7 @@ def run_suite(suite, output, *, strategy="contextual"):
         service.submit_source(run_id, Path(item["source"]).name, *documents[name], item["entry"], item["goal"],
                               "planner" if phase == "model" else "rules", max_candidates=1,
                               pair_budget=item["pair_budget"], **proposal)
-        status = service.status(run_id)
-        if status["status"] == "recoverable":
+        if service.status(run_id)["status"] == "recoverable":
             service.resume(run_id)
         while (status := service.status(run_id))["status"] == "running":
             sleep(0.25)
@@ -83,8 +82,7 @@ def run_suite(suite, output, *, strategy="contextual"):
         primary = run(item, "model", model_proposal=True, holdouts=item["holdouts"], proposal_strategy=strategy)
         if primary["recommended"]:
             with TemporaryDirectory(prefix="ka-g-") as temporary:
-                with ZipFile(output / item["id"] / "model.zip") as archive:
-                    archive.extractall(temporary)
+                unpack_archive(output / item["id"] / "model.zip", temporary)
                 for phase in REPEATS:
                     run(item, phase, proposal_from=Path(temporary))
     summary = summarize_suite(output)
@@ -103,8 +101,7 @@ def summarize_suite(output):
         with TemporaryDirectory(prefix="ka-g-") as temporary:
             def unpack(phase):
                 folder = Path(temporary) / phase
-                with ZipFile(output / name / f"{phase}.zip") as archive:
-                    archive.extractall(folder)
+                unpack_archive(output / name / f"{phase}.zip", folder)
                 run = load_object(folder / "summary.json")
                 keys = ("entry", "source_sha256", "inputs_sha256")
                 if (any(run[key] != item[key] for key in keys) or run["run_id"] != plan["run_ids"][name][phase] or

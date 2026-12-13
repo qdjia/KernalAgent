@@ -5,6 +5,7 @@ import sys
 from .experiment import save_result
 from .model_api import model_settings
 from .pair import execution_lock
+from .source_runtime import InvalidInput
 from .workbench import Workbench, preview_plan, redact
 
 
@@ -36,10 +37,10 @@ def run(root, run_id, attempt):
                     runner.start(preview["plan_path"], job["goal"], job["budget"], run_id=run_id,
                                  settings=model_settings(job["mode"], timeout=75))
             job["worker"] = "finished"
+        except InvalidInput as error:
+            job.update(worker="invalid_input", error=redact(str(error)) + " 请检查源码或输入约束，使用新的 run_id 重新提交。")
         except Exception as error:
-            invalid = job.get("intake") and isinstance(error, (ValueError, MemoryError)) and not (
-                workbench.run_dir(run_id) / "intake.json").exists()
-            job.update(worker="invalid_input" if invalid else "failed", error=redact(str(error)))
+            job.update(worker="failed", error=redact(str(error)))
         save_result(folder / "job.json", job)
 
 

@@ -11,8 +11,8 @@ from .experiment import load_object, save_result, save_text
 from .model_api import model_settings
 from .pair import execution_lock, fingerprint
 from .portfolio import sha256
-from .source_inference import CAP, ROLES, infer
-from .source_runtime import checked_call, inputs_for, load_entry, validate_inputs
+from .source_inference import CAP, ROLES, analyze, check_concrete, infer
+from .source_runtime import checked_call, input_failure, inputs_for, load_entry, validate_inputs
 from .source_task import audit_call, cached, check_candidate, read_checkpoint, sysinfo
 
 
@@ -96,32 +96,9 @@ def probe(function, path, case):
         line = next(
             (f.lineno for f in reversed(traceback.extract_tb(exc.__traceback__)) if f.filename == str(path)), None
         )
-        text = str(exc).lower()
-        if isinstance(exc, torch.cuda.OutOfMemoryError):
-            kind = "oom"
-        elif isinstance(exc, ImportError):
-            kind = "dependency"
-        elif isinstance(exc, IndexError):
-            kind = "index"
-        elif not isinstance(exc, RuntimeError):
-            kind = "domain" if "non-finite" in text else "source"
-        else:
-            kind = next(
-                (
-                    k
-                    for k, words in (
-                        ("layout", ("stride", "contiguous")),
-                        ("reshape", ("invalid for input of size",)),
-                        ("dtype", ("dtype", "scalar type")),
-                        ("matrix", ("mat1 and mat2", "batch2")),
-                        ("broadcast", ("size of tensor", "broadcast")),
-                        ("rank", ("dimension out of range", "dimensions")),
-                        ("index", ("out of bounds", "index out")),
-                    )
-                    if any(w in text for w in words)
-                ),
-                "execution",
-            )
+        kind = input_failure(exc)
+        if kind == "execution":
+            raise
         row.update(passed=False, category=kind, line=line, error=f"{type(exc).__name__}: {exc}"[:450])
     row.update(elapsed_ms=(perf_counter() - start) * 1000, peak_bytes=torch.cuda.max_memory_allocated() - initial)
     return row
@@ -171,7 +148,7 @@ def prepare(directory, job, path, inputs_path, *, backend=None):
         start = perf_counter()
         save_result(progress, {"stage": "inferring_inputs", "entry": entry})
 
-        def analyze():
+        def analyze_probe():
             limit = min(CAP, torch.cuda.mem_get_info()[0] // 4)
             user = request["constraints"]
             audit = None
@@ -179,7 +156,7 @@ def prepare(directory, job, path, inputs_path, *, backend=None):
             solved = infer(source, entry, user, limit=limit)
             solve_ms = (perf_counter() - then) * 1000
             constraints = user
-            if request["assist"] and (solved["assumptions"] or solved["unresolved"]):
+            if request["assist"] and solved["assumptions"]:
                 audit = advice(
                     source,
                     entry,
@@ -202,7 +179,7 @@ def prepare(directory, job, path, inputs_path, *, backend=None):
                 "analysis_ms": (perf_counter() - start) * 1000,
             }
 
-        analysis, _ = cached(directory / "analysis.json", identity, analyze)
+        analysis, _ = cached(directory / "analysis.json", identity, analyze_probe)
         constraints = analysis["constraints"]
         limit = analysis["limit"]
         solution = analysis["analysis"]
@@ -234,30 +211,23 @@ def prepare(directory, job, path, inputs_path, *, backend=None):
             if row["passed"]:
                 break
             save_result(progress, {"stage": "probe_failed", "attempts": attempts})
+            if row["category"] == "reshape" and solution["unresolved"] and number < request["probes"]:
+                # A v1 task can be interrupted between the failed probe and its repair.
+                solution = infer(source, entry, constraints, limit=limit)
+                continue
+            if row["category"] != "oom":
+                raise ValueError(f"{row['category']} L{row['line']}: {row['error']}; no free input repair")
             if number == request["probes"]:
                 raise ValueError(f"probe budget exhausted: {row['error']}")
-            if row["category"] == "oom":
-                torch.cuda.empty_cache()
-                adjust = {
-                    n: max(2, a["shape"][-1] // 2)
-                    for n, a in zip(solution["parameters"], case["args"])
-                    if "shape" in a and "shape" not in constraints.get(n, {})
-                }
-                limit = min(limit, solution["estimated_bytes"])
-            elif row["category"] == "reshape" and any(h["line"] == row["line"] for h in solution["unresolved"]):
-                # Solve the observed reshape on a bounded set of free trailing dimensions without executing the code.
-                for n, a in zip(solution["parameters"], case["args"]):
-                    if "shape" not in a or "shape" in constraints.get(n, {}):
-                        continue
-                    for step in range(1, 33):
-                        update = {n: a["shape"][-1] + step}
-                        if not infer(source, entry, constraints, adjust=update, limit=limit)["unresolved"]:
-                            adjust = update
-                            break
-                    if adjust:
-                        break
+            torch.cuda.empty_cache()
+            adjust = {
+                n: max(2, a["shape"][-1] // 2)
+                for n, a in zip(solution["parameters"], case["args"])
+                if "shape" in a and "shape" not in constraints.get(n, {})
+            }
             if not adjust:
-                raise ValueError(f"{row['category']} L{row['line']}: {row['error']}; no free input repair")
+                raise ValueError(f"oom: {row['error']}; supply smaller input shapes")
+            limit = min(limit, solution["estimated_bytes"])
             solution = infer(source, entry, constraints, adjust=adjust, limit=limit)
         spec, estimates = specification(source, entry, constraints, limit, adjust, request["seed"] + 1)
         settings = validate_inputs(spec, source, entry)
@@ -273,7 +243,18 @@ def prepare(directory, job, path, inputs_path, *, backend=None):
         }
 
     with execution_lock(Path.home() / ".kernalagent/gpu-benchmark.lock"), torch.no_grad():
-        record, _ = cached(frozen, identity, build)
+        record, reused = cached(frozen, identity, build)
+        if reused:
+            # A pre-fix checkpoint may contain a valid probe but an impossible formal reshape.
+            spec = record["spec"]
+            for case in [*spec["scenarios"], spec["final"]]:
+                issues = check_concrete(source, entry, record["analysis"]["parameters"], case["args"], record["limit"])
+                if issues:
+                    issue = issues[0]
+                    raise ValueError(
+                        f"frozen {case['name']} L{issue['line']} {issue['expression']}: "
+                        f"requires a positive multiple of {issue['multiple']} elements"
+                    )
         if record["runtime"] != sysinfo():
             raise ValueError("frozen input runtime changed")
     text = json.dumps(record["spec"], ensure_ascii=False, indent=2) + "\n"
@@ -340,6 +321,8 @@ def verify_intake(bundle, plan, summary, cases, context, winner):
             )
         ):
             raise ValueError("input assistance or user constraints differ")
+        # Version 1 recorded the initial unsolved analysis, before GPU repair.
+        analyze_plan = analyze if record["analysis"]["unresolved"] and request["version"] == 1 else infer
         for index, attempt in enumerate(record["attempts"]):
             if attempt["input_id"] != fingerprint(attempt["case"]) or attempt["passed"] != (
                 index == len(record["attempts"]) - 1
@@ -351,7 +334,7 @@ def verify_intake(bundle, plan, summary, cases, context, winner):
             or record["spec"] != load_object(bundle / "input-spec.json")
             or record["digests"] != digests
             or record["runtime"] != plan["runtime"]
-            or record["analysis"] != infer(source, plan["entry"], record["constraints"], limit=record["limit"])
+            or record["analysis"] != analyze_plan(source, plan["entry"], record["constraints"], limit=record["limit"])
             or not record["attempts"]
             or len(record["attempts"]) > record["request"]["probes"]
         ):

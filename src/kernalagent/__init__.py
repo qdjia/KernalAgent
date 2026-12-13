@@ -137,7 +137,7 @@ def main() -> int:
     source_start.add_argument("--constraints", type=json.loads, help="JSON mapping of parameter names to shape, dtype or scalar")
     source_start.add_argument("--probes", type=int, default=3)
     source_start.add_argument("--seed", type=int, default=71)
-    source_start.add_argument("--assist-inputs", action="store_true", help="authorize one planner request with source and goal")
+    source_start.add_argument("--assist-inputs", action="store_true", help="authorize at most one input suggestion with source and goal; search mode is unchanged")
     source_start.add_argument("--inputs", type=Path)
     source_start.add_argument("--goal", default="Improve whole-function latency while preserving outputs")
     source_start.add_argument("--mode", choices=MODES)
@@ -362,9 +362,8 @@ def main() -> int:
                     service = Workbench(args.root)
                     if args.optimize_command == "start":
                         run_id = args.run_id or uuid4().hex
-                        mode = args.mode or ("planner" if args.assist_inputs or args.model_proposal else "adaptive" if args.inputs else "rules")
                         service.submit_source(run_id, args.source.name, args.source.read_bytes().decode("utf-8-sig"),
-                                              args.inputs.read_bytes().decode("utf-8-sig") if args.inputs else None, args.entry, args.goal, mode,
+                                              args.inputs.read_bytes().decode("utf-8-sig") if args.inputs else None, args.entry, args.goal, args.mode,
                                               constraints=args.constraints, probes=args.probes, assist=args.assist_inputs, seed=args.seed,
                                               max_candidates=args.max_candidates, pair_budget=args.pair_budget, model_proposal=args.model_proposal,
                                               holdouts=args.holdout, proposal_from=args.proposal_from, proposal_strategy=args.proposal_strategy,

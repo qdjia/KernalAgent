@@ -158,6 +158,36 @@ def _tensor_output(value, input_pointers):
     raise ValueError(f"unsupported output structure: {type(value).__name__}")
 
 
+class InvalidInput(ValueError):
+    """A source/input mismatch that retrying the same task cannot resolve."""
+
+
+def input_failure(exc):
+    import torch
+
+    if isinstance(exc, torch.cuda.OutOfMemoryError):
+        return "oom"
+    if isinstance(exc, ImportError):
+        return "dependency"
+    if isinstance(exc, IndexError):
+        return "index"
+    text = str(exc).lower()
+    if not isinstance(exc, RuntimeError):
+        return "domain" if "non-finite" in text else "source"
+    for kind, signals in (
+        ("layout", ("stride", "contiguous")),
+        ("reshape", ("invalid for input of size",)),
+        ("dtype", ("dtype", "scalar type")),
+        ("matrix", ("mat1 and mat2", "batch2")),
+        ("broadcast", ("size of tensor", "broadcast", "non-singleton dimension")),
+        ("rank", ("dimension out of range", "dimensions")),
+        ("index", ("out of bounds", "index out")),
+    ):
+        if any(signal in text for signal in signals):
+            return kind
+    return "execution"
+
+
 def checked_call(function, inputs):
     import torch
 

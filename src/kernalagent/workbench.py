@@ -128,7 +128,7 @@ class Workbench:
         return self._submit(folder, {"run_id": run_id, "plan_key": plan_key, "plan_digest": preview["digest"],
                                      "goal": goal.strip(), "mode": mode, "budget": budget, "initial": preview["initial"]})
 
-    def submit_source(self, run_id, filename, source, inputs, entry, goal, mode, *, max_candidates=2, pair_budget=None,
+    def submit_source(self, run_id, filename, source, inputs, entry, goal, mode=None, *, max_candidates=2, pair_budget=None,
                       model_proposal=False, holdouts=(), proposal_from=None, proposal_strategy="contextual", execution_feedback=False,
                       constraints=None, probes=3, assist=False, seed=71):
         import json
@@ -145,6 +145,8 @@ class Workbench:
         source_bytes, inputs_bytes = source.encode(), (inputs or "").encode()
         if len(source_bytes) > 128 * 1024 or len(inputs_bytes) > MAX_INPUT_SPEC:
             raise ValueError("source or input specification exceeds the size limit")
+        if mode is None:
+            mode = "adaptive" if inputs is not None and not model_proposal else "rules"
         if mode not in MODES or not goal.strip():
             raise ValueError("provide a goal and a supported strategy")
         if redact(source) != source or redact(goal) != goal:
@@ -161,9 +163,7 @@ class Workbench:
                 raise ValueError("automatic inputs reserve selection and final; replay with --inputs")
             if not 1 <= probes <= 5 or not 0 <= seed < 2**63-3:
                 raise ValueError("expected 1–5 probes and a nonnegative seed below 2**63-3")
-            if mode == "rules" and (assist or model_proposal):
-                raise ValueError("enable planner mode for model assistance")
-            intake = {"version":1, "constraints":constraints if constraints is not None else {}, "probes":probes,
+            intake = {"version":2, "constraints":constraints if constraints is not None else {}, "probes":probes,
                       "assist":assist, "seed":seed,"entry_reason":"explicit" if explicit else "unique root or example"}
             parsed = AUTO_SCHEDULE
             holdouts = ["selection"]

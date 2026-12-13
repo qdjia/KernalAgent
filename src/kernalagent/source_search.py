@@ -51,12 +51,14 @@ def trial_pairs(trial):
     return [pair for result in trial["measurements"].values() for pair in result["pairs"]]
 
 
-def search_costs(attempts, choices, review):
+def search_costs(attempts, choices, review, intake=None):
     pairs = [pair for trial in attempts for pair in trial_pairs(trial)]
     planner = [{**item["audit"], "action_changed": item["changed_order"]} for item in choices if item["audit"]]
     reviewer = [{**review["audit"], "conclusion_changed": bool(review["withheld"])}] if review["audit"] else []
+    assistance = [intake["audit"]] if intake and intake["request"]["version"] >= 2 and intake["audit"] else []
     return {"candidate_attempts": len(attempts), "gpu_pairs": len(pairs), "gpu_wall_ms": sum(pair["gpu_wall_ms"] for pair in pairs),
-            "models": call_metrics(planner + reviewer), "planner": call_metrics(planner), "reviewer": call_metrics(reviewer)}
+            **({"input_assistance": call_metrics(assistance)} if assistance else {}),
+            "models": call_metrics(assistance + planner + reviewer), "planner": call_metrics(planner), "reviewer": call_metrics(reviewer)}
 
 
 def choose(remaining, previous, goal, budget, settings, journal, turn, backend):
@@ -68,31 +70,31 @@ def choose(remaining, previous, goal, budget, settings, journal, turn, backend):
             decision["reason"] = "only_legal_candidate"
         return decision
 
-    previous_facts = {f"attempt/{trial['candidate_id']}": trial["outcome"] for trial in previous}
+    visible_only = settings.get("visible_only")
+    previous_facts = {} if visible_only else {f"attempt/{trial['candidate_id']}": trial["outcome"] for trial in previous}
+    candidates = []
+    for row in remaining:
+        item = {key: row[key] for key in ("id", "strategy", "lines", "cuda_us_by_case", "top_hotspots")}
+        if visible_only:
+            item["cuda_us_by_case"] = {"visible": row["cuda_us_by_case"]["visible"]}
+            item["top_hotspots"] = [fact for fact in row["top_hotspots"] if fact["id"].startswith("visible/")]
+        item["fact_ids"] = [ref for ref in row["evidence"] if not visible_only or ref.startswith("visible/")]
+        candidates.append(item)
 
     def validate(content):
         if isinstance(content, dict) and set(content) == {"candidate_id", "fact_id"}:
             content = {"candidate_id": content["candidate_id"], "evidence": [content["fact_id"]]}
         if not isinstance(content, dict) or set(content) != {"candidate_id", "evidence"}:
             raise ValueError("planner must return a candidate and exact fact ID")
-        selected = next((item for item in remaining if item["id"] == content["candidate_id"]), None)
+        selected = next((item for item in candidates if item["id"] == content["candidate_id"]), None)
         refs = content["evidence"]
         if (selected is None or not isinstance(refs, list) or not refs or
-                not all(isinstance(ref, str) and (ref in selected["evidence"] or ref in previous_facts) for ref in refs) or
-                not any(ref in selected["evidence"] for ref in refs)):
+                not all(isinstance(ref, str) and (ref in selected["fact_ids"] or ref in previous_facts) for ref in refs) or
+                not any(ref in selected["fact_ids"] for ref in refs)):
             raise ValueError("planner cited irrelevant evidence or a candidate outside the remaining legal set")
         return content
 
-    payload = {"goal": goal, "remaining_pair_budget": budget, "previous_results": previous_facts,
-               "candidates": [{**{key: row[key] for key in ("id", "strategy", "lines", "cuda_us_by_case", "top_hotspots")},
-                               "fact_ids": [fact["id"] for fact in row["top_hotspots"]]}
-                              for row in remaining]}
-    if settings.get("visible_only"):
-        payload["previous_results"] = {}
-        for item in payload["candidates"]:
-            item["cuda_us_by_case"] = {"visible": item["cuda_us_by_case"]["visible"]}
-            item["top_hotspots"] = [row for row in item["top_hotspots"] if row["id"].startswith("visible/")]
-            item["fact_ids"] = [row["id"] for row in item["top_hotspots"]]
+    payload = {"goal": goal, "remaining_pair_budget": budget, "previous_results": previous_facts, "candidates": candidates}
     decision["audit"] = audit_call(journal, turn, "planner", settings,
                                   "Choose the first single-site optimization to measure given the goal, scenario hotspots and budget. "
                                   'Output only {"candidate_id":"<id>","fact_id":"<fact_id>"}. Copy one exact string '
@@ -269,9 +271,19 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
 
         progress("profiling")
         journal = CallJournal(directory / "journal.sqlite3", job["run_id"])
-        model_mode = ("rules" if proposal_plan["frozen"] else "planner") if proposal_plan else job["mode"]
+        model_mode = job["mode"]
+        request = job.get("intake", {})
+        if request.get("version") == 1 and request["assist"] and model_mode == "planner":
+            # Legacy --assist-inputs implicitly enabled planner. Never infer consent on resume.
+            model_mode = "rules"
+        if proposal_plan and proposal_plan["frozen"]:
+            model_mode = "rules"
+        elif proposal_plan and model_mode == "rules":
+            # A proposal uses the planner endpoint, but replaces ranking in search().
+            model_mode = "planner"
         model = model_settings(model_mode, timeout=75, max_tokens=1200 if proposal_plan else 512,
-                               planner_calls=limits["max_candidates"], reviewer_calls=1)
+                               planner_calls=limits["max_candidates"] if model_mode != "rules" else 0,
+                               reviewer_calls=int(model_mode in ("adaptive", "planner+reviewer")))
         if independent:
             model["visible_only"] = True
         cases, references = materialize_cases(inputs_settings, raw_inputs)
@@ -366,7 +378,7 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
                               catalog["reason"] if not catalog["eligible"] else "no attempted candidate passed all acceptance gates"),
                    "completed_pairs": len(pairs), "reused_pairs": len(present),
                    "elapsed_current_process_ms": (perf_counter() - started) * 1000,
-                   "costs": search_costs(attempts, result["choices"], result["review"])}
+                   "costs": search_costs(attempts, result["choices"], result["review"], result.get("intake"))}
         if proposal_plan:
             summary["proposal"] = proposal_plan
         write_search_report(directory, summary)
@@ -590,7 +602,7 @@ def verify_search(bundle, summary, names):
     if (summary["stop"] != expected_stop or review != summary["review"] or summary["recommended"] != bool(winner) or
             summary["selected"] != (winner["candidate_id"] if winner else None) or summary["remaining_budget"] != budget or
             summary["completed_pairs"] != len(pair_names) or pair_names != {name for name in names if "/pairs/" in name} or
-            summary["costs"] != search_costs(attempts, summary["choices"], review)):
+            summary["costs"] != search_costs(attempts, summary["choices"], review, summary.get("intake"))):
         raise ValueError("final source search decision or cost differs")
     if winner and any(sha256(bundle / name) != sha256(bundle / winner["folder"] / name) for name in ("candidate.py", "patch.diff")):
         raise ValueError("recommended files differ from winning candidate")

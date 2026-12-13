@@ -123,13 +123,14 @@ def show_source_form(workbench):
             st.error(redact(str(error)))
             return
     goal = st.text_input("优化目标", "保持输出一致，降低整段入口函数的 CUDA 延迟")
-    mode = st.selectbox("决策策略", MODES, index=MODES.index("adaptive" if inputs_text else "rules"))
-    if inputs_text is None and mode != "rules":
+    mode = st.selectbox("候选排序与审查", MODES, index=MODES.index("adaptive" if inputs_text else "rules"),
+                        help="仅控制排序和审查。输入建议和补丁生成需分别授权。")
+    if inputs_text is None:
         assist = st.checkbox("授权向模型发送源码及目标，辅助推断一次")
     budget_cols = st.columns(2)
     attempts = budget_cols[0].number_input("最多尝试候选", min_value=1, max_value=16, value=2)
     budget_text = budget_cols[1].text_input("配对预算", placeholder="留空则按候选上限分配")
-    model_proposal = mode != "rules" and st.checkbox("让模型为无规则的入口提出补丁", help="向配置的模型发送源码和可见场景的布局及热点")
+    model_proposal = st.checkbox("让模型为无规则的入口提出补丁", help="向配置的模型发送源码和可见场景的布局及热点")
     holdouts = st.text_input("隐藏验证场景", placeholder="例如 held_out，多个名称用逗号分隔") if model_proposal and inputs_text else ""
     trusted = st.checkbox("我信任并允许运行这份源码")
     ready = False

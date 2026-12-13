@@ -42,18 +42,18 @@ uv run --no-sync kernalagent optimize start $src --constraints '{\"a\":{\"shape\
 uv run --no-sync kernalagent optimize start examples/source/fused_softmax.py --entry probabilities --inputs examples/source/fused_softmax.json --mode rules
 ```
 
-自动模式默认 `rules`，无需 API。目标和源码只在明确启用相应模型功能时发送给配置的平台。对仍有自由维度或未决约束的入口，`--assist-inputs` 允许最多一次输入建议。无适用规则时可用 `--model-proposal` 单独启用补丁提案。仅在授权发送源码时执行以下示例。
+自动模式默认 `rules`，无需 API。目标和源码只在明确启用相应模型功能时发送给配置的平台。`--assist-inputs` 只允许在有推断假设时请求一次输入建议，后续仍按所选策略搜索。`--mode planner` 允许多候选排序，`planner+reviewer` 或 `adaptive` 还允许按需复审。无适用规则时可单独用 `--model-proposal` 授权补丁提案。各授权可组合，已记录的请求在续跑时复用。仅在授权发送源码时执行以下示例。
 
 ```powershell
 uv run --no-sync --env-file .env kernalagent optimize start $src --assist-inputs --goal "FP16，矩阵乘法 M=16 K=48 N=24，向量偏置"
 uv run --no-sync --env-file .env kernalagent optimize start $src --model-proposal --max-candidates 1
 ```
 
-形状是实验假设或用户约束，张量数值由确定性种子合成。真实模型输入需使用捕获回放。worker 先以小输入试运行，默认最多 3 次（`--probes`）。可调整自由维度解决部分 reshape 或内存问题。输入与可推断中间结果的预算为可用显存的四分之一，上限 256 MiB。未知临时空间与库工作区可能使实际占用超出估算。
+形状是实验假设或用户约束，张量数值由确定性种子合成。真实模型输入需使用捕获回放。worker 先以小输入试运行，默认最多 3 次（`--probes`）。试运行和三组正式输入按各自尺度推断，切片后重排会在 CPU 上有界调整自由维度，缩小规模后重新求解。矩阵乘法与 Linear 的类型约束沿保留类型的变换传播。明确指定的形状与类型不自动修改。输入与可推断中间结果的预算为可用显存的四分之一，上限 256 MiB。未知临时空间与库工作区可能使实际占用超出估算。
 
 `visible` 可用于提案，`selection` 仅在本地验证和筛选。两者参与计时。独立 `final` 在搜索前封存，仅验证已选补丁一次，失败则撤销推荐。没有胜者时跳过盲测。三组输入不代表真实业务分布。运行成功不等于性能提升。
 
-把启动返回的 `job.run_id` 赋给 `$id`。在 **结果与证据** 下载输入规格和 ZIP，或使用任务目录中的文件。仅对中断任务执行 resume。
+把启动返回的 `job.run_id` 赋给 `$id`。在 **结果与证据** 下载输入规格和 ZIP，或使用任务目录中的文件。仅对中断任务执行 resume。已冻结的输入不会重新生成，约束冲突、试运行预算耗尽或已知的输入错误需修正后新建任务。
 
 ```powershell
 $id = "<run_id>"

@@ -19,7 +19,7 @@ from .portfolio import CONNECTION_FIELDS, sha256, verify_manifest
 from .quality import qualify
 from .rounds import NOISE_MULTIPLIER, evaluate
 from .source_rules import find_rewrites, parse_entry, rewrite_source, validate_source_filename
-from .source_runtime import (check_reference, checked_call, compare_outputs, compare_result, guard, inputs_for, load_entry,
+from .source_runtime import (InvalidInput, check_reference, checked_call, compare_outputs, compare_result, guard, input_failure, inputs_for, load_entry,
                              measure_entry, profile_entry, validate_inputs)
 
 FASTER = "候选更快"
@@ -237,13 +237,19 @@ def source_profiles(baseline, path, source, cases, references, settings):
     lines = source.splitlines()
     for case, inputs, digests in cases:
         name = case["name"]
-        actual = checked_call(baseline, inputs)
+        try:
+            actual = checked_call(baseline, inputs)
+        except (RuntimeError, ValueError, IndexError, TypeError, ArithmeticError) as error:
+            kind = input_failure(error)
+            if kind in ("execution", "oom"):
+                raise
+            raise InvalidInput(f"{name}: frozen input failed baseline {kind}: {error}") from error
         capture_check = None
         if references and name in references:
             try:
                 capture_check = check_reference(actual, references[name], settings)
             except (AssertionError, ValueError) as error:
-                raise ValueError(f"{name}: baseline replay differs from captured output: {error}") from error
+                raise InvalidInput(f"{name}: baseline replay differs from captured output: {error}") from error
         profile = profile_entry(baseline, path, inputs)
         for index, row in enumerate(profile["rows"], 1):
             row["id"] = f"{case['name']}/op-{index}"
@@ -296,7 +302,10 @@ def run_source(directory, job, source_path, inputs_path, *, measure=measure_entr
         if job.get("intake"):
             from .source_intake import prepare
 
-            job = prepare(directory, job, source_path, inputs_path)
+            try:
+                job = prepare(directory, job, source_path, inputs_path)
+            except (ValueError, MemoryError) as error:
+                raise InvalidInput(str(error)) from error
         return run_source_search(directory, job, source_path, inputs_path, measure=measure)
     import torch
 

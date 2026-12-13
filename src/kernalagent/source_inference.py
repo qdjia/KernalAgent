@@ -3,7 +3,7 @@
 import ast
 import math
 import operator
-from itertools import zip_longest
+from itertools import islice, zip_longest
 
 from .source_rules import parse_entry
 from .source_runtime import DTYPES
@@ -62,7 +62,18 @@ def resolve(source, entry=None):
 
 
 class Shape(tuple):
-    """Axes are fixed positive sizes or negative references to free dimensions."""
+    """Axes are positive sizes or negative references. Type keys identify inputs or explicit casts."""
+
+    def __new__(cls, axes, type_key=None):
+        shape = super().__new__(cls, axes)
+        shape.type_key = type_key
+        return shape
+
+    def layout(self, axes):
+        return Shape(axes, self.type_key)
+
+
+CASTS = {"float": "float32", "half": "float16", "bfloat16": "bfloat16", "bool": "bool", "long": "int64"}
 
 
 def operation(node, aliases, imported):
@@ -83,7 +94,16 @@ def rank_hints(fn, names, aliases, imported):
     for node in ast.walk(fn):
         if isinstance(node, ast.Call):
             kind, args = operation(node, aliases, imported)
+            if kind == "linear":
+                keywords = {kw.arg: kw.value for kw in node.keywords}
+                args += [keywords.get(key) for key in ("input", "weight", "bias")[len(args) :]]
             for i, arg in enumerate(args):
+                if kind in ("mm", "bmm", "linear"):
+                    while isinstance(arg, ast.Call):
+                        op, operands = operation(arg, aliases, imported)
+                        if op not in {"contiguous", "transpose", "permute", "t"} or not operands:
+                            break
+                        arg = operands[0]
                 if not isinstance(arg, ast.Name) or arg.id not in names:
                     continue
                 if i == 0 and kind == "unsqueeze":
@@ -192,15 +212,15 @@ def bind_parameters(fn, constraints, aliases, imported, scale, adjust):
             for i in range(rank):
                 key = -len(dimensions) - 1
                 size = (2, 3, 5, 5 if scale == 1 else 16 * scale, 32 * scale)[i - rank]
-                dimensions[key] = adjust.get(name, size) if i == rank - 1 else size
+                dimensions[key] = adjust.get((name, i), adjust.get(name, size) if i == rank - 1 else size)
                 shape.append(key)
             assumptions.append(f"{name}: rank {rank}, free axes use synthetic sizes unified by operations")
-        inputs[name] = Shape(shape)
+        inputs[name] = Shape(shape, name)
 
     return inputs, dimensions, inferred, assumptions
 
 
-def infer(source, entry, constraints, *, scale=1, adjust=None, limit=CAP):
+def analyze(source, entry, constraints, *, scale=1, adjust=None, limit=CAP):
     tree, fn = parse_entry(source, entry)
     defs = functions(tree)
     aliases = {
@@ -248,28 +268,46 @@ def infer(source, entry, constraints, *, scale=1, adjust=None, limit=CAP):
         ]
         return Shape(reversed(axes))
 
-    def mark(value, **props):
-        for name, original in inputs.items():
-            if value is original and isinstance(value, Shape):
-                for key, setting in props.items():
-                    if (
-                        key == "distribution"
-                        and inferred[name].get(key) in ("positive", "probability")
-                        and setting in ("positive", "nonzero")
-                    ):
-                        continue
-                    if inferred[name].setdefault(key, setting) != setting:
-                        raise ValueError(f"{name}: conflicting {key}, requires {setting}")
+    # Equal-type groups outlive the operation that joins them. A later bias or
+    # matrix operand may be the first source of a concrete dtype.
+    groups = {name: {name} for name in inferred}
 
-    def product(a, b, kind):
-        hard.append(f"{kind}: contraction axes must match; batch axes broadcast only for matmul")
-        operands = [k for k in inferred if inputs[k] is a or inputs[k] is b]
-        types = {inferred[k]["dtype"] for k in operands if "dtype" in inferred[k]}
+    def same_type(kind, *sources):
+        keys = [key for key in sources if key is not None]
+        if not keys:
+            return None
+        names = set().union(*(groups[key] for key in keys if key in groups))
+        types = {key[1:] for key in keys if key.startswith("@")}
+        types.update(inferred[name]["dtype"] for name in names if "dtype" in inferred[name])
         if len(types) > 1:
-            raise ValueError(f"{kind} dtype conflict for {operands}")
-        if types:
-            for k in operands:
-                inferred[k]["dtype"] = next(iter(types))
+            raise ValueError(f"{kind} dtype conflict for {sorted(names)}: {sorted(types)}")
+        for name in names:
+            groups[name] = names
+            if types:
+                inferred[name]["dtype"] = next(iter(types))
+        return min(names, default=keys[0])
+
+    def mark(value, **props):
+        if not isinstance(value, Shape):
+            return
+        if "dtype" in props:
+            same_type("mask/index", value.type_key, "@" + props.pop("dtype"))
+        # Dtype equality does not imply equality of values (e.g. rsqrt(x.square() + eps)).
+        if value.type_key not in inferred or ("high" not in props and value is not inputs[value.type_key]):
+            return
+        spec = inferred[value.type_key]
+        for key, setting in props.items():
+            if (
+                key == "distribution"
+                and spec.get(key) in ("positive", "probability")
+                and setting in ("positive", "nonzero")
+            ):
+                continue
+            if spec.setdefault(key, setting) != setting:
+                raise ValueError(f"{value.type_key}: conflicting {key}, requires {setting}")
+
+    def product(a, b, kind, bias=None):
+        hard.append(f"{kind}: contraction axes must match; batch axes broadcast only for matmul")
         if not isinstance(a, Shape) or not isinstance(b, Shape) or not a or not b:
             raise ValueError("matrix operands require tensors")
         if kind in ("mm", "bmm"):
@@ -282,7 +320,10 @@ def infer(source, entry, constraints, *, scale=1, adjust=None, limit=CAP):
         if len(b) > 1 and root(b[-1]) < 0 and root(b[-1]) not in map(root, a):
             dimensions[root(b[-1])] = 24 * scale
         batch = broadcast(Shape(a[:-2]), Shape(b[:-2]))
-        return Shape(batch + a[-2:-1] + (b[-1:] if len(b) > 1 else ()))
+        axes = batch + a[-2:-1] + (b[-1:] if len(b) > 1 else ())
+        if isinstance(bias, Shape):
+            axes = broadcast(Shape(axes), bias)
+        return Shape(axes, same_type(kind, a.type_key, b.type_key, bias.type_key if isinstance(bias, Shape) else None))
 
     def layout(node, kind, x, rest, option):
         if not isinstance(x, Shape):
@@ -297,12 +338,15 @@ def infer(source, entry, constraints, *, scale=1, adjust=None, limit=CAP):
             if any(not -rank <= k < rank for k in axes):
                 raise ValueError("reduction dimension out of range")
             reduce = {k % rank for k in axes}
-            return Shape(1 if i in reduce else d for i, d in enumerate(x) if keep or i not in reduce)
+            return x.layout(1 if i in reduce else d for i, d in enumerate(x) if keep or i not in reduce)
         if kind in ("transpose", "t"):
             i, j = option("dim0", 0, 0), option("dim1", 1, 1)
             dims[i], dims[j] = dims[j], dims[i]
         elif kind == "permute":
-            dims = [x[i] for i in (rest[0] if isinstance(rest[0], tuple) else rest)]
+            order = rest[0] if isinstance(rest[0], tuple) else rest
+            if len(order) != rank or {i % rank for i in order} != set(range(rank)):
+                raise ValueError("permute must use every axis exactly once")
+            dims = [x[i] for i in order]
         elif kind == "unsqueeze":
             dims.insert(option("dim", 0) % (rank + 1), 1)
         elif kind == "squeeze":
@@ -323,21 +367,29 @@ def infer(source, entry, constraints, *, scale=1, adjust=None, limit=CAP):
                 if step <= 0 or n > 256 * step:
                     raise ValueError("unsupported split count")
                 parts = [min(step, n - i) for i in range(0, n, step)]
-            return tuple(Shape((*x[:axis], i, *x[axis + 1 :])) for i in parts)
+            return tuple(x.layout((*x[:axis], i, *x[axis + 1 :])) for i in parts)
         elif kind in ("reshape", "view"):
             target = list(rest[0]) if isinstance(rest[0], tuple) else rest
             unit = math.prod(d for d in target if d != -1)
             total = math.prod(map(size, x))
-            if unit <= 0 or target.count(-1) > 1:
+            if any(d <= 0 and d != -1 for d in target) or target.count(-1) > 1:
                 raise ValueError("invalid reshape")
             if -1 not in target and unit != total:
                 if all(root(d) < 0 for d in x) and len(target) == rank:
                     for a, b in zip(x, target):
                         equal(a, b)
                 else:
-                    raise ValueError(f"reshape requires {unit} elements, got {total}")
+                    for d in reversed(x):
+                        other = total // size(d) if size(d) else 0
+                        if root(d) < 0 and other and unit % other == 0:
+                            equal(d, unit // other)
+                            break
+                    else:
+                        raise ValueError(
+                            f"reshape requires {unit} elements, got {total}; supply a compatible input shape"
+                        )
             if -1 in target:
-                if total % unit and root(x[-1]) < 0:
+                if total and total % unit and root(x[-1]) < 0:
                     stride = unit // math.gcd(unit, total // size(x[-1]))
                     dimensions[root(x[-1])] = math.ceil(size(x[-1]) / stride) * stride
                     total = math.prod(map(size, x))
@@ -347,7 +399,7 @@ def infer(source, entry, constraints, *, scale=1, adjust=None, limit=CAP):
             dims = target
         else:
             raise ValueError(f"unsupported operation {kind}")
-        return Shape(dims)
+        return x.layout(dims)
 
     def apply(node, kind, args, kw):
         if not args:
@@ -366,26 +418,28 @@ def infer(source, entry, constraints, *, scale=1, adjust=None, limit=CAP):
             if kind == "linear":
                 if len(w) != 2:
                     raise ValueError("linear weight must be a matrix")
-                out = product(x, Shape(reversed(w)), kind)
-                bias = option("bias", 1)
-                return broadcast(out, bias)
+                return product(x, w.layout(reversed(w)), kind, option("bias", 1))
             return product(x, w, kind)
         if kind in ("where", "masked_fill"):
             condition = x if kind == "where" else option("mask", 0)
             mark(condition, dtype="bool")
-            return broadcast(broadcast(condition, rest[0]), rest[1]) if kind == "where" else broadcast(x, condition)
+            return (
+                broadcast(broadcast(condition, rest[0]), rest[1])
+                if kind == "where"
+                else x.layout(broadcast(x, condition))
+            )
         if kind in ("gather", "index_select"):
             axis = option("dim", 0)
             index = option("index", 1)
             mark(index, dtype="int64", distribution="index", high=x[axis])
             if kind == "index_select":
-                return Shape((*x[: axis % len(x)], *index, *x[axis % len(x) + 1 :]))
+                return x.layout((*x[: axis % len(x)], *index, *x[axis % len(x) + 1 :]))
             if len(index) != len(x):
                 raise ValueError("gather rank mismatch")
             for j, axis_size in enumerate(index):
                 if j != axis % len(x) and (axis_size < 0 or size(axis_size) > size(x[j])):
                     equal(axis_size, x[j])
-            return index
+            return x.layout(index)
         if kind in ("cat", "stack"):
             axis = option("dim", 0, 0) % (len(x[0]) + (kind == "stack"))
             dims = list(x[0])
@@ -401,7 +455,17 @@ def infer(source, entry, constraints, *, scale=1, adjust=None, limit=CAP):
         if kind in UNARY:
             if kind in ("sqrt", "rsqrt", "log", "log1p"):
                 mark(x, distribution="positive")
-            return Shape(x)
+            if kind in CASTS:
+                return Shape(x, "@" + CASTS[kind])
+            if kind in ("to", "type_as"):
+                target = option("dtype", 0, "device")
+                if isinstance(target, Shape):
+                    return Shape(x, target.type_key)
+                if target in DTYPES or target in CASTS:
+                    return Shape(x, "@" + CASTS.get(target, target))
+                if target != "device":
+                    raise ValueError("unsupported dtype conversion")
+            return x.layout(x)
         if kind in ("add", "sub", "mul", "div", "maximum", "minimum"):
             if kind == "div":
                 mark(rest[0], distribution="nonzero")
@@ -416,7 +480,11 @@ def infer(source, entry, constraints, *, scale=1, adjust=None, limit=CAP):
 
         def expr(node):
             result = evaluate(node)
-            if isinstance(result, Shape) and not isinstance(node, ast.Name):
+            if (
+                isinstance(result, Shape)
+                and not isinstance(node, ast.Name)
+                and not (isinstance(node, ast.Attribute) and node.attr == "dtype")
+            ):
                 intermediates.append(result)
             if isinstance(node, ast.BinOp) and isinstance(node.op, ast.MatMult):
                 hard.append(f"L{node.lineno} contraction + batch broadcast: {ast.unparse(node)}")
@@ -441,10 +509,12 @@ def infer(source, entry, constraints, *, scale=1, adjust=None, limit=CAP):
                     return node.attr
                 x = expr(node.value)
                 if node.attr == "T":
-                    return Shape(reversed(x))
+                    return x.layout(reversed(x))
                 if node.attr == "shape":
                     return tuple(size(i) for i in x)
-                if node.attr in ("dtype", "device"):
+                if node.attr == "dtype":
+                    return x
+                if node.attr == "device":
                     return node.attr
             if isinstance(node, ast.Subscript):
                 x = expr(node.value)
@@ -474,7 +544,7 @@ def infer(source, entry, constraints, *, scale=1, adjust=None, limit=CAP):
                             if not -size(dims[at]) <= key < size(dims[at]):
                                 raise ValueError("index outside dimension")
                             dims.pop(at)
-                return Shape(dims)
+                return x.layout(dims)
             if isinstance(node, (ast.BinOp, ast.Compare)):
                 a = expr(node.left)
                 b = expr(node.right if isinstance(node, ast.BinOp) else node.comparators[0])
@@ -498,6 +568,11 @@ def infer(source, entry, constraints, *, scale=1, adjust=None, limit=CAP):
             kind, operands = operation(node, aliases, imported)
             args = [expr(x) for x in operands]
             kw = {k.arg: expr(k.value) for k in node.keywords}
+            if kind == "linear" and kind not in defs:
+                if not args:
+                    args.append(kw.pop("input"))
+                if len(args) == 1:
+                    args.append(kw.pop("weight"))
             if kind in defs:
                 _, helper = parse_entry(source, kind)
                 keys = [a.arg for a in helper.args.posonlyargs + helper.args.args]
@@ -553,7 +628,9 @@ def infer(source, entry, constraints, *, scale=1, adjust=None, limit=CAP):
     peak = sum(math.prod(map(size, s)) for s in intermediates)
     memory = 16 * sum(math.prod(a["shape"]) for a in args if "shape" in a) + 24 * peak
     if memory > limit:
-        raise MemoryError(f"estimated {memory} bytes exceeds GPU budget {limit}")
+        raise MemoryError(
+            f"L{fn.lineno} {entry}: estimated {memory} bytes exceeds GPU budget {limit}; supply smaller input shapes"
+        )
     return {
         "args": args,
         "parameters": list(inputs),
@@ -562,6 +639,66 @@ def infer(source, entry, constraints, *, scale=1, adjust=None, limit=CAP):
         "assumptions": assumptions,
         "estimated_bytes": memory,
     }
+
+
+def check_concrete(source, entry, names, args, limit):
+    """Replay shape algebra with fixed dimensions, including slices evaluated before later unifications."""
+    fixed = {
+        name: {k: arg[k] for k in ("scalar", "shape", "dtype") if k in arg}
+        for name, arg in zip(names, args, strict=True)
+    }
+    return analyze(source, entry, fixed, limit=limit)["unresolved"]
+
+
+def infer(source, entry, constraints, *, scale=1, adjust=None, limit=CAP):
+    """Resolve slice-dependent reshape constraints locally at each scale, without GPU trials."""
+    adjustments = dict(adjust or {})
+
+    def solve(overrides):
+        result = analyze(source, entry, constraints, scale=scale, adjust=overrides, limit=limit)
+        if not result["unresolved"]:
+            result["unresolved"] = check_concrete(source, entry, result["parameters"], result["args"], limit)
+        return result
+
+    result = solve(adjustments)
+
+    # A slice turns a symbolic axis into a concrete length. Re-evaluate the
+    # original expression rather than guessing the inverse of slice/permute.
+    def alternatives(multiple):
+        axes = [
+            (name, i, arg["shape"][i])
+            for name, arg in zip(result["parameters"], result["args"], strict=True)
+            if "shape" in arg and "shape" not in constraints.get(name, {})
+            for i in reversed(range(len(arg["shape"])))
+        ]
+        if not axes:
+            return
+        for delta in range(1, multiple + 1):
+            for name, axis, width in axes:
+                yield (name, axis), width + delta
+                if width > delta:
+                    yield (name, axis), width - delta
+                # Large divisors may be further than the local search radius.
+                if width < multiple:
+                    yield (name, axis), multiple + delta
+
+    while result["unresolved"]:
+        issue = result["unresolved"][0]
+        for key, width in islice(alternatives(issue["multiple"]), 128):
+            try:
+                trial = solve({**adjustments, key: width})
+            except (ValueError, MemoryError):
+                continue  # This size violates a different hard constraint or the byte limit.
+            if issue not in trial["unresolved"] and len(trial["unresolved"]) < len(result["unresolved"]):
+                result = trial
+                adjustments[key] = width
+                break
+        else:
+            raise ValueError(
+                f"L{issue['line']} {issue['expression']}: reshape requires a positive multiple of "
+                f"{issue['multiple']} elements; supply a compatible shape for {result['parameters']}"
+            )
+    return result
 
 
 def preview_inputs(source, entry, constraints):

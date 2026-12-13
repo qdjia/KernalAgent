@@ -8,7 +8,7 @@ from collections import defaultdict
 from pathlib import Path
 from statistics import median
 
-from .activity import capture_trace
+from .activity import capture_trace, export_trace
 from .experiment import load_object, save_result
 from .pair import execution_lock
 from .source_search import FASTER, SLOWER
@@ -149,7 +149,8 @@ def profile_timing(bundle, output, *, candidate=None, diagnostic_sides=2, profil
                                 last = fn(*inputs)
                             stream.synchronize()
                             del last
-                capture.export_chrome_trace(str(output / name))
+                # PyTorch's .gz exporter internally creates another narrow-path temporary file.
+                (output / name).write_bytes(gzip.compress(export_trace(capture)))
                 wall = sides[0]["wall_us_per_block"]
                 scene[role] = {"trace": name, "limitation": failure, "untraced_wall_block_us": wall, "wall_median_us_per_call": median(wall) / repeats,
                                "diagnostic_sides": sides, "gpu_before": before, "gpu_after": after,

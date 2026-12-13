@@ -6,9 +6,11 @@ import inspect
 import json
 import math
 import shutil
+import struct
 import subprocess
 import sys
 from contextlib import contextmanager, nullcontext
+from ctypes import c_float
 from pathlib import Path
 from statistics import median
 from time import perf_counter
@@ -31,6 +33,8 @@ PORTFOLIO = REPO / "portfolio"
 PHASES = ("prefill", "decode")
 LAYER = 6
 STAGE_SETTINGS = {"warmup": 3, "samples": 9, "block_size": 1, "rounds": 3}
+FP16_MAX = (2 - 2**-10) * 2**15
+LOGIT_TOLERANCE = {"rtol": 0.001, "atol": 0.02}
 PILOT_SETTINGS = {"pairs": 2, "attempts": 2, "local_samples": 9}
 HELD_OUT_PROMPT = "A river gauge reports water level every hour. Explain how to flag missing readings and compare two days."
 POST_STUDY_PROMPT = "A library records daily loans and returns. Explain how to check the totals, identify gaps, and summarize one week."
@@ -85,6 +89,51 @@ class ForwardSteps:
                                    max_new_tokens=count, min_new_tokens=count, use_cache=True)[0, -count:].tolist()
 
 
+def workload_spec(plan, role):
+    primary = plan["primary"]
+    length = len(primary["ids"])
+    if role == "single_token":
+        return primary["prompt"], 1, 0
+    if role == "primary":
+        return primary["prompt"], length, primary["mask"].count(0)
+    if role == "out_of_domain":
+        return primary["prompt"], plan["out_of_domain_length"], 8
+    return (plan["held_out_prompt"] if role == "held_out" else POST_STUDY_PROMPT), length, 8
+
+
+def validation_inputs(tokenizer, plan, role):
+    prompt, length, padding = workload_spec(plan, role)
+    if role == "single_token":
+        return plan["primary"]["ids"][-1:], [1]
+    return generation_inputs(tokenizer, length, padding, prompt)
+
+
+def input_identity(plan, role, ids, mask, consumed):
+    prompt, length, padding = workload_spec(plan, role)
+    return fingerprint({"role": role, "model": plan["model"], "revision": plan["revision"],
+                        "assets_sha256": plan["assets_sha256"], "prompt": prompt,
+                        "strategy": "primary_last" if role == "single_token" else "repeat_prompt_bos_left_pad_v1",
+                        "length": length, "left_padding": padding, "ids": ids, "mask": mask, "decode_tokens": consumed})
+
+
+def freeze_inputs(model, tokenizer, plan):
+    # Only commitments leave the survey. The independent postcheck remains undisclosed until validation.
+    primary = plan["primary"]
+    commitments = {"primary": input_identity(plan, "primary", primary["ids"], primary["mask"], [primary["fixed_token"]])}
+    independent = {tuple(primary["ids"][primary["mask"].count(0):])}
+    for role in ("held_out", "out_of_domain", "single_token", "postcheck"):
+        ids, mask = validation_inputs(tokenizer, plan, role)
+        if role in ("held_out", "postcheck"):
+            effective = tuple(ids[mask.count(0):])
+            if effective in independent:
+                raise ValueError(f"{role}: duplicate effective input")
+            independent.add(effective)
+        steps = ForwardSteps(model, ids, mask, None)
+        consumed = steps.greedy(plan["validation_steps"] if role == "single_token" else 1)
+        commitments[role] = input_identity(plan, role, ids, mask, consumed)
+    return commitments
+
+
 def profile_stages(steps, target, owner, name, *, layer=None):
     import torch
 
@@ -131,7 +180,7 @@ def survey(model_dir, output):
         for name, archive, backend in (("rmsnorm", "source-rmsnorm", "sdpa"), ("eager_attention", "source-eager-attention", "eager")):
             path = PORTFOLIO / archive / "evidence.zip"
             with archived_operator(path) as (folder, summary, trial, workload):
-                model, _, assets, version, init_ms = load_model(model_dir, backend)
+                model, tokenizer, assets, version, init_ms = load_model(model_dir, backend)
                 token = workload["generated_token_ids"][0]
                 steps = ForwardSteps(model, workload["input_ids"], workload["attention_mask"], token)
                 norm = model.model.layers[LAYER].input_layernorm
@@ -156,6 +205,8 @@ def survey(model_dir, output):
                              "archived_local_speedup": local["speedup"], "event_target_share_estimate": fraction,
                              "amdahl_latency_reduction_estimate": fraction * (1 - 1 / local["speedup"])}
                     rows[name]["stages"][phase] = stage
+                if name == "rmsnorm":
+                    rows[name]["input_commitments"] = freeze_inputs(model, tokenizer, validation_plan(rows[name]))
                 del steps, norm, model
     save_result(output, rows)
     return rows
@@ -192,6 +243,13 @@ def guarded_model(model, norm, candidate, plan, counters=None, lengths=None):
         yield
 
 
+def validation_plan(selected):
+    return {"model": MODEL, "revision": REVISION, "assets_sha256": selected["assets_sha256"],
+            "primary": {key: selected[key] for key in ("ids", "mask", "fixed_token", "prompt")},
+            "held_out_prompt": HELD_OUT_PROMPT, "out_of_domain_length": 128, "greedy_new_tokens": 2,
+            "validation_version": 3, "validation_steps": 4}
+
+
 def freeze_transfer(survey_path, output, *, decode_only=False, calibrate=False):
     origin_path = PORTFOLIO / "source-rmsnorm/evidence.zip"
     scan = load_object(survey_path)
@@ -199,16 +257,17 @@ def freeze_transfer(survey_path, output, *, decode_only=False, calibrate=False):
         selected = scan["rmsnorm"]
         if selected["origin_sha256"] != sha256(origin_path):
             raise ValueError("RMSNorm survey and frozen operator differ")
-        plan = {"model": MODEL, "revision": REVISION, "layer": LAYER, "backend": "sdpa", "dtype": "float16",
-                "assets_sha256": selected["assets_sha256"], "runtime": selected["runtime"], "transformers": selected["transformers"],
+        if "input_commitments" not in selected:
+            raise ValueError("run a new model_transfer survey to freeze validation inputs")
+        plan = {**validation_plan(selected), "input_commitments": selected["input_commitments"],
+                "layer": LAYER, "backend": "sdpa", "dtype": "float16",
+                "runtime": selected["runtime"], "transformers": selected["transformers"],
                 "target": "model.layers.6.input_layernorm", "origin_sha256": selected["origin_sha256"],
                 "candidate_sha256": trial["candidate_sha256"], "source_sha256": summary["source_sha256"],
                 "official_forward_sha256": workload["upstream_forward_sha256"], "entry": summary["entry"],
-                "primary": {key: selected[key] for key in ("ids", "mask", "fixed_token", "prompt")},
-                "held_out_prompt": HELD_OUT_PROMPT, "out_of_domain_length": 128, "greedy_new_tokens": 2,
                 "domains": [{key: case["args"][0][key] for key in ("shape", "stride", "dtype")} for case in summary["inputs"]["scenarios"]],
                 "local_settings": {key: summary["inputs"][key] for key in ("warmup", "samples", "block_size", "rounds", "rtol", "atol")},
-                "stage_settings": STAGE_SETTINGS, "logit_tolerance": {"rtol": 0.001, "atol": 0.02},
+                "stage_settings": STAGE_SETTINGS, "logit_tolerance": LOGIT_TOLERANCE,
                 "selection": "SDPA remains enabled in both arms; RMSNorm has a single module boundary, verified local repeats, and comparable projected benefit to eager attention.",
                 "resource_hypothesis": "The PyTorch RMSNorm primitive replaces the variance/normalization chain while keeping cast and weight multiply. Count ATen dispatches, observable distinct output storage and CUDA kernels on the actual local inputs.",
                 "baselines": {"baseline": "Official pinned LlamaRMSNorm.forward in the same model",
@@ -225,7 +284,7 @@ def freeze_transfer(survey_path, output, *, decode_only=False, calibrate=False):
                 raise ValueError("preflight currently requires --decode-only")
             plan["pilot"] = PILOT_SETTINGS
             plan["stop"] = "Check Decode baseline before formal pairs. Recalibrate once on drift. Stop on repeated drift or insufficient resolution."
-        plan.update(validation_version=2, validation_steps=4, calibrate=calibrate)
+        plan["calibrate"] = calibrate
         plan["target_phases"] = ["decode"] if decode_only else list(PHASES)
         if decode_only:
             plan["domains"] = [plan["domains"][1]]
@@ -261,26 +320,74 @@ def logit_check(left, right, tolerance):
     excess = error - (tolerance["atol"] + tolerance["rtol"] * expected.abs())
     finite = torch.isfinite(excess)
     count = int((~finite).sum().item())
-    worst = None if count else excess.max().item()
+    maximum = worst = None
+    witnesses = []
+    if not count:
+        peaks, indices = torch.stack((error.flatten(), excess.flatten())).max(dim=1)
+        maximum, worst = peaks.tolist()
+        values = torch.stack((expected.flatten()[indices], actual.flatten()[indices]), dim=1).tolist()
+        witnesses = [[index, *pair] for index, pair in zip(indices.tolist(), values, strict=True)]
     return {"passed": not count and worst <= 0 and left.shape == right.shape and left.dtype == right.dtype,
-            "max_abs_error": None if count else error.max().item(), "max_excess": worst,
-            "nonfinite_count": count, "tolerance": tolerance,
+            "max_abs_error": maximum, "max_excess": worst,
+            "nonfinite_count": count, "tolerance": tolerance, "extrema": witnesses,
             "baseline_dtype": str(left.dtype), "candidate_dtype": str(right.dtype),
             "baseline_shape": list(left.shape), "candidate_shape": list(right.shape),
             "baseline_token": int(left.argmax(-1).item()), "candidate_token": int(right.argmax(-1).item())}
 
 
-def phase_labels(count):
+def verify_errors(row, tolerance, version, phase):
+    # Mirror the separate FP32 multiply, add and subtract in logit_check, without importing torch.
+    rtol, atol = c_float(tolerance["rtol"]).value, c_float(tolerance["atol"]).value
+
+    def allowed(reference):
+        return c_float(atol + c_float(rtol * abs(reference)).value).value
+
+    maximum = row["max_abs_error"]
+    if (row["passed"] is not True or type(maximum) not in (int, float)
+            or not 0 <= maximum <= min(2 * FP16_MAX, allowed(FP16_MAX))):
+        raise ValueError(f"{phase}: numerical verification failed")
+    if version == 1:
+        return
+    excess = row["max_excess"]
+    lower = c_float(maximum - allowed(FP16_MAX)).value
+    upper = c_float(maximum - atol).value
+    if (row["tolerance"] != tolerance or type(row["nonfinite_count"]) is not int or row["nonfinite_count"] != 0
+            or type(excess) not in (int, float) or not lower <= excess <= min(0, upper)):
+        raise ValueError(f"{phase}: inconsistent numerical tolerance or error bounds")
+    if version == 2:
+        return
+
+    # The two extrema can occur at different logits. Each witness also bounds the other statistic.
+    witnesses = row["extrema"]
+    if not isinstance(witnesses, list) or len(witnesses) != 2:
+        raise ValueError(f"{phase}: missing numerical witnesses")
+    for i, witness in enumerate(witnesses):
+        if not isinstance(witness, list) or len(witness) != 3:
+            raise ValueError(f"{phase}: invalid numerical witness")
+        index, left, right = witness
+        if (type(index) is not int or not 0 <= index < math.prod(row["baseline_shape"])
+                or any(type(x) not in (float, int) or not -FP16_MAX <= x <= FP16_MAX
+                       or struct.unpack("e", struct.pack("e", x))[0] != x for x in (left, right))):
+            raise ValueError(f"{phase}: invalid FP16 witness")
+        error = c_float(abs(left - right)).value
+        margin = c_float(error - allowed(left)).value
+        if (error > maximum or margin > excess or (error, margin)[i] != (maximum, excess)[i]
+                or (index == witnesses[0][0] and witness != witnesses[0])):
+            raise ValueError(f"{phase}: numerical witness contradicts extrema")
+
+
+def phase_labels(plan, role):
+    count = plan["validation_steps"] if role == "single_token" else 1
     return [*PHASES, *(f"decode_{i}" for i in range(2, count + 1))]
 
 
-def compare_workload(steps, norm, candidate, plan, *, greedy=False, count=1):
+def compare_workload(steps, norm, candidate, plan, *, role="primary", greedy=False):
     import torch
 
     observed, lengths, tokens = [], [], []
     counters = {"candidate": 0, "fallback": 0}
     dispatch = {}
-    labels = phase_labels(count)
+    labels = phase_labels(plan, role)
 
     def sequence(reference):
         outputs = {}
@@ -312,23 +419,49 @@ def compare_workload(steps, norm, candidate, plan, *, greedy=False, count=1):
     report = {"fixed_logits": checks, "fixed_calls": counters.copy(), "consumed_decode_token": consumed[0],
               "consumed_tokens": consumed, "cache_lengths": lengths, "dispatch_by_phase": dispatch,
               "guards": {phase: describe(arg) for phase, arg in zip(labels, observed, strict=True)}}
+    ids, mask = steps.ids[0].tolist(), steps.mask[0].tolist()
+    if role != "primary":
+        report.update(ids=ids, mask=mask)
+        if role != "single_token":
+            report["prompt"] = workload_spec(plan, role)[0]
+    if plan.get("validation_version") == 3:
+        report["input_sha256"] = input_identity(plan, role, ids, mask, consumed)
     if greedy:
         counters.update(candidate=0, fallback=0)
-        baseline_tokens = steps.greedy(count + 1)
+        baseline_tokens = steps.greedy(len(labels))
         with guarded_model(steps.model, norm, candidate, plan, counters):
-            proposed_tokens = steps.greedy(count + 1)
+            proposed_tokens = steps.greedy(len(labels))
         report["greedy"] = {"baseline_tokens": baseline_tokens, "candidate_tokens": proposed_tokens, "calls": counters}
     report["passed"] = all(row["passed"] and row["baseline_token"] == row["candidate_token"] for row in checks.values())
-    verify_workload(plan, report, steps.ids.shape[1], greedy=greedy, count=count, primary=steps.token is not None)
+    verify_workload(plan, report, role, greedy=greedy)
     return report, tuple((x, norm.weight, norm.variance_epsilon) for x in observed)
 
 
-def verify_workload(plan, report, length, *, greedy, count=1, primary=False):
-    labels = phase_labels(count)
+def verify_workload(plan, report, role, *, greedy):
+    primary = role == "primary"
+    prompt, length, padding = workload_spec(plan, role)
+    labels = phase_labels(plan, role)
     predictions = []
     hits = 0
-    modern = plan.get("validation_version") == 2
+    version = plan.get("validation_version", 1)
     try:
+        inputs = plan["primary"] if primary else report
+        ids, mask = inputs["ids"], inputs["mask"]
+        if (len(ids) != length or mask != [0] * padding + [1] * (length - padding)
+                or any(type(token) is not int or not 0 <= token < 49152 for token in ids)
+                or any(type(bit) is not int for bit in mask)
+                or ids[:padding] != plan["primary"]["ids"][:padding]):
+            raise ValueError(f"{role}: invalid input tokens or padding")
+        if role == "single_token":
+            if ids != plan["primary"]["ids"][-1:]:
+                raise ValueError("single-token input differs")
+        elif inputs["prompt"] != prompt:
+            raise ValueError(f"{role}: prompt differs")
+        if version == 3:
+            digest = input_identity(plan, role, ids, mask, report["consumed_tokens"])
+            if digest != plan["input_commitments"][role] or report["input_sha256"] != digest:
+                raise ValueError(f"{role}: frozen input identity differs")
+
         if any(set(report[key]) != set(labels) for key in ("fixed_logits", "dispatch_by_phase", "guards")):
             raise ValueError("incomplete phase evidence")
         for index, phase in enumerate(labels):
@@ -344,22 +477,17 @@ def verify_workload(plan, report, length, *, greedy, count=1, primary=False):
             if (row["baseline_shape"] != row["candidate_shape"] or row["baseline_shape"] != [1, 1, 49152]
                     or row["baseline_dtype"] != row["candidate_dtype"] or row["baseline_dtype"] != "torch." + plan["dtype"]):
                 raise ValueError(f"{phase}: output shape or dtype mismatch")
-            if (row["passed"] is not True or type(row["max_abs_error"]) not in (int, float)
-                    or not math.isfinite(row["max_abs_error"]) or row["max_abs_error"] < 0):
-                raise ValueError(f"{phase}: numerical verification failed")
-            if modern and (row["tolerance"] != plan["logit_tolerance"] or row["nonfinite_count"] != 0 or
-                           type(row["max_excess"]) not in (int, float) or not math.isfinite(row["max_excess"]) or
-                           row["max_excess"] > 0):
-                raise ValueError(f"{phase}: numerical tolerance exceeded")
-            if row["candidate_token"] != row["baseline_token"] or not 0 <= row["baseline_token"] < 49152:
+            verify_errors(row, plan["logit_tolerance"], version, phase)
+            if (type(row["baseline_token"]) is not int or type(row["candidate_token"]) is not int
+                    or row["candidate_token"] != row["baseline_token"] or not 0 <= row["baseline_token"] < 49152):
                 raise ValueError(f"{phase}: argmax token mismatch")
             predictions.append(row["baseline_token"])
         totals = {"candidate": hits, "fallback": len(labels) - hits}
         if report["fixed_calls"] != totals:
             raise ValueError("fixed dispatch count mismatch")
         if (report["consumed_decode_token"] != predictions[0] or (primary and predictions[0] != plan["primary"]["fixed_token"])
-                or modern and (report["consumed_tokens"] != predictions[:-1] or
-                               report["cache_lengths"] != [0, *range(length, length + count)])):
+                or version >= 2 and (report["consumed_tokens"] != predictions[:-1] or
+                               report["cache_lengths"] != [0, *range(length, length + len(labels) - 1)])):
             raise ValueError("decode input token or cache mismatch")
         if greedy:
             generated = report["greedy"]
@@ -368,6 +496,7 @@ def verify_workload(plan, report, length, *, greedy, count=1, primary=False):
                 raise ValueError("greedy output or dispatch mismatch")
         if report["passed"] is not True:
             raise ValueError("inconsistent model verdict")
+        return tuple(ids[padding:])
     except KeyError as error:
         raise ValueError(f"incomplete model evidence: {error}") from error
 
@@ -384,15 +513,13 @@ def diagnose(model_dir, root):
         steps = ForwardSteps(model, primary["ids"], primary["mask"], primary["fixed_token"])
         primary_report, local = compare_workload(steps, norm, candidate, plan, greedy=True)
         tests = {"primary": primary_report}
-        for label, length, prompt in (("held_out", len(primary["ids"]), plan["held_out_prompt"]),
-                                       ("out_of_domain", plan["out_of_domain_length"], primary["prompt"])):
-            ids, mask = generation_inputs(tokenizer, length, 8, prompt)
-            tests[label], _ = compare_workload(ForwardSteps(model, ids, mask, None), norm, candidate, plan, greedy=True)
-            tests[label].update(ids=ids, mask=mask, prompt=prompt)
-        if plan.get("validation_version") == 2:
-            single = ForwardSteps(model, primary["ids"][-1:], [1], None)
-            tests["single_token"], _ = compare_workload(single, norm, candidate, plan, greedy=True, count=plan["validation_steps"])
-            tests["single_token"].update(ids=primary["ids"][-1:], mask=[1])
+        roles = ["held_out", "out_of_domain"]
+        if "validation_version" in plan:
+            roles.append("single_token")
+        for role in roles:
+            ids, mask = validation_inputs(tokenizer, plan, role)
+            tests[role], _ = compare_workload(ForwardSteps(model, ids, mask, None), norm, candidate, plan,
+                                              role=role, greedy=True)
         paths = {"baseline": folder / "original.py", "candidate": folder / trial["folder"] / "candidate.py"}
         profiles = {phase: {} for phase in PHASES}
         trace_started = perf_counter()
@@ -414,10 +541,10 @@ def post_study_check(model_dir, root, plan):
     with execution_lock(Path.home() / ".kernalagent/gpu-benchmark.lock"), (
             archived_operator(root / "origin.zip")) as (folder, _, trial, _), torch.no_grad():
         norm, candidate, model, tokenizer, init_ms = bind_model(model_dir, plan, folder, trial)
-        ids, mask = generation_inputs(tokenizer, len(plan["primary"]["ids"]), 8, POST_STUDY_PROMPT)
-        report, _ = compare_workload(ForwardSteps(model, ids, mask, None), norm, candidate, plan, greedy=True)
-    save_result(root / "postcheck.json", {"plan_sha256": fingerprint(plan), "prompt": POST_STUDY_PROMPT, "ids": ids,
-                "mask": mask, "initialization_ms": init_ms, **report})
+        ids, mask = validation_inputs(tokenizer, plan, "postcheck")
+        report, _ = compare_workload(ForwardSteps(model, ids, mask, None), norm, candidate, plan,
+                                     role="postcheck", greedy=True)
+    save_result(root / "postcheck.json", {"plan_sha256": fingerprint(plan), "initialization_ms": init_ms, **report})
 
 
 def preflight(directory, plan, context, sample=None):
@@ -569,7 +696,9 @@ def summarize_transfer(root):
                 or any(survey_row[key] != value for key, value in plan["primary"].items())):
             raise ValueError("model study candidate fingerprint differs")
     diagnosis = load_object(root / "diagnosis.json")
-    verify_diagnosis(plan, diagnosis)
+    independent = verify_diagnosis(plan, diagnosis)
+    if plan.get("validation_version") == 3 and plan["input_commitments"] != survey_row.get("input_commitments"):
+        raise ValueError("input commitments differ from survey")
     if len(plan["run_ids"]) < 3 or len(set(plan["run_ids"])) != len(plan["run_ids"]):
         raise ValueError("model validation requires at least three independent run IDs")
     labels = [f"{scope}_{phase}" for phase in PHASES for scope in ("local", "model")]
@@ -584,7 +713,7 @@ def summarize_transfer(root):
         context = fingerprint(conditions)
         if run["conditions"] != conditions or read_checkpoint(directory / "plan.json", context) != conditions:
             raise ValueError("model worker conditions differ")
-        verify_workload(plan, run["model_correctness"], len(plan["primary"]["ids"]), greedy=False, primary=True)
+        verify_workload(plan, run["model_correctness"], "primary", greedy=False)
         for phase in PHASES:
             for role in ("official_adapter", "local_candidate"):
                 check = run["local_correctness"][phase][role]
@@ -627,10 +756,10 @@ def summarize_transfer(root):
                                         stable_verdict([row["verdict"] for row in records])), "runs": records}
                     for label, records in rows.items()}
     final_check = load_object(root / "postcheck.json")
-    verify_workload(plan, final_check, len(plan["primary"]["ids"]), greedy=True)
-    if (final_check["plan_sha256"] != fingerprint(plan) or final_check["prompt"] != POST_STUDY_PROMPT
-            or len(final_check["ids"]) != len(plan["primary"]["ids"]) or final_check["mask"] != plan["primary"]["mask"]):
-        raise ValueError("post-study held-out result differs from the sealed plan or domain")
+    if final_check["plan_sha256"] != fingerprint(plan):
+        raise ValueError("post-study held-out result differs from the sealed plan")
+    if verify_workload(plan, final_check, "postcheck", greedy=True) in independent:
+        raise ValueError("postcheck: duplicate effective input")
     accepted = (not stopped and
                 (not modern or all(row["quality"]["status"] == "stable" for phase in PHASES
                                    for row in rows[f"model_{phase}"])) and
@@ -647,23 +776,19 @@ def summarize_transfer(root):
 def verify_diagnosis(plan, diagnosis):
     if diagnosis["plan_sha256"] != fingerprint(plan) or not all(row.get("passed") is True for row in diagnosis["validation"].values()):
         raise ValueError("model diagnostics failed frozen acceptance; see diagnosis.json")
-    length = len(plan["primary"]["ids"])
-    cases = {"primary": length, "held_out": length, "out_of_domain": plan["out_of_domain_length"]}
-    if plan.get("validation_version") == 2:
-        cases["single_token"] = 1
-    if set(diagnosis["validation"]) != set(cases):
+    version = plan.get("validation_version", 1)
+    if (type(version) is not int or version not in (1, 2, 3) or plan["dtype"] != "float16"
+            or plan["logit_tolerance"] != LOGIT_TOLERANCE):
+        raise ValueError("unsupported model validation protocol or tolerance")
+    cases = {"primary", "held_out", "out_of_domain"}
+    if version >= 2:
+        cases.add("single_token")
+    if set(diagnosis["validation"]) != cases:
         raise ValueError("incomplete model diagnostics")
-    for name, size in cases.items():
-        row = diagnosis["validation"][name]
-        workload = plan["primary"] if name == "primary" else row
-        if name == "held_out" and row["prompt"] != plan["held_out_prompt"]:
-            raise ValueError("held-out prompt differs")
-        if name == "single_token" and (row["ids"] != plan["primary"]["ids"][-1:] or row["mask"] != [1]):
-            raise ValueError("single-token input differs")
-        if len(workload["ids"]) != size or len(workload["mask"]) != size:
-            raise ValueError("diagnostic workload size differs")
-        verify_workload(plan, row, size, greedy=True, primary=name == "primary",
-                        count=plan["validation_steps"] if name == "single_token" else 1)
+    inputs = {name: verify_workload(plan, row, name, greedy=True) for name, row in diagnosis["validation"].items()}
+    if inputs["primary"] == inputs["held_out"]:
+        raise ValueError("held_out: duplicate effective input")
+    return {inputs["primary"], inputs["held_out"]}
 
 
 def transfer_manifest(root, plan):
@@ -781,8 +906,10 @@ def main():
     else:
         result = verify_transfer(args.root)
     if args.command == "verify":
-        result = {**result, "numeric_evidence": ("compact_tolerance_margin" if "pilot" in result else
-                                                  "legacy_saved_pass_and_max_abs_error_only")}
+        version = load_object(args.root / "plan.json").get("validation_version", 1)
+        result.update(validation_version=version, input_commitments_verified=version == 3,
+                      numeric_evidence={1: "legacy_saved_pass_and_max_abs_error_only",
+                                        2: "compact_tolerance_margin", 3: "fp16_extrema_witnesses"}[version])
     print(json.dumps(result, ensure_ascii=True, indent=2))
 
 

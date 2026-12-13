@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from kernalagent.activity import attribute
+from kernalagent.activity import attribute, read_trace
 from kernalagent.model_transfer import preflight
 from kernalagent.facts import INCONCLUSIVE
 from kernalagent.quality import measurement_quality, qualify, resolution
@@ -99,15 +99,43 @@ class ActivityTests(unittest.TestCase):
 
         x = torch.ones(1024, device="cuda")
         operation(x)
-        result = profile_entry(operation, Path(__file__), (x,), execution=True)
-        self.assertTrue(all(row["cpu_us"] > 0 and row["calls"] == 3 for row in result["rows"]))
-        if result["limitation"]:
-            self.assertTrue(all(row["cuda_us"] is None for row in result["rows"]))
-        else:
-            self.assertEqual(sum(row["kernel_count"] for row in result["rows"]), result["execution"]["kernel_count"])
-            self.assertGreaterEqual(result["execution"]["kernel_count"], 6)
-            self.assertEqual(sorted(i for row in result["rows"] for i in row["activity_ids"]),
-                             list(range(len(result["activities"]))))
+        with tempfile.TemporaryDirectory() as parent:
+            counts = []
+            for name in ("ascii", "中文", "with spaces", "中文 mixed"):
+                directory = Path(parent) / name
+                directory.mkdir()
+                with self.subTest(name=name), patch.object(tempfile, "tempdir", str(directory)):
+                    self.assertEqual(Path(tempfile.gettempdir()), directory)
+                    result = profile_entry(operation, Path(__file__), (x,), execution=True)
+                    self.assertTrue(result["rows"])
+                    self.assertTrue(all(row["cpu_us"] > 0 and row["calls"] == 3 for row in result["rows"]))
+                    counts.append(result["execution"]["kernel_count"])
+                    if result["limitation"]:
+                        self.assertTrue(all(row["cuda_us"] is None for row in result["rows"]))
+                    else:
+                        self.assertEqual(sum(row["kernel_count"] for row in result["rows"]), counts[-1])
+                        self.assertGreaterEqual(counts[-1], 6)
+                        self.assertEqual(sorted(i for row in result["rows"] for i in row["activity_ids"]),
+                                         list(range(len(result["activities"]))))
+            self.assertEqual(len(set(counts)), 1)
+
+    def test_kineto_export_is_isolated_and_missing_trace_is_explicit(self):
+        paths = []
+
+        def export(path):
+            target = Path(path).resolve()
+            paths.append(target)
+            if len(paths) < 3:
+                target.write_bytes(b'{"traceEvents":[]}')
+
+        trace = Mock()
+        trace.export_chrome_trace.side_effect = export
+        for _ in range(2):
+            self.assertIn("No CUDA", read_trace(trace, set())["limitation"])
+        with self.assertRaisesRegex(RuntimeError, "Kineto did not produce"):
+            read_trace(trace, set())
+        self.assertEqual(len(set(paths)), 3)
+        self.assertTrue(all(not p.parent.exists() for p in paths))
 
 
     def test_cpu_only_capture_on_profiler_startup_failure(self):

@@ -1,9 +1,10 @@
 """Kineto Chrome events. Link device work by launch identity, never by GPU timestamps."""
 import json
+import sys
 from collections import defaultdict
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, gettempdir
 
 
 @contextmanager
@@ -23,11 +24,23 @@ def capture_trace():
         yield trace, failure
 
 
-def read_trace(trace, names):
-    with TemporaryDirectory() as temp:
+def export_trace(trace):
+    # Kineto opens narrow paths on Windows. A relative ASCII name works even in a Unicode cwd.
+    relative = sys.platform == "win32" and not gettempdir().isascii()
+    try:
+        directory = TemporaryDirectory(dir="." if relative else None, prefix="ka-trace-")
+    except OSError as error:
+        raise RuntimeError(f"Cannot create a writable Kineto export directory: {error}") from error
+    with directory as temp:
         path = Path(temp) / "trace.json"
-        trace.export_chrome_trace(str(path))
-        return attribute(json.loads(path.read_bytes())["traceEvents"], names)
+        trace.export_chrome_trace(str(path.relative_to(Path.cwd()) if relative else path))
+        if not path.is_file() or not path.stat().st_size:
+            raise RuntimeError(f"Kineto did not produce a Chrome trace at {path}")
+        return path.read_bytes()
+
+
+def read_trace(trace, names):
+    return attribute(json.loads(export_trace(trace))["traceEvents"], names)
 
 
 def attribute(events, names):

@@ -277,6 +277,8 @@ def propose(source, entry, goal, previous, choices, slot, plan, facts, layouts, 
         prompt += (" Ground any revision or keep_original decision in visible_execution. Add execution_fact_ids with exact IDs "
                    "from those facts. Identify the concrete changed computation, copy, conversion, or memory access. "
                    "An operator spelling change alone does not change eager execution.")
+    if model.get("visible_only"):
+        action["input_scope"] = sorted(layouts)
     action["audit"] = audit_call(journal, turn, "planner", model, prompt, payload, validate, backend=backend)
     action["proposal"], keep = proposal_decision(action["audit"].get("output"))
     if keep:

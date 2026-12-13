@@ -133,10 +133,14 @@ def main() -> int:
     source_commands = optimize.add_subparsers(dest="optimize_command", required=True)
     source_start = source_commands.add_parser("start")
     source_start.add_argument("source", type=Path)
-    source_start.add_argument("--entry", required=True)
-    source_start.add_argument("--inputs", type=Path, required=True)
+    source_start.add_argument("--entry")
+    source_start.add_argument("--constraints", type=json.loads, help="JSON mapping of parameter names to shape, dtype or scalar")
+    source_start.add_argument("--probes", type=int, default=3)
+    source_start.add_argument("--seed", type=int, default=71)
+    source_start.add_argument("--assist-inputs", action="store_true", help="authorize one planner request with source and goal")
+    source_start.add_argument("--inputs", type=Path)
     source_start.add_argument("--goal", default="Improve whole-function latency while preserving outputs")
-    source_start.add_argument("--mode", choices=MODES, default="adaptive")
+    source_start.add_argument("--mode", choices=MODES)
     source_start.add_argument("--max-candidates", type=int, default=2)
     source_start.add_argument("--pair-budget", type=int, help="defaults to a full comparison for each allowed attempt")
     source_start.add_argument("--run-id")
@@ -146,6 +150,10 @@ def main() -> int:
     source_start.add_argument("--proposal-strategy", choices=STRATEGIES, default="contextual")
     source_start.add_argument("--execution-feedback", action="store_true", help="send visible trace differences for an inconclusive first patch")
     source_start.add_argument("--holdout", action="append", default=[], help="scenario excluded from model prompts; repeat for multiple scenarios")
+    preview = source_commands.add_parser("preview", help="static preview without running user code")
+    preview.add_argument("source", type=Path)
+    preview.add_argument("--entry")
+    preview.add_argument("--constraints", type=json.loads, default={})
     source_commands.add_parser("status").add_argument("run_id")
     source_commands.add_parser("resume").add_argument("run_id")
     for command in source_commands.choices.values():
@@ -295,10 +303,18 @@ def main() -> int:
             case "optimize":
                 from .workbench import Workbench
 
-                if args.optimize_command == "verify":
-                    from .source_task import verify_source_evidence
+                if args.optimize_command == "preview":
+                    from .source_inference import preview_inputs
 
-                    payload = verify_source_evidence(args.bundle)
+                    payload = preview_inputs(args.source.read_bytes().decode("utf-8-sig"),args.entry,args.constraints)
+                elif args.optimize_command == "verify":
+                    from .source_task import open_source_evidence, verify_source_evidence
+
+                    if args.bundle.is_file():
+                        with open_source_evidence(args.bundle) as (_, proof):
+                            payload = proof
+                    else:
+                        payload = verify_source_evidence(args.bundle)
                 elif args.optimize_command == "summarize":
                     from .source_calibration import summarize_runs
 
@@ -346,8 +362,10 @@ def main() -> int:
                     service = Workbench(args.root)
                     if args.optimize_command == "start":
                         run_id = args.run_id or uuid4().hex
+                        mode = args.mode or ("planner" if args.assist_inputs or args.model_proposal else "adaptive" if args.inputs else "rules")
                         service.submit_source(run_id, args.source.name, args.source.read_bytes().decode("utf-8-sig"),
-                                              args.inputs.read_bytes().decode("utf-8-sig"), args.entry, args.goal, args.mode,
+                                              args.inputs.read_bytes().decode("utf-8-sig") if args.inputs else None, args.entry, args.goal, mode,
+                                              constraints=args.constraints, probes=args.probes, assist=args.assist_inputs, seed=args.seed,
                                               max_candidates=args.max_candidates, pair_budget=args.pair_budget, model_proposal=args.model_proposal,
                                               holdouts=args.holdout, proposal_from=args.proposal_from, proposal_strategy=args.proposal_strategy,
                                               execution_feedback=args.execution_feedback)
@@ -362,6 +380,6 @@ def main() -> int:
                     save_result(args.output, payload)
                 print(json.dumps(payload, ensure_ascii=True, indent=2, allow_nan=False))
         return 0
-    except (ImportError, OSError, RuntimeError, ValueError, SyntaxError, sqlite3.Error, subprocess.CalledProcessError) as error:
+    except (ImportError, OSError, RuntimeError, ValueError, SyntaxError, MemoryError, sqlite3.Error, subprocess.CalledProcessError) as error:
         print(f"kernalagent: {error}", file=sys.stderr)
         return 1

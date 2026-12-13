@@ -8,15 +8,16 @@ import sys
 from .attention_input import tensor_bytes
 from .source_replay import capture_metadata, captured_digests, restore_arguments, restore_capture
 from .source_rules import parse_entry
+from .pair import fingerprint
 
-DTYPES = {"float16", "bfloat16", "float32", "bool"}
+DTYPES = {"float16", "bfloat16", "float32", "bool", "int64"}
 
 
 def validate_inputs(raw, source, entry):
     _, function = parse_entry(source, entry)
     count = len(function.args.posonlyargs) + len(function.args.args)
     settings = {"warmup": 20, "samples": 35, "block_size": 4, "rounds": 3, "rtol": 0.001, "atol": 0.0001}
-    if not isinstance(raw, dict) or set(raw) - (settings.keys() | {"scenarios"}):
+    if not isinstance(raw, dict) or set(raw) - (settings.keys() | {"scenarios", "final"}):
         raise ValueError("invalid input specification fields")
     settings.update(raw)
     for key, low, high in (("warmup", 1, 200), ("samples", 5, 200), ("block_size", 1, 64), ("rounds", 2, 8)):
@@ -31,6 +32,10 @@ def validate_inputs(raw, source, entry):
     names = set()
     normalized = []
     source_hash = hashlib.sha256(source.encode("utf-8")).hexdigest()
+    if "final" in raw:
+        if len(cases) != 2 or not isinstance(raw["final"], dict) or [c.get("name") for c in cases if isinstance(c, dict)] != ["visible", "selection"] or raw["final"].get("name") != "final":
+            raise ValueError("expected visible, selection and final inputs")
+        cases = [*cases, raw["final"]]
     for case in cases:
         if not isinstance(case, dict) or set(case) not in ({"name", "seed", "args"}, {"name", "capture"}):
             raise ValueError("each scenario requires a name and either seed/args or a capture")
@@ -46,17 +51,35 @@ def validate_inputs(raw, source, entry):
             raise ValueError(f"{label}: invalid seed or positional argument count (expected {count})")
         total = 0
         for spec in args:
-            if not isinstance(spec, dict) or set(spec) != {"shape", "dtype", "device"}:
+            if isinstance(spec, dict) and set(spec) == {"scalar"}:
+                if type(spec["scalar"]) not in (float, bool, int) or not math.isfinite(spec["scalar"]):
+                    raise ValueError(f"{label}: invalid scalar")
+                continue
+            if not isinstance(spec, dict) or set(spec) - {"distribution", "high", "layout"} != {"shape", "dtype", "device"}:
                 raise ValueError(f"{label}: each argument requires shape, dtype and device")
             shape, dtype = spec["shape"], spec["dtype"]
             if spec["device"] != "cuda" or not isinstance(dtype, str) or dtype not in DTYPES:
                 raise ValueError(f"{label}: use CUDA and a supported dtype: {', '.join(sorted(DTYPES))}")
             if not isinstance(shape, list) or not 1 <= len(shape) <= 5 or any(type(n) is not int or n < 1 for n in shape):
                 raise ValueError(f"{label}: shape requires 1–5 positive integer dimensions")
-            total += 4 * math.prod(shape)
+            if spec.get("layout", "contiguous") not in ("contiguous", "strided"):
+                raise ValueError("invalid input layout")
+            dist = spec.get("distribution", "normal")
+            if dtype == "int64":
+                if dist != "index" or type(spec.get("high")) is not int or not 0 < spec["high"] < 2**63:
+                    raise ValueError("integer index requires a positive exclusive high")
+            elif "high" in spec or dist not in ("normal", "positive", "nonzero", "probability", "uniform") or (dtype == "bool" and dist != "normal"):
+                raise ValueError("invalid distribution")
+            total += (8 if dtype == "int64" else 4) * math.prod(shape) * (2 if spec.get("layout") == "strided" else 1)
+        if not total:
+            raise ValueError("at least one CUDA tensor required")
         if total > 128 * 1024 * 1024:
             raise ValueError(f"{label}: generated inputs exceed 128 MiB")
         normalized.append(case)
+    if "final" in raw:
+        if any("capture" in c for c in normalized) or len({c["seed"] for c in normalized}) != 3:
+            raise ValueError("independent synthetic inputs require three distinct seeds")
+        settings["final"] = normalized.pop()
     settings["scenarios"] = normalized
     return settings
 
@@ -75,16 +98,36 @@ def materialize_cases(settings, raw, *, include_references=True):
     return cases, references
 
 
-def inputs_for(case):
+def inputs_for(case, device="cuda"):
     import torch
 
     generator = torch.Generator(device="cpu").manual_seed(case["seed"])
     values, digests = [], []
     for spec in case["args"]:
-        raw = torch.randn(spec["shape"], dtype=torch.float32, generator=generator)
-        cpu = raw.gt(0) if spec["dtype"] == "bool" else raw.to(getattr(torch, spec["dtype"]))
+        if "scalar" in spec:
+            values.append(spec["scalar"])
+            digests.append(fingerprint(spec["scalar"]))
+            continue
+        shape, dtype = spec["shape"], spec["dtype"]
+        dist = spec.get("distribution")
+        if dtype == "int64":
+            cpu = torch.randint(spec["high"], shape, generator=generator)
+        else:
+            raw = torch.randn(shape, dtype=torch.float32, generator=generator)
+            if dist == "positive":
+                raw = raw.abs() + .125
+            elif dist == "nonzero":
+                raw = torch.where(raw >= 0, raw + .125, raw - .125)
+            elif dist == "probability":
+                raw = raw.softmax(-1)
+            elif dist == "uniform":
+                raw = torch.rand(shape, generator=generator) * 2 - 1
+            cpu = raw.gt(0) if dtype == "bool" else raw.to(getattr(torch, dtype))
         digests.append(hashlib.sha256(tensor_bytes(cpu)).hexdigest())
-        values.append(cpu.to("cuda"))
+        value = cpu.to(device)
+        if spec.get("layout") == "strided":
+            value = value.repeat_interleave(2, dim=-1)[..., ::2]
+        values.append(value)
     return tuple(values), digests
 
 

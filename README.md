@@ -1,6 +1,6 @@
 # KernalAgent
 
-在 Windows 上分析 PyTorch 推理源码，用真实 GPU 测量决定是否采用补丁。输入一个可信的 Python 文件、入口函数名和 JSON 样例，输出热点、候选 diff、正确性结果、逐轮延迟和可离线核验的证据包。
+在 Windows 上分析 PyTorch 推理源码，用真实 GPU 测量决定是否采用补丁。提供一个可信的 Python 文件，输出热点、候选 diff、正确性结果、逐轮延迟和可离线核验的证据包。
 
 - **优化源码** 支持多候选搜索、模型提案与一次修订。可使用确定性合成输入，或回放 SmolLM2 推理时捕获的张量。
 - **新建实验** 支持 Softmax 与 Attention 计划。Agent 可在预算内补测，运行记录显示选择依据、工具调用、审查与回退。
@@ -18,20 +18,55 @@ uv run --locked --extra ui kernalagent workbench
 
 打开 [本地工作台](http://127.0.0.1:8501)。点击 **打开实测演示** 查看 Attention 任务。也可以在 **优化源码** 选择残差更新或 Normalized Blend，点击 **查看已核验的归档结果**，对比推荐和保留原实现的依据。
 
-## 在本机优化 Softmax
+## 只提供源码开始优化
 
 实际测量需要 NVIDIA GPU 和兼容 CUDA 12.8 的驱动。以下命令安装全部可选依赖，随后沿用该环境。仅运行可信代码，独立进程拥有当前用户权限。
 
 ```powershell
 uv sync --locked --python 3.12 --all-extras
-$id = [guid]::NewGuid().ToString('N')
-uv run --no-sync kernalagent optimize start examples/source/fused_softmax.py --entry probabilities --inputs examples/source/fused_softmax.json --mode rules --run-id $id
-uv run --no-sync kernalagent optimize status $id
+uv run --no-sync kernalagent optimize start examples/source/fused_softmax.py
 ```
 
 在工作台用 `uv run --no-sync kernalagent workbench` 打开 **运行记录**。默认任务目录为 `results/w`。中断后点击 **续跑此任务** 或执行 `uv run --no-sync kernalagent optimize resume $id`。恢复时核对封存输入和已提交配对。
 
-也可上传 [源码](examples/source/fused_softmax.py) 和 [输入规格](examples/source/fused_softmax.json)，填写 `probabilities`。指定参数顺序、shape、dtype、种子和采样条件，或提供捕获记录。目前需要显式指定入口和场景。规则覆盖末轴手写 Softmax、满足条件的无 mask Attention、Llama RMSNorm 和 Eager GQA。[带 mask 的反例](examples/source/masked_attention.py) 可用于检查适用边界。
+支持单文件、同步顶层函数与直线张量计算，包括同文件 helper、字面量标量默认值、矩阵收缩、归约、广播、基本布局变换和 mask。静态预览不执行源码。多个独立入口时用 `--entry` 指定函数，或在页面选择。动态分支、复杂装饰器、依赖实例状态的类及不可解析表达式需要先提取独立入口。
+
+在 **优化源码** 上传或粘贴代码，默认自动推断。可按参数名补充 `shape`、`rank`、`dtype`、`scalar`、`layout` 或 `distribution`。界面也保留专家 JSON 和已捕获案例。CLI 示例使用 Windows PowerShell。
+
+```powershell
+$src = "examples/source/projection.py"
+uv run --no-sync kernalagent optimize preview $src
+uv run --no-sync kernalagent optimize start $src --entry transform --mode rules
+uv run --no-sync kernalagent optimize start $src --constraints '{\"a\":{\"shape\":[16,48],\"dtype\":\"float16\"},\"b\":{\"shape\":[48,24],\"dtype\":\"float16\"}}'
+# 专家模式
+uv run --no-sync kernalagent optimize start examples/source/fused_softmax.py --entry probabilities --inputs examples/source/fused_softmax.json --mode rules
+```
+
+自动模式默认 `rules`，无需 API。目标和源码只在明确启用相应模型功能时发送给配置的平台。对仍有自由维度或未决约束的入口，`--assist-inputs` 允许最多一次输入建议。无适用规则时可用 `--model-proposal` 单独启用补丁提案。仅在授权发送源码时执行以下示例。
+
+```powershell
+uv run --no-sync --env-file .env kernalagent optimize start $src --assist-inputs --goal "FP16，矩阵乘法 M=16 K=48 N=24，向量偏置"
+uv run --no-sync --env-file .env kernalagent optimize start $src --model-proposal --max-candidates 1
+```
+
+形状是实验假设或用户约束，张量数值由确定性种子合成。真实模型输入需使用捕获回放。worker 先以小输入试运行，默认最多 3 次（`--probes`）。可调整自由维度解决部分 reshape 或内存问题。输入与可推断中间结果的预算为可用显存的四分之一，上限 256 MiB。未知临时空间与库工作区可能使实际占用超出估算。
+
+`visible` 可用于提案，`selection` 仅在本地验证和筛选。两者参与计时。独立 `final` 在搜索前封存，仅验证已选补丁一次，失败则撤销推荐。没有胜者时跳过盲测。三组输入不代表真实业务分布。运行成功不等于性能提升。
+
+把启动返回的 `job.run_id` 赋给 `$id`。在 **结果与证据** 下载输入规格和 ZIP，或使用任务目录中的文件。仅对中断任务执行 resume。
+
+```powershell
+$id = "<run_id>"
+uv run --no-sync kernalagent optimize status $id
+uv run --no-sync kernalagent optimize resume $id
+Get-Content -Raw -Encoding UTF8 "results/w/$id/intake.json"
+uv run --no-sync kernalagent optimize start $src --entry transform --inputs "results/w/$id/input-spec.json" --mode rules
+uv run --no-sync kernalagent optimize verify .\evidence.zip
+```
+
+复跑时使用与该任务相同的源码和入口。离线核验检查清单、约束、输入身份、配对和盲测决策的一致性。确认实际张量与计算结果仍需在同一环境重放。冻结接入评测可用 `uv run --no-sync python tests/evaluate_intake.py results/intake-eval` 在新目录执行，分项记录在 `metrics.json`。
+
+规则覆盖末轴手写 Softmax、满足条件的无 mask Attention、Llama RMSNorm 和 Eager GQA。[带 mask 的反例](examples/source/masked_attention.py) 可用于检查适用边界。
 
 ## Agent 如何做决定
 

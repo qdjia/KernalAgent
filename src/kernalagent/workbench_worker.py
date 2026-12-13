@@ -37,7 +37,9 @@ def run(root, run_id, attempt):
                                  settings=model_settings(job["mode"], timeout=75))
             job["worker"] = "finished"
         except Exception as error:
-            job.update(worker="failed", error=redact(str(error)))
+            invalid = job.get("intake") and isinstance(error, (ValueError, MemoryError)) and not (
+                workbench.run_dir(run_id) / "intake.json").exists()
+            job.update(worker="invalid_input" if invalid else "failed", error=redact(str(error)))
         save_result(folder / "job.json", job)
 
 

@@ -57,6 +57,32 @@ class WorkbenchTests(unittest.TestCase):
 
 @unittest.skipIf(AppTest is None, "Streamlit ui extra is required")
 class WorkbenchAppTests(unittest.TestCase):
+    def test_source_upload_paste_and_expert_modes(self):
+        from io import BytesIO
+
+        def upload(path):
+            data = BytesIO(path.read_bytes())
+            data.name, data.size = path.name, path.stat().st_size
+            return data
+
+        base = REPO / "examples/source/fused_softmax"
+        app = AppTest.from_file(str(REPO / "src/kernalagent/workbench_app.py"), default_timeout=30)
+        with patch("streamlit.file_uploader", side_effect=lambda label,type:upload(base.with_suffix("." + type))):
+            app.run()
+            self.assertFalse(app.exception)
+            self.assertIn("logits", app.dataframe[0].value["参数"].values)
+            app.selectbox[0].set_value("专家 JSON / 真实捕获").run()
+            self.assertFalse(app.exception)
+            self.assertTrue(any(item.value=="probabilities" for item in app.text_input))
+        app.radio[0].set_value("粘贴源码").run()
+        app.selectbox[0].set_value("自动推断").run()
+        app.text_area[0].set_value("def first(x): return x.relu()\ndef second(z): return z.log()").run()
+        self.assertFalse(app.exception)
+        select=next(item for item in app.selectbox if item.label=="选择入口")
+        select.set_value("second").run()
+        self.assertFalse(app.exception)
+        self.assertIn("z",app.dataframe[0].value["参数"].values)
+
     def test_offline_source_cases_show_opposite_recommendations(self):
         labels = {entry: label for label, (entry, _) in SOURCE_DEMOS.items()}
         for entry in ("llama_rms_norm", "llama_eager_attention", "residual_update", "normalized_blend"):

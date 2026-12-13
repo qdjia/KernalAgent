@@ -21,7 +21,7 @@ class Rewrite:
 
 
 def validate_source_filename(filename):
-    if not re.fullmatch(r"[A-Za-z0-9_.-]{1,80}\.py", filename) or filename == "..py":
+    if not re.fullmatch(r"[\w.-]{1,80}\.py", filename) or filename == "..py":
         raise ValueError("source filename must be a simple .py basename")
 
 
@@ -34,8 +34,11 @@ def parse_entry(source, entry):
         raise ValueError("entry must name one synchronous top-level function")
     fn = definitions[0]
     args = fn.args
-    if fn.decorator_list or args.vararg or args.kwarg or args.kwonlyargs or args.defaults or not (args.posonlyargs or args.args):
-        raise ValueError("entry requires explicit positional tensor parameters without decorators or defaults")
+    if fn.decorator_list or args.vararg or args.kwarg or args.kwonlyargs or not (args.posonlyargs or args.args):
+        raise ValueError("entry requires explicit positional tensor parameters without decorators")
+    for default in args.defaults:
+        if not isinstance(default, (ast.Constant, ast.UnaryOp)) or type(ast.literal_eval(default)) not in (bool, int, float):
+            raise ValueError("only literal numeric and boolean defaults are supported")
     return tree, fn
 
 

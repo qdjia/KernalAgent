@@ -87,6 +87,12 @@ def choose(remaining, previous, goal, budget, settings, journal, turn, backend):
                "candidates": [{**{key: row[key] for key in ("id", "strategy", "lines", "cuda_us_by_case", "top_hotspots")},
                                "fact_ids": [fact["id"] for fact in row["top_hotspots"]]}
                               for row in remaining]}
+    if settings.get("visible_only"):
+        payload["previous_results"] = {}
+        for item in payload["candidates"]:
+            item["cuda_us_by_case"] = {"visible": item["cuda_us_by_case"]["visible"]}
+            item["top_hotspots"] = [row for row in item["top_hotspots"] if row["id"].startswith("visible/")]
+            item["fact_ids"] = [row["id"] for row in item["top_hotspots"]]
     decision["audit"] = audit_call(journal, turn, "planner", settings,
                                   "Choose the first single-site optimization to measure given the goal, scenario hotspots and budget. "
                                   'Output only {"candidate_id":"<id>","fact_id":"<fact_id>"}. Copy one exact string '
@@ -142,7 +148,7 @@ def review_podium(ranked, goal, mode, settings, journal, backend):
 
     def observations(item):
         return {f"performance/{item['candidate_id']}/{name}": {key: row[key] for key in ("speedup", "deltas_ms", "threshold_ms", "verdict")}
-                for name, row in item["measurements"].items()}
+                for name, row in item["measurements"].items() if not settings.get("visible_only") or name == "visible"}
 
     winner_facts = observations(best)
     facts = {ref: value for item in ranked[:2] for ref, value in observations(item).items()}
@@ -239,6 +245,16 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
             conditions["quality_version"] = job["quality_version"]
         if proposal_plan:
             conditions["proposal"] = proposal_plan
+        independent = "final" in inputs_settings
+        if independent:
+            from .source_intake import commitments, final_validation
+
+            if "intake_sha256" in job:
+                intake = load_object(directory / "intake.json")["result"]
+                conditions["intake_sha256"] = job["intake_sha256"]
+                conditions["input_digests"] = intake["digests"]
+            else:
+                conditions["input_digests"] = commitments(inputs_settings)
         context = fingerprint(conditions)
         cached(directory / "plan.json", context, lambda: conditions)
         seed = revision_seed(directory / "seed.zip", proposal_plan, conditions) if proposal_plan and proposal_plan.get("revision_seed") else None
@@ -256,7 +272,11 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
         model_mode = ("rules" if proposal_plan["frozen"] else "planner") if proposal_plan else job["mode"]
         model = model_settings(model_mode, timeout=75, max_tokens=1200 if proposal_plan else 512,
                                planner_calls=limits["max_candidates"], reviewer_calls=1)
+        if independent:
+            model["visible_only"] = True
         cases, references = materialize_cases(inputs_settings, raw_inputs)
+        if independent and any(digests != conditions["input_digests"][case["name"]] for case, _, digests in cases):
+            raise ValueError("materialized inputs differ from frozen probes")
         baseline, profiles = profile_baseline(directory, job, source, inputs_text, context, cases, inputs_settings,
                                               references=references, seed=seed[2] if seed else None)
         del cases, references
@@ -324,6 +344,14 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
         if {pair["evidence"] for pair in pairs} != committed:
             raise ValueError("committed pairs differ from the completed candidate attempts")
         winner = next((item for item in attempts if item["candidate_id"] == result["selected"]), None)
+        if independent:
+            progress("final_validation", result["selected"], attempts)
+            if "intake_sha256" in conditions:
+                result["intake"] = intake
+            result["final_validation"] = final_validation(directory, context, winner, baseline, job["entry"],
+                                                          inputs_settings, conditions["input_digests"]["final"])
+            if result["final_validation"]["status"] == "failed":
+                winner = result["selected"] = None
         if winner:
             for name in ("candidate.py", "patch.diff"):
                 save_text(directory / name, (directory / winner["folder"] / name).read_bytes().decode("utf-8"))
@@ -332,6 +360,7 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
                    "selection": catalog, "correctness": winner["correctness"] if winner else {},
                    "measurements": winner["measurements"] if winner else {}, "recommended": winner is not None,
                    "reason": (f"{winner['candidate_id']} maximized the minimum measured scenario speedup" if winner else
+                              "independent final validation failed" if result.get("final_validation", {}).get("status") == "failed" else
                               "review withheld the proposed patch" if result["review"]["withheld"] else
                               result["stop"] if result["stop"].startswith("measurement_") else
                               catalog["reason"] if not catalog["eligible"] else "no attempted candidate passed all acceptance gates"),
@@ -405,6 +434,11 @@ def write_search_report(directory, summary):
         for label, row in trial["measurements"].items():
             if "quality" in row:
                 lines.append(f"- {trial['candidate_id']} / {label} · {row['quality']['status']} · A/A {row['threshold_ms']*1000:.3f} µs")
+    if final := summary.get("final_validation"):
+        lines.extend(["", "合成张量。visible 可见，selection 仅本地筛选。独立 final 不参与计时、选优或修订。",
+                      f"最终验证 {final['status']}。"])
+        if intake := summary.get("intake"):
+            lines.append(f"输入试运行 {len(intake['attempts'])} 次。[约束、假设与成本](intake.json)")
     if summary["recommended"]:
         lines.append("[推荐候选代码](candidate.py) · [Unified diff](patch.diff)")
     save_text(directory / "report.md", "\n".join(lines) + "\n")
@@ -492,6 +526,11 @@ def verify_search(bundle, summary, names):
                 trial != sealed(f"{folder}/attempt.json", fingerprint([turn, candidate]))):
             raise ValueError(f"invalid source trial order, code or budget: {folder}")
         if proposal_plan:
+            if "final" in inputs and not proposal_plan["frozen"]:
+                feedback = choice.get("revision_feedback", [])
+                if (choice.get("input_scope") != ["visible"] or len(feedback) != number-1 or
+                        any(set(row[field]) - {"visible"} for row in feedback for field in ("correctness", "performance"))):
+                    raise ValueError("proposal input scope differs")
             frozen = proposal_plan["frozen"]
             output = frozen["proposal"] if frozen else choice["audit"].get("output")
             sealed_proposal, keep = proposal_decision(output)
@@ -542,6 +581,12 @@ def verify_search(bundle, summary, names):
     review = sealed("final-review.json", fingerprint([context, attempts, expected_stop]))
     ranked = podium(attempts)
     winner = ranked[0] if ranked and not review["withheld"] else None
+    if ("final" in inputs) != ("input_digests" in plan) or ("intake" in summary) != ("intake_sha256" in plan):
+        raise ValueError("input validation protocol differs")
+    if "final" in inputs:
+        from .source_intake import verify_intake
+
+        winner = verify_intake(bundle, plan, summary, cases, context, winner)
     if (summary["stop"] != expected_stop or review != summary["review"] or summary["recommended"] != bool(winner) or
             summary["selected"] != (winner["candidate_id"] if winner else None) or summary["remaining_budget"] != budget or
             summary["completed_pairs"] != len(pair_names) or pair_names != {name for name in names if "/pairs/" in name} or

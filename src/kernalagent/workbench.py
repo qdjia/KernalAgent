@@ -129,7 +129,8 @@ class Workbench:
                                      "goal": goal.strip(), "mode": mode, "budget": budget, "initial": preview["initial"]})
 
     def submit_source(self, run_id, filename, source, inputs, entry, goal, mode, *, max_candidates=2, pair_budget=None,
-                      model_proposal=False, holdouts=(), proposal_from=None, proposal_strategy="contextual", execution_feedback=False):
+                      model_proposal=False, holdouts=(), proposal_from=None, proposal_strategy="contextual", execution_feedback=False,
+                      constraints=None, probes=3, assist=False, seed=71):
         import json
 
         from .source_rules import validate_source_filename
@@ -141,7 +142,7 @@ class Workbench:
         if (folder / "job.json").exists():
             return self.read_job(run_id)
         validate_source_filename(filename)
-        source_bytes, inputs_bytes = source.encode(), inputs.encode()
+        source_bytes, inputs_bytes = source.encode(), (inputs or "").encode()
         if len(source_bytes) > 128 * 1024 or len(inputs_bytes) > MAX_INPUT_SPEC:
             raise ValueError("source or input specification exceeds the size limit")
         if mode not in MODES or not goal.strip():
@@ -150,7 +151,30 @@ class Workbench:
             raise ValueError("remove model credentials from the source and goal before submitting")
         source_hash = hashlib.sha256(source_bytes).hexdigest()
         inputs_hash = hashlib.sha256(inputs_bytes).hexdigest()
-        parsed = validate_inputs(json.loads(inputs), source, entry)
+        from .source_inference import AUTO_SCHEDULE, resolve
+
+        explicit = bool(entry)
+        entry = resolve(source, entry).name if inputs is None or not entry else entry
+        intake = None
+        if inputs is None:
+            if proposal_from or holdouts:
+                raise ValueError("automatic inputs reserve selection and final; replay with --inputs")
+            if not 1 <= probes <= 5 or not 0 <= seed < 2**63-3:
+                raise ValueError("expected 1–5 probes and a nonnegative seed below 2**63-3")
+            if mode == "rules" and (assist or model_proposal):
+                raise ValueError("enable planner mode for model assistance")
+            intake = {"version":1, "constraints":constraints if constraints is not None else {}, "probes":probes,
+                      "assist":assist, "seed":seed,"entry_reason":"explicit" if explicit else "unique root or example"}
+            parsed = AUTO_SCHEDULE
+            holdouts = ["selection"]
+        else:
+            if constraints is not None or assist:
+                raise ValueError("use constraints and assistance only without --inputs")
+            parsed = validate_inputs(json.loads(inputs), source, entry)
+            if "final" in parsed:
+                if holdouts and list(holdouts)!=["selection"]:
+                    raise ValueError("selection must remain private")
+                holdouts=["selection"]
         proposal = None
         if execution_feedback and not model_proposal:
             raise ValueError("execution feedback requires a live model proposal")
@@ -189,6 +213,9 @@ class Workbench:
         job = {"run_id": run_id, "kind": "source", "filename": filename, "entry": entry, "goal": goal.strip(),
                "mode": mode, "search_version": 2, "quality_version": 1, "budget": limits["pair_budget"], "max_candidates": max_candidates,
                "pairs_per_candidate": limits["pairs_per_candidate"], "source_sha256": source_hash, "inputs_sha256": inputs_hash}
+        if intake:
+            job["intake"] = intake
+            del job["inputs_sha256"]
         if proposal:
             job["proposal"] = proposal
         return self._submit(folder, job, source=source, inputs=inputs)
@@ -202,7 +229,8 @@ class Workbench:
                 raise ValueError("该 run_id 已被其他任务使用。")
             if source is not None:
                 save_text(folder / "source.py", source)
-                save_text(folder / "inputs.json", inputs)
+                if inputs is not None:
+                    save_text(folder / "inputs.json", inputs)
             job["submitted_at"] = time()
             return self._launch(folder, job, "start")
 
@@ -262,6 +290,8 @@ class Workbench:
             status = "finished"
         elif running:
             status = "running"
+        elif job["worker"] == "invalid_input":
+            status = "failed"
         elif progress or directory.exists():
             status = "recoverable"
         else:
@@ -328,7 +358,7 @@ def export_source_zip(source):
     from .source_task import verify_source_evidence
 
     names = {"original.py", "candidate.py", "patch.diff", "input-spec.json", "inputs.json", "summary.json", "report.md",
-             "profile.json", "selection.json", "review.json", "plan.json", "final-review.json", "execution.json", "seed.zip"}
+             "profile.json", "selection.json", "review.json", "plan.json", "final-review.json", "execution.json", "seed.zip", "intake.json"}
     files = [path for path in source.iterdir() if path.name in names or path.match("check-*.json")]
     files.extend((source / "pairs").glob("*.json"))
     for trial in (source / "trials").glob("[0-9][0-9]"):

@@ -52,6 +52,16 @@ def job_label(job):
     return f"源码 · {job['filename']}" if job.get("kind") == "source" else PLAN_LABELS[job["plan_key"]]
 
 
+def show_inference(info, constraints):
+    st.dataframe([{"参数": name, "类型": "标量" if "scalar" in arg else "Tensor",
+                   "Shape / 值": str(arg.get("shape", arg.get("scalar"))), "Dtype": arg.get("dtype", "Python"),
+                   "来源": "用户约束" if name in constraints else "源码 / 推断",
+                   "依据": str(constraints.get(name, arg.get("distribution", "运算约束与合成假设")))}
+                  for name, arg in zip(info["parameters"], info["args"])], hide_index=True)
+    with st.expander("推断依据与未决条件"):
+        st.json({k:info[k] for k in ("hard","assumptions","unresolved","estimated_bytes")})
+
+
 def show_source_form(workbench):
     import json
 
@@ -62,39 +72,80 @@ def show_source_form(workbench):
 
     st.title("优化源码")
     st.caption("上传可信的单文件 PyTorch CUDA 推理代码。工作台会在独立进程执行该文件。")
-    selection = st.radio("输入来源", ("上传源码与输入", *SOURCE_DEMOS), horizontal=True)
-    source = inputs = None
-    if selection == "上传源码与输入":
-        cols = st.columns(2)
-        source = cols[0].file_uploader("PyTorch 源码", type="py")
-        inputs = cols[1].file_uploader("样例输入规格", type="json")
-        entry = st.text_input("入口函数名", placeholder="probabilities")
-    else:
+    from kernalagent.source_inference import AUTO_SCHEDULE, entries, preview_inputs
+
+    selection = st.radio("输入来源", ("上传源码与输入", "粘贴源码", *SOURCE_DEMOS), horizontal=True)
+    syntax = inputs_text = entry = None
+    constraints = None
+    assist = False
+    example = selection in SOURCE_DEMOS
+    if example:
         entry, bundle = SOURCE_DEMOS[selection]
         if st.button("查看已核验的归档结果", key="source_archive"):
             navigate("results", source_case=entry)
+        syntax, inputs_text = read_source_example(bundle)
+        filename = f"{entry}.py"
+    else:
+        filename = "operator.py"
+        if selection == "粘贴源码":
+            syntax = st.text_area("Python 源码", height=210)
+        elif upload := st.file_uploader("PyTorch 源码", type="py"):
+            if upload.size > 128 * 1024:
+                st.error("源码超过 128 KiB")
+                return
+            try:
+                syntax = upload.getvalue().decode("utf-8-sig")
+            except UnicodeError:
+                st.error("请使用 UTF-8 源码")
+                return
+            filename = upload.name
+        method = st.selectbox("输入模式", ["自动推断", "补充约束", "专家 JSON / 真实捕获"])
+        try:
+            options = entries(syntax) if syntax else {}
+            if syntax:
+                if len(options)>1:
+                    entry = st.selectbox("选择入口", list(options), index=None, format_func=options.get)
+                    if not entry:
+                        return
+                elif options:
+                    st.caption("发现入口 · " + next(iter(options.values())))
+            if method == "补充约束":
+                constraints = json.loads(st.text_input("参数约束 JSON", "{}", help='例如 {"x":{"shape":[5,32],"dtype":"float16"}}'))
+            elif method.startswith("专家"):
+                inputs = st.file_uploader("样例输入规格", type="json")
+                if not inputs:
+                    return
+                if inputs.size > MAX_INPUT_SPEC:
+                    raise ValueError("输入规格超出大小限制")
+                inputs_text = inputs.getvalue().decode("utf-8-sig")
+                entry = st.text_input("入口函数名", entry or next(iter(options), ""))
+        except (ValueError, SyntaxError) as error:
+            st.error(redact(str(error)))
+            return
     goal = st.text_input("优化目标", "保持输出一致，降低整段入口函数的 CUDA 延迟")
-    mode = st.selectbox("决策策略", MODES, index=MODES.index("adaptive"))
+    mode = st.selectbox("决策策略", MODES, index=MODES.index("adaptive" if inputs_text else "rules"))
+    if inputs_text is None and mode != "rules":
+        assist = st.checkbox("授权向模型发送源码及目标，辅助推断一次")
     budget_cols = st.columns(2)
     attempts = budget_cols[0].number_input("最多尝试候选", min_value=1, max_value=16, value=2)
     budget_text = budget_cols[1].text_input("配对预算", placeholder="留空则按候选上限分配")
-    model_proposal = st.checkbox("让模型为无规则的入口提出补丁", help="向配置的模型发送源码和可见场景的布局及热点")
-    holdouts = st.text_input("隐藏验证场景", placeholder="例如 held_out，多个名称用逗号分隔") if model_proposal else ""
+    model_proposal = mode != "rules" and st.checkbox("让模型为无规则的入口提出补丁", help="向配置的模型发送源码和可见场景的布局及热点")
+    holdouts = st.text_input("隐藏验证场景", placeholder="例如 held_out，多个名称用逗号分隔") if model_proposal and inputs_text else ""
     trusted = st.checkbox("我信任并允许运行这份源码")
     ready = False
-    if selection != "上传源码与输入" or (source and inputs and entry):
+    if syntax:
         try:
-            if source:
-                if source.size > 128 * 1024 or inputs.size > MAX_INPUT_SPEC:
-                    raise ValueError("源码或输入规格超出大小限制。")
-                syntax, inputs_text = (upload.getvalue().decode("utf-8-sig") for upload in (source, inputs))
-                filename = source.name
+            if inputs_text is None:
+                info = preview_inputs(syntax, entry, constraints or {})
+                display_entry = info["entry"]
+                spec = AUTO_SCHEDULE
+                show_inference(info, constraints or {})
+                st.caption("静态预览 · 尚未运行 GPU。visible 和 selection 参与测量，final 仅用于确认已选补丁。")
             else:
-                syntax, inputs_text = read_source_example(bundle)
-                filename = f"{entry}.py"
-            spec = validate_inputs(json.loads(inputs_text), syntax, entry)
+                spec = validate_inputs(json.loads(inputs_text), syntax, entry)
+                display_entry = entry
             limits = search_limits(spec, attempts, int(budget_text) if budget_text.strip() else None)
-            regions = find_rewrites(syntax, entry)
+            regions = find_rewrites(syntax, display_entry)
             positions = "、".join(f"{row.rule} 第 {row.first}–{row.last} 行" for row in regions)
             st.caption(f"静态匹配 {len(regions)} 处 {positions}。每个完整候选需 {limits['pairs_per_candidate']} 对，总预算 {limits['pair_budget']} 对。"
                        "启动后结合实际热点确认候选。")
@@ -102,12 +153,13 @@ def show_source_form(workbench):
                 if record := case.get("capture"):
                     st.caption(f"{case['name']} · {record['workload']['model']} · {case['args'][0].get('shape', '标量')}")
             ready = True
-        except (SyntaxError, ValueError) as error:
+        except (SyntaxError, ValueError, MemoryError) as error:
             st.error(redact(str(error)))
     if st.button("开始源码优化", type="primary", disabled=not (ready and trusted)):
         try:
             job = workbench.submit_source(st.query_params["draft"], filename, syntax, inputs_text, entry, goal, mode,
                                           max_candidates=attempts, pair_budget=limits["pair_budget"], model_proposal=model_proposal,
+                                          constraints=constraints, assist=assist,
                                           holdouts=[item.strip() for item in holdouts.split(",") if item.strip()])
             navigate("runs", job["run_id"])
         except (OSError, RuntimeError, SyntaxError, ValueError) as error:
@@ -242,9 +294,13 @@ def show_run_state(workbench, run_id, value):
         if pending := task.get("pending_action"):
             st.code(pending["action_id"])
     elif value["status"] == "running":
-        stage = {"profiling": "执行入口并定位热点", "selecting": "选择优化位置", "checking": "验证候选正确性",
+        stage = {"inferring_inputs": "推断输入约束", "probing_inputs": "GPU 试运行",
+                 "repairing_inputs": "调整输入并复测", "inputs_frozen": "实验输入已冻结",
+                 "final_validation": "独立验证已选补丁", "profiling": "执行入口并定位热点", "selecting": "选择优化位置", "checking": "验证候选正确性",
                  "benchmarking": "测量整段入口函数", "reviewing": "审查测量与结论"}.get(task.get("stage"), "Worker 正在初始化。")
         st.caption(stage)
+    if task.get("attempts"):
+        st.json(task["attempts"], expanded=False)
     if value["status"] == "recoverable" and st.button("续跑此任务", type="primary"):
         try:
             workbench.resume(run_id)
@@ -439,6 +495,22 @@ def show_source_results(source, run_id):
     banner = st.success if summary["recommended"] else st.warning
     banner("推荐补丁" if summary["recommended"] else "保留原实现")
     st.caption(summary["reason"])
+    if "final_validation" in summary:
+        st.subheader("输入与独立验证")
+        if record := summary.get("intake"):
+            show_inference(record["analysis"], record["request"]["constraints"])
+            st.caption(f"入口依据 {record['request']['entry_reason']} · GPU 试运行 {len(record['attempts'])} 次 · 合成数值")
+            st.json({"试运行与修复": record["attempts"], "模型":record["audit"]}, expanded=False)
+        spec = summary["inputs"]
+        st.dataframe([{"场景":c["name"],"用途":label,"输入":" · ".join(str(a.get("shape",a.get("scalar")))+a.get("dtype","") for a in c["args"]),
+                       "估算字节":record["estimate"][c["name"]] if record else None}
+                      for c,label in zip([*spec["scenarios"],spec["final"]],["可见测量","本地选择","独立盲测"])],hide_index=True)
+        final = summary["final_validation"]
+        label = {"passed":"独立验证通过", "failed":"独立验证失败，保留原实现",
+                 "skipped_no_winner":"没有通过筛选的候选，未使用独立盲测输入"}
+        st.write(label[final["status"]])
+        st.json(final, expanded=False)
+        st.download_button("下载输入规格", (source/"input-spec.json").read_bytes(), "inputs.json", "application/json")
     profiles = redact(load_object(source / "profile.json")["result"])
     captures = [case for case in summary["inputs"]["scenarios"] if "capture" in case]
     if captures:
@@ -544,6 +616,8 @@ def show_candidate_comparison(source, summary):
         verdict = outcomes[trial["outcome"] if trial else "untried"]
         if item["id"] == summary["selected"]:
             verdict = "推荐补丁"
+        elif item["id"] == summary.get("final_validation",{}).get("candidate_id"):
+            verdict = "独立验证失败"
         elif item["id"] == summary["review"]["withheld"]:
             verdict = "审查暂缓推荐"
         elif trial and trial["outcome"] == "passed" and summary["selected"]:

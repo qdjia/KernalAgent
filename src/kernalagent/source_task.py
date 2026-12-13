@@ -219,8 +219,11 @@ def write_report(directory, summary):
 
 def profile_baseline(directory, job, source, inputs_text, context, cases, settings, *, references=None, seed=None):
     path = directory / "original.py"
-    save_text(path, source)
-    save_text(directory / "input-spec.json", inputs_text)
+    for artifact, text in ((path, source), (directory / "input-spec.json", inputs_text)):
+        if not artifact.exists():
+            save_text(artifact, text)
+        elif artifact.read_bytes() != text.encode():
+            raise ValueError(f"frozen source artifact changed: {artifact.name}")
     baseline = load_entry(source, path, job["entry"])
     profiles, _ = cached(directory / "profile.json", context, lambda: seed if seed is not None else source_profiles(
         baseline, path, source, cases, references, settings))
@@ -258,7 +261,7 @@ def check_candidate(baseline, candidate, inputs, settings):
         actual = checked_call(candidate, inputs)
         compare_outputs(actual, checked_call(candidate, inputs), 0, 0)
         return compare_result(expected, actual, settings)
-    except (AssertionError, RuntimeError, TypeError, ValueError, AttributeError, NameError, ZeroDivisionError) as error:
+    except (AssertionError, RuntimeError, TypeError, ValueError, AttributeError, NameError, IndexError, ZeroDivisionError) as error:
         return {"passed": False, "reason": f"{type(error).__name__}: {error}"[:400]}
 
 
@@ -290,6 +293,10 @@ def run_source(directory, job, source_path, inputs_path, *, measure=measure_entr
     if job.get("search_version") == 2:
         from .source_search import run_source_search
 
+        if job.get("intake"):
+            from .source_intake import prepare
+
+            job = prepare(directory, job, source_path, inputs_path)
         return run_source_search(directory, job, source_path, inputs_path, measure=measure)
     import torch
 

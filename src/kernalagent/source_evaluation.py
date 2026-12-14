@@ -9,6 +9,7 @@ from .decision import CallJournal
 from .experiment import load_object
 from .model_api import ModelReply, model_settings
 from .pair import fingerprint
+from .source_execution import private_scenarios
 from .source_search import podium, search, search_costs
 from .source_task import verify_source_evidence
 
@@ -32,15 +33,20 @@ class ScriptedOrdering:
 def evaluate_source(bundle, *, live_models=False):
     proof = verify_source_evidence(bundle)
     frozen = load_object(bundle / "summary.json")
-    if frozen.get("search_version") != 2 or len(frozen["attempts"]) < 2:
+    if frozen.get("search_version") != 2:
         raise ValueError("source evaluation requires frozen attempts for at least two candidates")
-    trials = {trial["candidate_id"]: trial for trial in frozen["attempts"]}
-    ranked = podium(trials.values())
+    # Replay only rankable concrete edits, never unbound model request slots.
+    eligible = [item for item in frozen["selection"]["eligible"] if "top_hotspots" in item]
+    ids = {item["id"] for item in eligible}
+    trials = {trial["candidate_id"]: trial for trial in frozen["attempts"] if trial["candidate_id"] in ids}
+    if len(trials) < 2:
+        raise ValueError("source ordering replay requires two measured rule or local candidates")
+    ranked = podium(list(trials.values()))
     best = ranked[0]["candidate_id"] if ranked else None
-    catalog = {**frozen["selection"], "eligible": [item for item in frozen["selection"]["eligible"] if item["id"] in trials]}
+    catalog = {**frozen["selection"], "eligible": [item for item in eligible if item["id"] in trials]}
     cases = [("one_candidate", 1, None), ("all_frozen_candidates", len(trials), None)]
     private = "final" in frozen["inputs"]
-    hidden = {"selection"} if private else set(load_object(bundle / "plan.json")["result"].get("holdouts", []))
+    hidden = set(private_scenarios(load_object(bundle / "plan.json")["result"]))
     cases.extend((f"prioritize_{item['name']}", 1, item["name"]) for item in frozen["inputs"]["scenarios"]
                  if item["name"] not in hidden)
     rows = []

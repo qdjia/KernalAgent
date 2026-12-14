@@ -225,13 +225,17 @@ def write_report(directory, summary):
     save_text(directory / "report.md", "\n".join(lines) + "\n")
 
 
+def freeze_text(path, text):
+    if not path.exists():
+        save_text(path, text)
+    elif path.read_bytes() != text.encode():
+        raise ValueError(f"frozen source artifact changed: {path.name}")
+
+
 def profile_baseline(directory, job, source, inputs_text, context, cases, settings, *, references=None, seed=None):
     path = directory / "original.py"
-    for artifact, text in ((path, source), (directory / "input-spec.json", inputs_text)):
-        if not artifact.exists():
-            save_text(artifact, text)
-        elif artifact.read_bytes() != text.encode():
-            raise ValueError(f"frozen source artifact changed: {artifact.name}")
+    freeze_text(path, source)
+    freeze_text(directory / "input-spec.json", inputs_text)
     baseline = load_entry(source, path, job["entry"])
     holdouts = job.get("proposal", job).get("holdouts", [])
     profiles, _ = cached(directory / "profile.json", context, lambda: seed if seed is not None else source_profiles(
@@ -295,8 +299,8 @@ def read_source_job(job, source_path, inputs_path):
 
 def save_candidate(folder, job, source, code):
     path = folder / "candidate.py"
-    save_text(path, code)
-    save_text(folder / "patch.diff", git_diff_without_final_newline(source, code, job["filename"]))
+    freeze_text(path, code)
+    freeze_text(folder / "patch.diff", git_diff_without_final_newline(source, code, job["filename"]))
     return load_entry(code, path, job["entry"]), sha256(path)
 
 

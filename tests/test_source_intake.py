@@ -376,6 +376,96 @@ class WorkerIntakeTests(unittest.TestCase):
             export_source_zip(self.service.run_dir(uid))
             requests.clear()
 
+    def test_graph_generated_edits(self):
+        from evaluate_generation import CASES
+
+        for name, expected in [
+            ("half", ["reuse_cast"]), ("two", ["reuse_expression"] * 2),
+            ("post", ["addmm"]), ("temporary", ["addmm"]), ("bf16", ["reuse_expression"]),
+            ("independent", []), ("clones", []), ("roundtrip", []), ("view", []), ("different", []),
+        ]:
+            with self.subTest(case=name):
+                source = "import torch\n\ndef " + CASES[name] + "\n"
+                constraints = {"shared": {"dtype": "bfloat16"}} if name == "bf16" else None
+                args = self.submit(source, constraints=constraints, generation="local", pair_budget=18)
+                source_task.run_source(*args, measure=stable_timer)
+                summary = load_object(args[0] / "summary.json")
+                self.assertEqual([item["strategy"] for item in summary["selection"]["eligible"]], expected)
+                self.assertEqual(summary["costs"]["models"]["model_calls"], 0)
+                self.assertEqual(summary["recommended"], bool(expected))
+                self.assertEqual(summary["completed_pairs"], 18 if expected else 0)
+                if len(expected) == 2:
+                    self.assertEqual(summary["stop"], "pair_budget")
+                if name == "bf16":
+                    self.assertIn("shared_ = shared * shared", (args[0] / "candidate.py").read_text())
+
+    def test_mixed_generation_budget_and_recovery(self):
+        from evaluate_generation import CASES
+
+        source = "import torch\n\ndef " + CASES["mixed"] + "\n"
+        args = self.submit(source, max_candidates=3, model_proposal=True, constraints={"x": {"shape": [32, 128]}})
+        root = args[0]
+        requests = []
+
+        class Backend:
+            source = "fixture"
+
+            def complete(self, role, settings, prompt, payload):
+                requests.append(payload)
+                region, = payload["graph_regions"]
+                return ModelReply(json.dumps({
+                    "start_line": 4, "end_line": 7,
+                    "replacement": "return torch.softmax(x, dim=-1), torch.sigmoid(x) + torch.sigmoid(x)",
+                    "hypothesis": "use native normalization", "fact_ids": region["evidence"],
+                }), {"total_tokens": 37})
+
+        def interrupt(path, content):
+            save_result(path, content)
+            if path.name == "choice.json" and content["result"]["candidate_id"] == "proposal-1":
+                raise SystemExit
+
+        with patch.object(source_task, "ChatBackend", Backend):
+            with patch.object(source_task, "save_result", interrupt), self.assertRaises(SystemExit):
+                source_task.run_source(*args, measure=stable_timer)
+            with patch("kernalagent.source_task.profile_entry", side_effect=AssertionError):
+                source_task.run_source(*args, measure=stable_timer)
+        summary = load_object(root / "summary.json")
+        payload, = requests
+        self.assertNotRegex(json.dumps(payload), "selection|final")
+        self.assertEqual(len(payload["attempted"]), 1)
+        self.assertTrue(payload["graph_regions"][0]["values"])
+        self.assertEqual({i["origin"] for i in summary["selection"]["eligible"]},
+                         {"existing_rule", "model_generation", "local_generation"})
+        self.assertEqual([t["outcome"] for t in summary["attempts"]], ["passed"] * 3)
+        self.assertEqual((summary["completed_pairs"],summary["reused_pairs"],summary["remaining_budget"]), (54,18,0))
+        self.assertEqual(summary["costs"]["models"]["model_calls"], 1)
+        export_source_zip(root)
+
+    def test_proposal_duplicates_precision_and_keep(self):
+        replies = []
+        class Backend:
+            source = "scripted"
+
+            def complete(self, role, settings, prompt, payload):
+                return ModelReply(json.dumps(dict(replies.pop(), fact_ids=[payload["hotspots"][0]["id"]])), {})
+
+        for text, reason in [("return ( x * x ).tanh()", "duplicate AST"),
+                             ("return x.to(torch.float16).float()", "unsupported tensor attribute"),
+                             ("return x.float().tanh()", "preserve explicit casts"),
+                             ("return torch.square(x, out=x)", "output writes"),
+                             ("fixed = 42\nreturn fixed", "depend on a local tensor"),
+                             (None, "keep_original")]:
+            with self.subTest(text=text), patch.object(source_task, "ChatBackend", Backend):
+                replies.append(dict(start_line=3,end_line=3,replacement=text,hypothesis="test") if text else
+                               {"keep_original":"No reliable savings."})
+                args = self.submit("import torch\ndef f(x):\n    return (x*x).tanh()\n", max_candidates=1,
+                                   model_proposal=True, constraints={"x":{"shape":[8,64]}})
+                source_task.run_source(*args, measure=stable_timer)
+                summary = load_object(args[0] / "summary.json")
+                self.assertEqual(summary["completed_pairs"], 0)
+                self.assertIn(reason, json.dumps(summary["choices"]))
+                export_source_zip(args[0])
+
     def test_cli_model_permissions(self):
         competing = REPO / "examples/source/competing_softmax.py"
         square = self.service.root / "square.py"
@@ -452,7 +542,7 @@ class WorkerIntakeTests(unittest.TestCase):
                 self.assertEqual(state["status"], "finished", state["job"]["error"])
                 summary = load_object(self.service.run_dir(uid) / "summary.json")
                 self.assertEqual(len(summary["attempts"]), 1 if path == square else 2)
-                self.assertTrue(summary["recommended"])
+                self.assertTrue(summary["recommended"], (summary["choices"], summary["selection"].get("skipped")))
                 self.assertEqual(calls, expected)
                 costs = summary["costs"]
                 self.assertEqual(costs["models"]["model_calls"], len(expected))

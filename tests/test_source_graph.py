@@ -175,6 +175,23 @@ class GraphTests(unittest.TestCase):
         self.assertEqual(item["matrix_us_per_call"], main["cuda_us"] / profile["repeats"])
         self.assertFalse(set(main["activity_ids"]) & set(item["activity_ids"]))
 
+    def test_nested_storage_contract(self):
+        x = torch.randn(4, 8, device="cuda")
+        spec = {"rtol": 0.001, "atol": 0.0001}
+
+        def baseline(x):
+            return {"a": x.clone(), "b": (x.clone(), x)}
+
+        def shared(x):
+            y = x.clone()
+            return {"a": y, "b": (y, x)}
+
+        for fn in (shared, lambda t: {"a": t, "b": (t.clone(), t)}, lambda t: {"a": t.clone(), "b": [t.clone(), t]}):
+            self.assertFalse(source_task.check_candidate(baseline, fn, (x,), spec)["passed"])
+        self.assertTrue(source_task.check_candidate(baseline, baseline, (x,), spec)["passed"])
+        wrong = source_task.check_candidate(lambda t: (t.clone(), t.clone()), lambda t: (t.clone(),) * 2, (x,), spec)
+        self.assertIn("output alias", wrong["reason"])
+
     def test_resealed_tampering(self):
         with tempfile.TemporaryDirectory() as folder:
             service = Workbench(folder)
@@ -216,6 +233,7 @@ class GraphTests(unittest.TestCase):
                     "cuda_us": 12345.6789,
                 },
                 "event": {"start_us": -1, "duration_us": -1, "correlation": False, "stream": -1},
+                "candidate": {"origin": "existing_rule", "opportunities": [], "edits": [], "source_sha256": "fake"},
                 "region": {"activity_us_per_call": 12345.6789, "evidence": ["missing"]},
                 "graph": {"returns": {"ref": "unknown"}},
                 "profile": {"graph_version": 1, "repeats": True},
@@ -240,6 +258,7 @@ class GraphTests(unittest.TestCase):
                         "row": row,
                         "event": profile["activities"][0],
                         "region": scene["opportunities"][0],
+                        "candidate": docs["selection.json"]["result"]["eligible"][0],
                         "graph": graph,
                         "profile": profile,
                     }

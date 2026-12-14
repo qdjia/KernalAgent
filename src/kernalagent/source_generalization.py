@@ -56,7 +56,7 @@ def run_suite(suite, output, *, strategy="contextual"):
         run_id = sealed["run_ids"][name][phase]
         service.submit_source(run_id, Path(item["source"]).name, *documents[name], item["entry"], item["goal"],
                               "planner" if phase == "model" else "rules", max_candidates=1,
-                              pair_budget=item["pair_budget"], **proposal)
+                              pair_budget=item["pair_budget"], generation="rules", **proposal)
         status = service.status(run_id)
         if status["status"] == "recoverable":
             service.resume(run_id)

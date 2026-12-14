@@ -138,7 +138,7 @@ def load_entry(source, filename, entry):
     return namespace[entry]
 
 
-def _tensor_output(value, input_pointers):
+def _tensor_output(value, input_pointers, output_storages):
     import torch
 
     if isinstance(value, torch.Tensor):
@@ -146,12 +146,16 @@ def _tensor_output(value, input_pointers):
             raise ValueError("output tensor must have strided layout")
         if (value.is_floating_point() or value.is_complex()) and not torch.isfinite(value).all().item():
             raise ValueError("output tensor contains non-finite values")
-        pointer = value.untyped_storage().data_ptr()
-        return ("tensor", value.clone(), str(value.device), input_pointers.get(pointer), value.stride())
+        # Canonical storage groups span all leaves, including empty tensors.
+        storage = value.untyped_storage()._cdata
+        group = input_pointers.get(storage)
+        if group is None:
+            group = ("output", output_storages.setdefault(storage, len(output_storages)))
+        return ("tensor", value.clone(), str(value.device), group, value.stride(), value.storage_offset())
     if type(value) in (list, tuple):
-        return (type(value).__name__, [_tensor_output(item, input_pointers) for item in value])
+        return (type(value).__name__, [_tensor_output(item, input_pointers, output_storages) for item in value])
     if type(value) is dict and all(type(key) is str for key in value):
-        return ("dict", {key: _tensor_output(item, input_pointers) for key, item in value.items()})
+        return ("dict", {key: _tensor_output(item, input_pointers, output_storages) for key, item in sorted(value.items())})
     if value is None or type(value) in (str, bool, int, float):
         if type(value) is float and not math.isfinite(value):
             raise ValueError("scalar output is non-finite")
@@ -205,12 +209,12 @@ def checked_call(function, inputs):
     if not torch.equal(cpu_rng, torch.get_rng_state()) or any(not torch.equal(state, torch.cuda.get_rng_state(device))
                                                             for device, state in gpu_rng.items()):
         raise ValueError("entry consumed random state")
-    pointers = {tensor.untyped_storage().data_ptr(): index for index, tensor in tensors}
-    return _tensor_output(output, pointers)
+    pointers = {tensor.untyped_storage()._cdata: index for index, tensor in tensors}
+    return _tensor_output(output, pointers, {})
 
 
 def check_reference(actual, reference, settings):
-    return compare_result(_tensor_output(reference, {}), actual, settings)
+    return compare_result(_tensor_output(reference, {}, {}), actual, settings)
 
 
 def compare_result(expected, actual, settings):
@@ -231,7 +235,7 @@ def compare_outputs(origin, candidate, rtol, atol, *, errors=None):
     if kind != other:
         raise ValueError(f"output structure changed: expected {kind}, got {other}")
     if metadata != candidate_meta:
-        raise ValueError(f"output metadata (device, input alias, stride) changed: expected {tuple(metadata)}, got {tuple(candidate_meta)}")
+        raise ValueError(f"output metadata (device, input alias, output alias, stride, offset) changed: expected {tuple(metadata)}, got {tuple(candidate_meta)}")
     if kind == "tensor":
         torch.testing.assert_close(left, right, rtol=rtol, atol=atol)
         error = 0.0

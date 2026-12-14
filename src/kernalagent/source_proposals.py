@@ -7,18 +7,19 @@ from collections import Counter
 from statistics import median
 from textwrap import dedent, indent
 
+from .source_generation import CASTS, ast_id
 from .source_rules import parse_entry
 from .source_task import audit_call
 from .source_execution import execution_facts
 
-TORCH_OPS = ("abs", "add", "addcmul", "clamp", "exp", "gelu", "maximum", "minimum", "mul", "relu", "rsqrt", "sigmoid",
+TORCH_OPS = ("abs", "add", "addcmul", "addmm", "mm", "matmul", "logsumexp", "lerp", "clamp", "exp", "gelu", "maximum", "minimum", "mul", "relu", "rsqrt", "sigmoid",
              "silu", "softmax", "sqrt", "square", "sub", "tanh", "where")
-METHODS = ("abs", "clamp", "contiguous", "exp", "float", "mean", "reshape", "sigmoid", "square", "sum", "tanh", "to")
+METHODS = ("addmm", "abs", "clamp", "contiguous", "exp", "float", "mean", "reshape", "sigmoid", "square", "sum", "tanh", "to")
 TORCH_CALLS = {f"torch{ns}.{op}" for ns in ("", ".nn.functional") for op in TORCH_OPS}
 STRATEGIES = ("legacy", "contextual")
 DIV_CONTRACT = "Use a / b or torch.div(a, b); only explicit None is allowed for out or rounding_mode. Preserve input promotion and explicit casts."
 EXPRESSIONS = (ast.Expression, ast.Name, ast.Load, ast.Constant, ast.Call, ast.Attribute, ast.keyword, ast.Tuple, ast.List,
-               ast.BinOp, ast.UnaryOp, ast.Add, ast.Sub, ast.Mult, ast.Div, ast.Pow, ast.UAdd, ast.USub)
+               ast.BinOp, ast.UnaryOp, ast.Add, ast.Sub, ast.Mult, ast.Div, ast.Pow, ast.MatMult, ast.UAdd, ast.USub)
 
 
 def attribute_path(node):
@@ -198,40 +199,39 @@ def proposal_decision(output):
     return {key: value for key, value in output.items() if key != "execution_fact_ids"}, None
 
 
-def propose(source, entry, goal, previous, choices, slot, plan, facts, layouts, journal, model, turn, backend, *, execution=None, opportunities=()):
-    frozen = plan["frozen"]
-    strategy = plan.get("strategy", "legacy")
-    action = {"candidate_id": slot, "reason": "sealed_proposal_replay" if frozen else "model_proposal",
-              "changed_order": False, "audit": None, "proposal": frozen["proposal"] if frozen else None}
-    if frozen:
-        return action
-    feedback = revision_feedback(previous, choices, layouts, journal)
-    previous_code = {trial["candidate_sha256"] for trial in previous}
-    execution_refs = execution_facts(execution) if execution else {}
-    revision = execution is not None or plan.get("revision_seed")
+def validate_edit(source, code, proposal, target):
+    if target and not set(proposal["fact_ids"]).intersection(target["evidence"]):
+        raise ValueError("cite a hotspot in the selected graph region")
+    if target and not any(proposal["start_line"] <= line <= proposal["end_line"] for line in target["lines"]):
+        raise ValueError("edit misses the selected graph region")
 
-    def validate(value):
-        if revision and isinstance(value, dict):
-            refs = value.get("execution_fact_ids", [])
-            if (not isinstance(refs, list) or not all(isinstance(ref, str) and ref in execution_refs for ref in refs)
-                    or bool(refs) != bool(execution_refs)):
-                raise ValueError("cite actual execution fact IDs when execution evidence is supplied")
-            if "keep_original" in value:
-                reason, citations = value["keep_original"], value.get("fact_ids")
-                if (set(value) - {"keep_original", "fact_ids", "execution_fact_ids"} or
-                        not isinstance(reason, str) or not reason.strip() or len(reason) > 500 or
-                        not isinstance(citations, list) or not citations or
-                        not all(isinstance(ref, str) and ref in facts for ref in citations)):
-                    raise ValueError("keep_original requires a concise reason and original hotspot IDs")
-                return value
-            value_for_patch, _ = proposal_decision(value)
-        else:
-            value_for_patch = value
-        code = apply_proposal(source, entry, value_for_patch, facts, strategy=strategy)
-        if hashlib.sha256(code.encode()).hexdigest() in previous_code:
-            raise ValueError("revision repeated the previous proposal")
-        return value
+    def precision(text):
+        return Counter(ast.dump(n) for n in ast.walk(ast.parse(text)) if isinstance(n, ast.Call)
+                       and (isinstance(n.func, ast.Attribute) and n.func.attr in CASTS | {"double", "type_as"}
+                            or any(k.arg == "dtype" for k in n.keywords)))
 
+    if precision(source) != precision(code):
+        raise ValueError("preserve explicit casts and reduction precision")
+    replacement = ast.parse(dedent(proposal["replacement"]))
+    constants = set()
+    for stmt in replacement.body:
+        reads = {node.id for node in ast.walk(stmt.value) if isinstance(node, ast.Name)} - constants - {"torch"}
+        if isinstance(stmt, ast.Assign):
+            if reads:
+                constants.discard(stmt.targets[0].id)
+            else:
+                constants.add(stmt.targets[0].id)
+        elif not reads:
+            raise ValueError("result must depend on a local tensor")
+    for n in ast.walk(replacement):
+        if isinstance(n, ast.keyword) and (n.arg in (None, "inplace") or
+                n.arg == "out" and not (isinstance(n.value, ast.Constant) and n.value.value is None)):
+            raise ValueError("no keyword expansion, inplace or output writes")
+
+
+def proposal_request(source, entry, goal, facts, layouts, feedback, strategy, guidance,
+                     opportunities=(), revision=True, execution=None, execution_refs=None):
+    target = guidance["region"] if guidance else None
     prompt = ('Propose one concrete change that can reduce the measured eager PyTorch operator calls or tensor copies. '
               'Inlining Python assignments or reordering commutative operands does not fuse eager kernels. Consider equivalent library primitives. '
               'Small floating-point rounding differences within tolerance are allowed. '
@@ -246,7 +246,13 @@ def propose(source, entry, goal, previous, choices, slot, plan, facts, layouts, 
                "primitive_contracts": {"torch.addcmul(a,b,c)": "a + b*c", "torch.nn.functional.silu(x)": "x*sigmoid(x)",
                                        "torch.rsqrt(x)": "1/sqrt(x)", "torch.square(x)": "x*x"},
                "previous_attempts": feedback}
-    if opportunities:
+    if guidance:
+        payload.update({k:v for k,v in guidance.items() if k not in ("region", "known")})
+        payload["graph_regions"] = [target] if target else []
+        prompt += (" Target the supplied graph region if present. Cite a measured hotspot inside it. "
+                   "Preserve casts, storage independence and external consumers. No output writes. "
+                   "Only change complete entry statements. Attribute trace cost separately from latency.")
+    elif opportunities:
         payload["graph_regions"] = [{k: item[k] for k in ("id","lines","activity_us_per_call","logical_bytes",
                                     "evidence","confidence","constraints")} for item in opportunities]
         prompt += " Graph regions are hypotheses. Use visible hotspot IDs for citations, not graph IDs."
@@ -267,7 +273,6 @@ def propose(source, entry, goal, previous, choices, slot, plan, facts, layouts, 
                    "You may keep an existing helper call exactly as listed in retained_helpers when its line is in the changed range. "
                    f"Leave the helper definition untouched. {DIV_CONTRACT}")
     if feedback:
-        action["revision_feedback"] = feedback
         prompt += (" Revise the previous attempt using only the supplied visible evidence. "
                    "For a rejected edit, address its line range and the reported syntax or operation restriction. "
                    "For a correctness failure, repair the reported dtype, layout or value mismatch and trace the producing values, "
@@ -281,8 +286,69 @@ def propose(source, entry, goal, previous, choices, slot, plan, facts, layouts, 
         prompt += (" Ground any revision or keep_original decision in visible_execution. Add execution_fact_ids with exact IDs "
                    "from those facts. Identify the concrete changed computation, copy, conversion, or memory access. "
                    "An operator spelling change alone does not change eager execution.")
+    if guidance:
+        payload["hotspots"] = [{k: r[k] for k in ("id", "operator", "line", "cuda_us", "calls")} for r in facts.values()]
+    return prompt, payload
+
+
+def context_record(payload):
+    data = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+    return {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+
+
+def propose(source, entry, goal, previous, choices, slot, plan, facts, layouts, journal, model, turn, backend, *, execution=None, opportunities=(), guidance=None):
+    frozen = plan["frozen"]
+    strategy = plan.get("strategy", "legacy")
+    action = {"candidate_id": slot, "reason": "sealed_proposal_replay" if frozen else "model_proposal",
+              "changed_order": False, "audit": None, "proposal": frozen["proposal"] if frozen else None}
+    if frozen:
+        return action
+    feedback = revision_feedback(previous, choices, layouts, journal)
+    previous_code = {trial["candidate_sha256"] for trial in previous}
+    execution_refs = execution_facts(execution) if execution else {}
+    revision = execution is not None or plan.get("revision_seed") or guidance is not None
+    target = guidance["region"] if guidance else None
+
+    def validate(value):
+        if revision and isinstance(value, dict):
+            refs = value.get("execution_fact_ids", [])
+            if (not isinstance(refs, list) or not all(isinstance(ref, str) and ref in execution_refs for ref in refs)
+                    or bool(refs) != bool(execution_refs)):
+                raise ValueError("cite actual execution fact IDs when execution evidence is supplied")
+            if "keep_original" in value:
+                reason, citations = value["keep_original"], value.get("fact_ids")
+                if (set(value) - {"keep_original", "fact_ids", "execution_fact_ids"} or
+                        not isinstance(reason, str) or not reason.strip() or len(reason) > 500 or
+                        not isinstance(citations, list) or not citations or
+                        not all(isinstance(ref, str) and ref in facts for ref in citations)):
+                    raise ValueError("keep_original requires a concise reason and original hotspot IDs")
+                if target and not set(citations).intersection(target["evidence"]):
+                    raise ValueError("keep_original must cite a target hotspot")
+                return value
+            value_for_patch, _ = proposal_decision(value)
+        else:
+            value_for_patch = value
+        code = apply_proposal(source, entry, value_for_patch, facts, strategy=strategy)
+        if guidance:
+            validate_edit(source, code, value_for_patch, target)
+            if ast_id(code) in {ast_id(source), *guidance["known"]}:
+                raise ValueError("duplicate AST of original or another candidate")
+        elif hashlib.sha256(code.encode()).hexdigest() in previous_code:
+            raise ValueError("revision repeated the previous proposal")
+        return value
+
+    prompt, payload = proposal_request(source, entry, goal, facts, layouts, feedback, strategy, guidance,
+                                       opportunities, revision, execution, execution_refs)
+    if feedback:
+        action["revision_feedback"] = feedback
     if model.get("visible_only"):
         action["input_scope"] = sorted(layouts)
+    if guidance:
+        action["opportunities"] = [target["id"]] if target else []
+        action["context"] = context_record(payload)
+        if action["context"]["bytes"] > 32768:
+            action.update(reason="context_limit", keep_original="visible context exceeds 32 KiB")
+            return action
     action["audit"] = audit_call(journal, turn, "planner", model, prompt, payload, validate, backend=backend)
     action["proposal"], keep = proposal_decision(action["audit"].get("output"))
     if keep:

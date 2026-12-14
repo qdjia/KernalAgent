@@ -66,10 +66,12 @@ def graph_report(summary, profiles):
                 }
         items = []
         for rank, item in enumerate(scene["opportunities"], 1):
-            outcomes = {key: trials[key]["outcome"] if key in trials else "untried" for key in item["strategies"]}
+            strategies = [c["id"] for c in summary["selection"]["eligible"] if item["id"] in c.get("opportunities", ())]
+            outcomes = {key: trials[key]["outcome"] if key in trials else "untried" for key in strategies}
             items.append(
                 {
                     **item,
+                    "strategies": strategies,
                     "rank": rank,
                     "trial_outcomes": outcomes,
                     "recommended": summary["selected"] in outcomes,

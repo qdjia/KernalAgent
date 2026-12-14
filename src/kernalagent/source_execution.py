@@ -79,6 +79,12 @@ def execution_signature(trace):
             trace["dispatch_count"], trace["kernel_count"], trace.get("kernel_names"), trace["device_copy_or_set_events"])
 
 
+def private_scenarios(plan):
+    if "input_digests" in plan:
+        return ["selection"]
+    return (plan.get("proposal") or plan).get("holdouts", [])
+
+
 def trace_bundle(bundle, candidate):
     import torch
 
@@ -86,7 +92,7 @@ def trace_bundle(bundle, candidate):
 
     origin, paths, specification = frozen_sources(bundle, candidate)
     summary = load_object(bundle / "summary.json")
-    holdouts = summary["proposal"]["holdouts"]
+    holdouts = private_scenarios(load_object(bundle / "plan.json")["result"])
     with execution_lock(Path.home() / ".kernalagent/gpu-benchmark.lock"), torch.no_grad():
         result = execution_comparison(paths, origin["entry"], summary["inputs"], load_object(specification), holdouts)
         result.update(origin=origin, runtime=sysinfo())

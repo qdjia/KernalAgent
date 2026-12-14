@@ -2,7 +2,7 @@
 
 在 Windows 上分析 PyTorch 推理源码，用真实 GPU 测量决定是否采用补丁。提供一个可信的 Python 文件，输出热点、候选 diff、正确性结果、逐轮延迟和可离线核验的证据包。
 
-- **优化源码** 支持多候选搜索、模型提案与一次修订。可使用确定性合成输入，或回放 SmolLM2 推理时捕获的张量。
+- **优化源码** 默认结合图引导本地生成与已有规则。模型提案需要单独授权。可使用确定性合成输入，或回放 SmolLM2 推理时捕获的张量。
 - **新建实验** 支持 Softmax 与 Attention 计划。Agent 可在预算内补测，运行记录显示选择依据、工具调用、审查与回退。
 - **结果与证据** 可查看每个场景的配对、噪声门槛与建议，下载证据包和已推荐的补丁。
 
@@ -42,7 +42,7 @@ uv run --no-sync kernalagent optimize start $src --constraints '{\"a\":{\"shape\
 uv run --no-sync kernalagent optimize start examples/source/fused_softmax.py --entry probabilities --inputs examples/source/fused_softmax.json --mode rules
 ```
 
-自动和专家模式默认 `rules`，无需 API。目标和源码只在明确启用相应模型功能时发送给配置的平台。`--assist-inputs` 只允许在有推断假设时请求一次输入建议，后续仍按所选策略搜索。`--mode planner` 允许多候选排序，`planner+reviewer` 或 `adaptive` 还允许按需复审。无适用规则时可单独用 `--model-proposal` 授权补丁提案。各授权可组合，已记录的请求在续跑时复用。仅在授权发送源码时执行以下示例。
+自动和专家模式默认 `rules`，无需 API。目标和源码只在明确启用相应模型功能时发送给配置的平台。`--assist-inputs` 只允许在有推断假设时请求一次输入建议，后续仍按所选策略搜索。`--mode planner` 允许多候选排序，`planner+reviewer` 或 `adaptive` 还允许按需复审。可以单独用 `--model-proposal` 授权补丁提案。各授权可组合，已记录的请求在续跑时复用。仅在授权发送源码时执行以下示例。
 
 ```powershell
 uv run --no-sync --env-file .env kernalagent optimize start $src --assist-inputs --goal "FP16，矩阵乘法 M=16 K=48 N=24，向量偏置"
@@ -70,11 +70,12 @@ uv run --no-sync kernalagent optimize verify .\evidence.zip
 
 ## 复核计算图和优化机会
 
-新建源码任务默认使用本地规则，包括专家 JSON。完成上面的 `projection.py` 任务后，使用它的 `$id`，或从工作台 **结果与证据 → 计算图与优化机会** 查看同一份分析。下载 ZIP 后可在没有 GPU 和模型 API 的环境复核。也可以用下列命令从默认任务目录导出。
+自动模式和专家 JSON 都会采集可见场景的计算图。完成上面的 `projection.py` 任务后，使用它的 `$id`，或从工作台 **结果与证据 → 计算图与优化机会** 查看同一份分析。下载 ZIP 后可在没有 GPU 和模型 API 的环境复核。也可以用下列命令从默认任务目录导出。
 
 ```powershell
 uv run --no-sync kernalagent optimize graph $id
-uv run --no-sync python -c "from pathlib import Path; from kernalagent.workbench import export_source_zip; Path('evidence.zip').write_bytes(export_source_zip(Path('results/w/$id')))"
+uv run --no-sync kernalagent optimize status $id --export .\evidence.zip
+Get-Content "results/w/$id/trials/*/patch.diff"
 uv run --no-sync kernalagent optimize graph .\evidence.zip --json
 uv run --no-sync kernalagent optimize verify .\evidence.zip
 ```
@@ -92,12 +93,33 @@ uv run --no-sync python tests/evaluate_graph.py results/graph-eval --overhead
 uv run --no-sync python tests/evaluate_graph.py results/graph-eval --replay
 ```
 
-RTX 4060 Laptop 在图 v2 的一次 20 例复测中，规则覆盖 1 个，19 个有设备热点，14 个有图机会。14 个有人工参考的正例里，按活动耗时排单节点的 Top-1 / Top-3 命中 8 / 12 个，图区域覆盖目标操作的为 14 / 14 个，机会类别命中 13 / 14 个。单节点与区域粒度不同。6 个反例未报机会。参考项不穷举所有可行优化。唯一进入配对的双 Softmax 因配对测量不稳定而停止，本轮没有推荐补丁。
+启用通用生成前，RTX 4060 Laptop 在图 v2 的一次 20 例复测中，规则覆盖 1 个，19 个有设备热点，14 个有图机会。14 个有人工参考的正例里，按活动耗时排单节点的 Top-1 / Top-3 命中 8 / 12 个，图区域覆盖目标操作的为 14 / 14 个，机会类别命中 13 / 14 个。单节点与区域粒度不同。6 个反例未报机会。参考项不穷举所有可行优化。唯一进入配对的双 Softmax 因配对测量不稳定而停止，本轮没有推荐补丁。
+
+## 从图机会生成代码
+
+`--generation graph` 为默认策略，同时评估已有规则和图引导改写。`--generation local` 仅使用通用生成，`--generation rules` 仅保留已有规则。模型权限由 `--mode`、`--model-proposal`、`--assist-inputs` 分别控制。默认模型调用数为零。
+
+```powershell
+$job = uv run --no-sync kernalagent optimize start examples/source/projection.py --generation local --max-candidates 2 --pair-budget 36 | ConvertFrom-Json
+$id = $job.job.run_id
+uv run --no-sync kernalagent optimize status $id
+# 完成后导出到新文件。只有获推荐的任务才在 ZIP 根目录提供 candidate.py 和 patch.diff
+uv run --no-sync kernalagent optimize status $id --export "$id.zip"
+uv run --no-sync kernalagent optimize verify "$id.zip"
+uv run --no-sync python tests/evaluate_generation.py results/generation
+uv run --no-sync python tests/evaluate_generation.py results/generation --replay
+```
+
+本地生成将可见场景的 ATen 调用、依赖边与入口 AST 对齐。仅对可绑定的直线表达式尝试纯计算复用、重复精度转换复用和二维矩阵乘加合并。复用保留首次舍入。矩阵乘加要求操作数同设备、同浮点类型、连续且偏置广播不扩大输出，激活留在原处。共享输出、动态分支、不能可靠映射的 helper 内部和没有可归因工作的区域会跳过。普通字节估算、Kernel 数和 Profiler 耗时均不作为加速结论。
+
+每次尝试从原文件开始。按可见图机会排名调度，用 AST 指纹去除重复实现。模型使用独立的候选位置，最多两次。研究方向可包括归约、逐元素组合和布局优化。提案附带可见依赖、外部消费者、返回与存储约束及活动摘要。结构化请求载荷上限 32 KiB，超限停止该请求。AST 检查有明确的原语和语句范围，无法提供安全沙箱。仅在信任源码和模型服务时授权。每个候选均须保持输入、随机状态、输出结构、数值、设备、类型、步幅和存储关系。
+
+评测保存三种本地策略的独立运行，原实现是每对 A/B 的同步对照。每任务至多两次尝试，测量不稳定时停止。20 个任务包含 18 个自动接入、1 个显式非连续输入和 1 个 [Transformers 4.57.6 官方 LlamaRMSNorm 回放](portfolio/source-rmsnorm/evidence.zip)。后者将 self 展开为权重和 epsilon，原函数与适配版的误差、上游路径及哈希见捕获记录。它使用已有规则和两个真实场景，没有独立 Final。查看 metrics.json、每项 ZIP 与独立的可见追踪。时间、显存旁路统计来自评测进程，ZIP 复算检查试验记录的一致性。不同策略的单次运行可能受噪声影响。
 
 ## Agent 如何做决定
 
 1. PyTorch Profiler 将实际 ATen 活动关联到源码。每次从原文件生成一处改写，用 `--max-candidates` 和 `--pair-budget` 限制尝试与测量。
-2. 规则未覆盖时，可显式启用 `--model-proposal --holdout held_out`。模型接收源码、可见输入摘要和热点，失败后最多修订一次。隐藏场景留在本地参与验收。候选限定为入口内的 PyTorch 改写。
+2. 专家模式可显式启用 `--model-proposal --holdout held_out`。模型接收源码、可见输入摘要和热点，无本地候选时，失败后最多修订一次。隐藏场景留在本地参与验收。候选限定为入口内的 PyTorch 改写。
 3. 先核对结构、shape、dtype、布局、数值和输入变更。通过后用无追踪 CUDA Events 测量预热后的完整入口。块采样按调用次数均摊，分别做同实现 A/A 和交替顺序 A/B。全部场景通过收益门槛才推荐。
 4. 计划任务由 LangGraph 和 SQLite 记录待执行动作与检查点。Planner 和 Reviewer 只能在合法动作内选择。程序核对证据、预算和最终判定。`rules` 模式无需模型。
 

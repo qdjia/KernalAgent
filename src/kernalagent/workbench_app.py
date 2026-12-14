@@ -130,7 +130,9 @@ def show_source_form(workbench):
     budget_cols = st.columns(2)
     attempts = budget_cols[0].number_input("最多尝试候选", min_value=1, max_value=16, value=2)
     budget_text = budget_cols[1].text_input("配对预算", placeholder="留空则按候选上限分配")
-    model_proposal = st.checkbox("让模型为无规则的入口提出补丁", help="向配置的模型发送源码和可见场景的布局及热点")
+    generation = st.radio("本地生成策略", ["graph", "rules", "local"], horizontal=True,
+                          format_func={"graph":"规则与图引导生成", "rules":"仅已有规则", "local":"仅图引导生成"}.get)
+    model_proposal = st.checkbox("授权模型根据可见图证据生成补丁", help="向配置的模型发送源码和可见场景的布局及热点")
     holdouts = st.text_input("隐藏验证场景", placeholder="例如 held_out，多个名称用逗号分隔") if inputs_text else ""
     trusted = st.checkbox("我信任并允许运行这份源码")
     ready = False
@@ -160,7 +162,7 @@ def show_source_form(workbench):
         try:
             job = workbench.submit_source(st.query_params["draft"], filename, syntax, inputs_text, entry, goal, mode,
                                           max_candidates=attempts, pair_budget=limits["pair_budget"], model_proposal=model_proposal,
-                                          constraints=constraints, assist=assist,
+                                          constraints=constraints, assist=assist, generation=generation,
                                           holdouts=[item.strip() for item in holdouts.split(",") if item.strip()])
             navigate("runs", job["run_id"])
         except (OSError, RuntimeError, SyntaxError, ValueError) as error:
@@ -300,6 +302,8 @@ def show_run_state(workbench, run_id, value):
                  "final_validation": "独立验证已选补丁", "profiling": "执行入口并定位热点", "selecting": "选择优化位置", "checking": "验证候选正确性",
                  "benchmarking": "测量整段入口函数", "reviewing": "审查测量与结论"}.get(task.get("stage"), "Worker 正在初始化。")
         st.caption(stage)
+        if job.get("generation"):
+            st.caption(f"生成策略 · {job['generation']} · {'允许模型提案' if job.get('proposal') else '本地生成'}")
     if task.get("attempts"):
         st.json(task["attempts"], expanded=False)
     if value["status"] == "recoverable" and st.button("续跑此任务", type="primary"):
@@ -564,7 +568,7 @@ def show_source_results(source, run_id):
                 st.dataframe([{"排名":r["rank"],"方向":r["kind"],"源码行":str(r["lines"]), "依据":r["confidence"],
                                "区域 µs": r["activity_us_per_call"], "另计矩阵 µs": r.get("matrix_us_per_call"),
                                "逻辑 B": r["logical_bytes"], "可减少 B（假设）": r.get("potential_bytes"), "假设": r["benefit"],
-                               "约束":r["constraints"], "策略与实测":str(r["trial_outcomes"]) if r["strategies"] else "无适用规则",
+                               "约束":r["constraints"], "策略与实测":str(r["trial_outcomes"]) if r["strategies"] else "无候选",
                                "已推荐":r["recommended"]} for r in scene["opportunities"]], hide_index=True)
             else:
                 st.caption("当前证据未定位到可支持的优化区域。")
@@ -594,6 +598,7 @@ def show_source_results(source, run_id):
             st.subheader("源码改动")
             st.code(redact(patch.read_text(encoding="utf-8")), language="diff")
         if summary["recommended"]:
+            st.download_button("下载推荐实现", (source / "candidate.py").read_bytes(), file_name="candidate.py", on_click="ignore")
             st.download_button("下载推荐补丁", patch.read_bytes(), file_name="patch.diff", on_click="ignore")
     st.download_button("下载实验报告", redact((source / "report.md").read_text(encoding="utf-8")),
                        file_name="report.md", on_click="ignore")
@@ -624,21 +629,26 @@ def show_candidate_comparison(source, summary):
                 "correctness_failed": "正确性失败", "untried": "未尝试", "proposal_rejected": "提案被拒绝",
                 "keep_original": "建议保留原实现"}
     stops = {"measurement_unstable": "运行状态漂移，停止测量", "measurement_insufficient_data": "测量样本不足", "candidate_limit": "达到候选上限", "pair_budget": "剩余预算不足以完成另一候选", "all_candidates_attempted": "候选已全部尝试",
+             "keep_original": "模型建议保留原实现", "all_proposals_rejected": "提案预算已用完，未通过静态检查",
              "no_eligible_candidate": "没有合法候选"}
     st.subheader("候选对照")
-    stop = "首个通过验收的提案已选中" if summary.get("proposal") and summary["selected"] else stops[summary["stop"]]
+    stop = stops[summary["stop"]]
     st.caption(f"{stop} · 剩余 {summary['remaining_budget']} 对 · 按各场景加速比的最小值排名")
     attempts = {row["candidate_id"]: row for row in summary["attempts"]}
     cases = {case["name"]: ", ".join(f"标量 {arg['scalar']}" if "scalar" in arg else f"{arg['shape']} {arg['dtype']}"
                                         for arg in case["args"]) for case in summary["inputs"]["scenarios"]}
     rows = []
-    items = summary["selection"]["eligible"]
+    items = [dict(item) for item in summary["selection"]["eligible"]]
+    details = {item["id"]: item for item in items}
     if plan := summary.get("proposal"):
         st.caption("隐藏验证场景 · " + ", ".join(plan["holdouts"]))
-        items = [{"id": choice["candidate_id"], "lines": [patch["start_line"], patch["end_line"]],
-                  "cuda_us_by_case": dict.fromkeys(cases)} for choice in summary["choices"] if (patch := choice["proposal"])]
+        for choice in summary["choices"]:
+            if patch := choice.get("proposal"):
+                details[choice["candidate_id"]].update(lines=[patch["start_line"], patch["end_line"]], cuda_us_by_case={})
     for item in items:
         trial = attempts.get(item["id"])
+        if "lines" not in item:
+            continue
         verdict = outcomes[trial["outcome"] if trial else "untried"]
         if item["id"] == summary["selected"]:
             verdict = "推荐补丁"
@@ -652,7 +662,8 @@ def show_candidate_comparison(source, summary):
             hotspot = item["cuda_us_by_case"].get(label)
             result = trial["measurements"].get(label, {}) if trial else {}
             check = trial["correctness"][label]["passed"] if trial else None
-            rows.append({"候选": item["id"], "源码行": f"{item['lines'][0]}–{item['lines'][1]}", "场景": label, "输入": cases[label],
+            rows.append({"候选": item["id"], "来源": item.get("origin", item["strategy"]), "策略": item["strategy"],
+                         "测量质量": result.get("quality", {}).get("status", "—"), "源码行": f"{item['lines'][0]}–{item['lines'][1]}", "场景": label, "输入": cases[label],
                          "热点 µs": round(hotspot, 3) if hotspot is not None else None,
                          "正确性": "通过" if check else "失败" if check is False else "—",
                          "最大绝对误差": trial["correctness"][label].get("max_abs_error") if trial else None,
@@ -665,9 +676,12 @@ def show_candidate_comparison(source, summary):
     for choice, trial in zip(summary["choices"], summary["attempts"], strict=True):
         with st.expander(f"候选证据 · {trial['candidate_id']}"):
             st.caption(f"{trial['folder']} · GPU 配对 {sum(len(row['pairs']) for row in trial['measurements'].values())}")
-            if plan:
+            item = details[trial["candidate_id"]]
+            st.write(item.get("hypothesis", item["strategy"]))
+            st.caption(" · ".join(item.get("opportunities", [])) + " " + item.get("risk", ""))
+            if "proposal" in choice:
                 audit = choice["audit"]
-                st.caption(f"来源 · {audit['source']} · {audit['model']}" if audit else f"封存提案 · {plan['frozen']['run_id']}")
+                st.caption(f"来源 · {audit['source']} · {audit['model']}" if audit else choice["reason"])
                 if refs := (audit or {}).get("output", {}).get("execution_fact_ids"):
                     st.caption("引用执行事实 · " + ", ".join(refs))
                 if patch := choice["proposal"]:
@@ -687,6 +701,9 @@ def show_candidate_comparison(source, summary):
                     errors = zip(capture["workload"]["outputs"], check["output_max_abs_errors"], strict=True)
                     st.caption(f"{case['name']} 候选逐项误差 · " + " · ".join(f"{label} {error:.6g}" for label, error in errors))
             st.json({"排序决策": choice, "正确性": trial["correctness"], "测量": trial["measurements"]}, expanded=False)
+            st.caption("正式推荐" if trial["candidate_id"] == summary["selected"] else "实验候选 · 未获推荐")
+            for path in (source / "original.py", source / trial["folder"] / "candidate.py"):
+                st.code(redact(path.read_text(encoding="utf-8")), language="python")
             st.code(redact((source / trial["folder"] / "patch.diff").read_text(encoding="utf-8")), language="diff")
     with st.expander("候选筛选、成本与审查"):
         st.json({"筛选": summary["selection"], "成本": summary["costs"], "审查": summary["review"]}, expanded=False)

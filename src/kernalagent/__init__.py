@@ -141,6 +141,8 @@ def main() -> int:
     source_start.add_argument("--inputs", type=Path)
     source_start.add_argument("--goal", default="Improve whole-function latency while preserving outputs")
     source_start.add_argument("--mode", choices=MODES)
+    source_start.add_argument("--generation", choices=("graph", "rules", "local"), default="graph",
+                              help="graph combines existing rules and generated edits; model access is separate")
     source_start.add_argument("--max-candidates", type=int, default=2)
     source_start.add_argument("--pair-budget", type=int, help="defaults to a full comparison for each allowed attempt")
     source_start.add_argument("--run-id")
@@ -157,7 +159,9 @@ def main() -> int:
     graph = source_commands.add_parser("graph", help="read verified eager graph opportunities from a run ID or ZIP")
     graph.add_argument("run_or_zip")
     graph.add_argument("--json", action="store_true", help="include dataflow, costs, references and trial status")
-    source_commands.add_parser("status").add_argument("run_id")
+    status = source_commands.add_parser("status")
+    status.add_argument("run_id")
+    status.add_argument("--export", type=Path, help="write a verified evidence ZIP including experimental trials")
     source_commands.add_parser("resume").add_argument("run_id")
     for command in source_commands.choices.values():
         command.add_argument("--root", type=Path, default=Path("results/w"))
@@ -387,7 +391,7 @@ def main() -> int:
                         service.submit_source(run_id, args.source.name, args.source.read_bytes().decode("utf-8-sig"),
                                               args.inputs.read_bytes().decode("utf-8-sig") if args.inputs else None, args.entry, args.goal, args.mode,
                                               constraints=args.constraints, probes=args.probes, assist=args.assist_inputs, seed=args.seed,
-                                              max_candidates=args.max_candidates, pair_budget=args.pair_budget, model_proposal=args.model_proposal,
+                                              generation=args.generation, max_candidates=args.max_candidates, pair_budget=args.pair_budget, model_proposal=args.model_proposal,
                                               holdouts=args.holdout, proposal_from=args.proposal_from, proposal_strategy=args.proposal_strategy,
                                               execution_feedback=args.execution_feedback)
                     else:
@@ -397,6 +401,15 @@ def main() -> int:
                         if args.optimize_command == "resume":
                             service.resume(run_id)
                     payload = service.status(run_id)
+                    if args.optimize_command == "status" and args.export:
+                        from .workbench import export_source_zip
+
+                        if payload["status"] != "finished":
+                            raise ValueError("export requires a completed source run")
+                        archive = export_source_zip(service.run_dir(run_id))
+                        with args.export.open("xb") as output:
+                            output.write(archive)
+                        payload["export"] = str(args.export)
                 if getattr(args, "output", None):
                     save_result(args.output, payload)
                 print(json.dumps(payload, ensure_ascii=True, indent=2, allow_nan=False))

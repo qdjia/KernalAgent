@@ -295,7 +295,7 @@ class Workbench:
             status = "finished"
         elif running:
             status = "running"
-        elif job["worker"] == "invalid_input":
+        elif job["worker"] in ("invalid_input", "invalid_evidence"):
             status = "failed"
         elif progress or directory.exists():
             status = "recoverable"

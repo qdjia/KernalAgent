@@ -39,6 +39,11 @@ def run(root, run_id, attempt):
             job["worker"] = "finished"
         except InvalidInput as error:
             job.update(worker="invalid_input", error=redact(str(error)) + " 请检查源码或输入约束，使用新的 run_id 重新提交。")
+        except (ValueError, TypeError, KeyError, IndexError, AssertionError) as error:
+            if job.get("kind") == "source":
+                job.update(worker="invalid_evidence", error=f"{type(error).__name__}: {redact(str(error))} 请检查源码、分析记录或检查点，修复后新建任务。")
+            else:
+                job.update(worker="failed", error=redact(str(error)))
         except Exception as error:
             job.update(worker="failed", error=redact(str(error)))
         save_result(folder / "job.json", job)

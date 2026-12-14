@@ -282,6 +282,100 @@ class WorkerIntakeTests(unittest.TestCase):
             self.service.resume(uid)
             launch.assert_not_called()
 
+    def test_graph_failure_and_checkpoint_are_terminal(self):
+        for failure in ("analysis", "checkpoint"):
+            root, job, *_ = self.submit(program(DEV["gate"]))
+            uid = job["run_id"]
+            with self.subTest(failure=failure):
+                if failure == "analysis":
+                    with patch("kernalagent.source_search.analyze", side_effect=TypeError("broken graph")):
+                        run(self.service.root, uid, job["attempt"])
+                    expected = "broken graph"
+                else:
+                    with (
+                        patch("kernalagent.source_search.search", side_effect=SystemExit),
+                        self.assertRaises(SystemExit),
+                    ):
+                        run(self.service.root, uid, job["attempt"])
+                    self.assertEqual(self.service.status(uid)["status"], "recoverable")
+                    record = root / "profile.json"
+                    saved = load_object(record)
+                    saved["result"][0]["graph"]["values"]["i0"]["stride"] = [0, 0]
+                    save_result(record, saved)
+                    before = record.read_bytes()
+                    with patch("kernalagent.workbench.subprocess.Popen"):
+                        self.service.resume(uid)
+                    run(self.service.root, uid, self.service.read_job(uid)["attempt"])
+                    self.assertEqual(record.read_bytes(), before)
+                    expected = "fingerprint"
+                state = self.service.status(uid)
+                self.assertEqual(state["status"], "failed")
+                self.assertIn(expected, state["job"]["error"])
+                with patch("kernalagent.workbench.subprocess.Popen") as launch:
+                    self.service.resume(uid)
+                    launch.assert_not_called()
+
+    def test_expert_graph_feedback_excludes_private_inputs(self):
+        requests = []
+
+        class Backend:
+            source = "scripted"
+
+            def complete(self, role, settings, prompt, payload):
+                requests.append((settings, payload))
+                return ModelReply(
+                    json.dumps(
+                        {
+                            "start_line": 3,
+                            "end_line": 3,
+                            "replacement": "return torch.square(x).tanh()",
+                            "hypothesis": "square",
+                            "fact_ids": [payload["hotspots"][0]["id"]],
+                        }
+                    ),
+                    {},
+                )
+
+        def scene(name, n, dtype):
+            return dict(name=name, seed=42, args=[dict(shape=[n, 32], dtype=dtype, device="cuda")])
+
+        def flat_timer(fn, inputs, settings):
+            return [1.0] * settings["samples"]
+
+        for n in (733, 937):
+            uid = uuid4().hex
+            spec = {"scenarios": [scene("shown", 16, "float32"), scene("private", n, "float16")]}
+            with patch("kernalagent.workbench.subprocess.Popen"):
+                job = self.service.submit_source(
+                    uid,
+                    "op.py",
+                    "import torch\ndef f(x):\n    return (x*x).tanh()",
+                    json.dumps(spec),
+                    "f",
+                    "measure",
+                    holdouts=["private"],
+                    model_proposal=True,
+                    execution_feedback=True,
+                )
+            with (
+                patch.object(source_task, "ChatBackend", Backend),
+                patch.object(source_task, "run_source", partial(source_task.run_source, measure=flat_timer)),
+            ):
+                run(self.service.root, uid, job["attempt"])
+            state = self.service.status(uid)
+            self.assertEqual(state["status"], "finished", state["job"]["error"])
+            self.assertEqual(len(requests), 2)
+            for settings, payload in requests:
+                self.assertNotIn("holdouts", settings)
+                self.assertNotRegex(json.dumps(payload), r"private|float16|\[(733|937), 32\]")
+                self.assertEqual(list(payload["input_layouts"]), ["shown"])
+                self.assertTrue(payload["graph_regions"][0]["id"].startswith("shown/"))
+            revision = requests[1][1]
+            self.assertEqual(list(revision["previous_attempts"][0]["performance"]), ["shown"])
+            self.assertIn("visible_execution", revision)
+            export_source_zip(self.service.run_dir(uid))
+            requests.clear()
+
     def test_cli_model_permissions(self):
         competing = REPO / "examples/source/competing_softmax.py"
         square = self.service.root / "square.py"

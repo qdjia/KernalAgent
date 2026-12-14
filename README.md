@@ -70,17 +70,19 @@ uv run --no-sync kernalagent optimize verify .\evidence.zip
 
 ## 复核计算图和优化机会
 
-新建源码任务默认使用本地规则，包括专家 JSON。完成上面的 `projection.py` 任务后，使用它的 `$id`，或从工作台 **结果与证据 → 计算图与优化机会** 查看同一份分析。下载 ZIP 后可在没有 GPU 和模型 API 的环境复核。
+新建源码任务默认使用本地规则，包括专家 JSON。完成上面的 `projection.py` 任务后，使用它的 `$id`，或从工作台 **结果与证据 → 计算图与优化机会** 查看同一份分析。下载 ZIP 后可在没有 GPU 和模型 API 的环境复核。也可以用下列命令从默认任务目录导出。
 
 ```powershell
 uv run --no-sync kernalagent optimize graph $id
+uv run --no-sync python -c "from pathlib import Path; from kernalagent.workbench import export_source_zip; Path('evidence.zip').write_bytes(export_source_zip(Path('results/w/$id')))"
 uv run --no-sync kernalagent optimize graph .\evidence.zip --json
 uv run --no-sync kernalagent optimize verify .\evidence.zip
 ```
 
-- **图的边界**。在已有 Profiler 重复执行中，TorchDispatch 按调用顺序记录实际经过的 ATen 操作、参数、来源行和张量布局。同一行的两次调用仍有各自的节点。仅分析可见输入。普通专家 JSON 可用 `--holdout 场景名` 排除本地筛选输入。遇到可变操作、未知来源或重复间依赖变化，保留原热点并注明降级原因。旧包仍可核验，无法事后补出未捕获的依赖。
+- **图的边界**。在已有 Profiler 重复执行中，TorchDispatch 按调用顺序记录实际经过的 ATen 操作、参数、来源行和张量布局。同一行的两次调用仍有各自的节点。仅分析可见输入。普通专家 JSON 可用 `--holdout 场景名` 排除本地筛选输入。遇到可变操作、未知来源或重复间依赖变化，保留原热点并注明降级原因。图或检查点不一致会终止任务，需排查原因后新建。真实中断可原目录续跑。
 - **时间的分母**。Kineto 按 CPU 提交关联设备活动。`coverage.all` 统计记录到的 Kernel、memcpy、memset，`coverage.kernel` 仅统计 Kernel。各自给出关联条数、累计时长及占比。缺失时用 `null`。热点和区域的每次活动耗时按追踪次数均摊，CPU 范围含追踪开销，GPU 跨度可含空隙与重叠。活动按 ID 去重，重叠区域不可相加。只有无追踪配对可用于性能判定。
-- **排序与决策**。逐元素链、矩阵后处理、归约、布局物化、纯计算复用按证据强度、可执行策略、受影响活动占比、风险、可能减少的提交、逻辑字节和稳定 ID 排序。矩阵主计算另列。逻辑字节按元素数与元素大小估算，不代表 DRAM 流量。优先试关联规则。没有合法实现时保留分析和原实现。只有显式授权才向模型提供可见摘要。
+- **排序与决策**。逐元素链、矩阵后处理、归约、布局物化、纯计算复用按证据强度、输出存储约束、受影响活动占比、风险、可能减少的提交与物化、稳定 ID 排序。搜索只从已关联的合法策略中选取。矩阵主计算另列。逻辑字节按元素数与元素大小估算，不代表 DRAM 流量。没有合法实现时保留分析和原实现。只有显式授权才向模型提供可见摘要。
+- **图版本**。新任务使用 v2。返回树中 `dict` 保存有序键值对，`list` 和 `tuple` 分别保存子项，只有内部 `ref` 指向张量。普通字符串和用户键按原值保存。`return_count` 表示返回引用次数。`materialization` 区分独立复制、布局、精度转换和类型往返。保留返回值的独立存储、步幅、目标类型及中间舍入。机会的 `logical_bytes` 与假设可减少的 `potential_bytes` 分开，重叠的 `alternatives` 不能累加。v1 沿用原编码及排序规则。未采集图的历史包仍可核验。
 - **离线接口**。`--json` 的 `scenarios.<场景>` 提供图、热点、活动和带验证状态的 `opportunities`。在包内，`profile.json` 的 `result[].graph` 保存实际依赖，`activity_ids` 索引同场景的 `activities`。`selection.json` 的 `result.analysis` 保存区域、引用、重叠和排序。核验会重建分析并与摘要比对，无法证明采集机器上的原始事件未经伪造。
 
 专项评测使用新目录。首条命令在 CUDA 上执行，第二条只重放封存证据。参考类别、禁止项和目标 ATen 区域在运行前保存到 `suite.json`，逐例结果见 `comparison.json`，额外追踪开销见 `overhead.json`。
@@ -90,7 +92,7 @@ uv run --no-sync python tests/evaluate_graph.py results/graph-eval --overhead
 uv run --no-sync python tests/evaluate_graph.py results/graph-eval --replay
 ```
 
-RTX 4060 Laptop 的 20 个样例中，规则覆盖 1 个，19 个有设备热点，14 个有图机会。14 个有人工参考的正例里，按活动耗时排单节点的 Top-1 / Top-3 命中 9 / 12 个，图区域覆盖目标操作的为 14 / 14 个，机会类别命中 12 / 14 个。单节点与区域粒度不同。6 个反例未报机会。参考项不穷举所有可行优化。唯一进入配对的双 Softmax 因本地筛选测量不稳定而停止，本轮没有推荐补丁。
+RTX 4060 Laptop 在图 v2 的一次 20 例复测中，规则覆盖 1 个，19 个有设备热点，14 个有图机会。14 个有人工参考的正例里，按活动耗时排单节点的 Top-1 / Top-3 命中 8 / 12 个，图区域覆盖目标操作的为 14 / 14 个，机会类别命中 13 / 14 个。单节点与区域粒度不同。6 个反例未报机会。参考项不穷举所有可行优化。唯一进入配对的双 Softmax 因配对测量不稳定而停止，本轮没有推荐补丁。
 
 ## Agent 如何做决定
 

@@ -10,7 +10,8 @@ from .experiment import load_object, save_result, save_text
 from .model_api import model_settings
 from .pair import execution_lock, fingerprint
 from .portfolio import sha256
-from .source_graph import VERSION, analyze, graph_lines, graph_report, ranking
+from .source_graph import VERSION, analyze, ranking
+from .source_graph_report import graph_lines, graph_report
 from .source_rules import find_rewrites, rewrite_source
 from .source_replay import captured_digests
 from .source_runtime import materialize_cases, validate_inputs
@@ -252,7 +253,7 @@ def proposal_catalog(rule_catalog, plan, limit):
 def search_catalog(plan, rewrites, profiles, source, scenarios):
     proposal = plan.get("proposal")
     version = plan.get("graph_version")
-    if version and version != VERSION:
+    if "graph_version" in plan and (type(version) is not int or version not in (1, VERSION)):
         raise ValueError("unknown graph evidence version")
     holdouts = (proposal or plan).get("holdouts", [])
     if "input_digests" in plan:
@@ -262,12 +263,14 @@ def search_catalog(plan, rewrites, profiles, source, scenarios):
         catalog = discover_candidates(rewrites, visible, source, plan["entry"], scenarios)
         if not version:
             return proposal_catalog(catalog, proposal, plan["limits"]["max_candidates"])
+        if any(p.get("graph_version", 1) != version for p in visible):
+            raise ValueError("profile and plan graph versions differ")
         eligible = catalog["eligible"]
         cases = {case["name"]: case for case in scenarios}
         lines = source.splitlines()
         graphs = {p["name"]: analyze(p, cases[p["name"]], eligible, lines) for p in visible}
-    except (IndexError, KeyError, TypeError) as error:
-        raise ValueError(f"invalid source evidence: {error}") from error
+    except (IndexError, KeyError, TypeError, ValueError, RuntimeError) as error:
+        raise ValueError(f"source graph evidence ({type(error).__name__}): {error}") from error
     catalog["analysis"] = graphs
     ranked = sorted((item for scene in graphs.values() for item in scene["opportunities"]), key=ranking)
     for candidate in eligible:
@@ -296,7 +299,7 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
     proposal_plan = job.get("proposal")
     proposal_strategy = proposal_plan.get("strategy", "legacy") if proposal_plan else "legacy"
     if not torch.cuda.is_available():
-        raise ValueError("CUDA is required for source measurement")
+        raise RuntimeError("CUDA is required for source measurement")
     with execution_lock(directory / "optimization.lock"), execution_lock(Path.home() / ".kernalagent/gpu-benchmark.lock"), torch.no_grad():
         runtime = sysinfo()
         conditions = {"source_sha256": job["source_sha256"], "inputs_sha256": job["inputs_sha256"], "runtime": runtime,
@@ -356,8 +359,10 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
                                               references=references, seed=seed[2] if seed else None)
         del cases, references
         rewrites = {item.id: item for item in find_rewrites(source, job["entry"])}
-        catalog, _ = cached(directory / "selection.json", context, lambda: search_catalog(
-            conditions, rewrites.values(), profiles, source, inputs_settings["scenarios"]))
+        catalog = search_catalog(conditions, rewrites.values(), profiles, source, inputs_settings["scenarios"])
+        stored, reused = cached(directory / "selection.json", context, lambda: catalog)
+        if reused and fingerprint(stored) != fingerprint(catalog):
+            raise ValueError("stored selection differs from source graph and profile")
         propose_candidate = None
         if proposal_plan:
             hints = [item for scene in catalog.get("analysis", {}).values() for item in scene["opportunities"]]
@@ -546,7 +551,7 @@ def verify_search(bundle, summary, names):
     if proposal_plan != summary.get("proposal"):
         raise ValueError("source proposal plan differs from summary")
     catalog = sealed("selection.json", context)
-    if catalog != summary["selection"]:
+    if fingerprint(catalog) != fingerprint(summary["selection"]):
         raise ValueError("source search catalog differs")
     profiles = sealed("profile.json", context)
     execution = {}
@@ -588,7 +593,7 @@ def verify_search(bundle, summary, names):
                 raise ValueError(f"captured replay fingerprints or reference check differ: {case['name']}")
             verify_output_errors(case, check)
     rewrites = {item.id: item for item in find_rewrites(syntax, summary["entry"])}
-    if catalog != search_catalog(plan, rewrites.values(), profiles, syntax, inputs["scenarios"]):
+    if fingerprint(catalog) != fingerprint(search_catalog(plan, rewrites.values(), profiles, syntax, inputs["scenarios"])):
         raise ValueError("source search candidates differ from source or measured hotspots")
     if proposal_plan:
         facts, _ = visible_evidence(profiles, inputs, proposal_plan["holdouts"], proposal_plan["frozen"])

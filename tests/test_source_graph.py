@@ -13,7 +13,7 @@ from kernalagent.activity import activity_stats, attribute
 from kernalagent.experiment import load_object, save_result
 from kernalagent.pair import fingerprint
 from kernalagent.source_graph import analyze, references
-from kernalagent.source_runtime import load_entry, profile_entry
+from kernalagent.source_runtime import inputs_for, load_entry, profile_entry
 from kernalagent.workbench import Workbench, export_source_zip
 
 
@@ -46,13 +46,13 @@ class ActivityTests(unittest.TestCase):
 
 @unittest.skipUnless(torch.cuda.is_available(), "CUDA required")
 class GraphTests(unittest.TestCase):
-    def profile(self, expression):
+    def profile(self, expression, *, version=2, layout="contiguous"):
         code = "import torch\ndef helper(x): return x.sigmoid()\ndef entry(x):\n    " + expression
         path = Path("entry.py")
         fn = load_entry(code, path, "entry")
-        x = torch.randn(16, 32, device="cuda")
-        case = {"name": "visible", "args": [{"shape": [16, 32], "dtype": "float32"}]}
-        profile = profile_entry(fn, path, (x,), graph=True)
+        case = {"name": "visible", "args": [{"shape": [16, 32], "dtype": "float32", "layout": layout}], "seed": 17}
+        inputs, _ = inputs_for(case)
+        profile = profile_entry(fn, path, inputs, graph=True, graph_version=version)
         for i, row in enumerate(profile["rows"], 1):
             row.update(id=f"visible/op-{i}", expression=code.splitlines()[row["line"] - 1].strip())
         graph = profile["graph"]
@@ -89,7 +89,56 @@ class GraphTests(unittest.TestCase):
                 if expected:
                     self.assertEqual(a["operator"], b["operator"])
                     self.assertEqual(a["line"], b["line"])
-                    self.assertTrue(next(o for o in scene["opportunities"] if o["kind"] == "reuse")["overlaps"])
+                    reuse = next(o for o in scene["opportunities"] if o["kind"] == "reuse")
+                    if "half" in expr:
+                        self.assertEqual(scene["opportunities"], [reuse])
+                        self.assertEqual(reuse["potential_bytes"], 1024)
+                    else:
+                        (joint,) = reuse["alternatives"].values()
+                        self.assertEqual(joint, {"activities": rows["n2"]["activity_ids"], "tensors": ["n2.0"]})
+
+    def test_user_containers_roundtrip(self):
+        for expr, expected in [
+            ("x", ["i0"]),
+            ("x,x", ["i0", "i0"]),
+            ("[x,x.sin()]", ["i0", "n1.0"]),
+            ('{"ref":x}', ["i0"]),
+            ('{"ref":"i0"}', []),
+            ('{"ref":"n1.0"}', []),
+            ('{"ref":{"ref":x}}', ["i0"]),
+            ('{"scores":{"ref":x.sin()}}', ["n1.0"]),
+            ('{"a":x,"b":x,"c":[x.cos(),None]}', ["i0", "i0", "n1.0"]),
+            ('{"type":"tensor","value":x}', ["i0"]),
+            ('{"result":(x,{"value":x.relu()})}', ["i0", "n1.0"]),
+            ('{"id":0,"ref":x.sigmoid()*x,"tensor":[None,True],"node":1.5,"outputs":"n3.0"}', ["n2.0"]),
+        ]:
+            with self.subTest(expr=expr):
+                graph, scene, _ = self.profile("return " + expr)
+                tree = json.loads(json.dumps(graph["returns"]))
+                self.assertEqual(tree, graph["returns"])
+                self.assertEqual(list(references(tree)), expected)
+                self.assertEqual(scene["values"]["i0"]["return_count"], expected.count("i0"))
+                if expr.startswith("{"):
+                    self.assertIn("dict", tree)
+                elif expr == "x,x":
+                    self.assertIn("tuple", tree)
+                elif expr.startswith("["):
+                    self.assertIn("list", tree)
+
+    def test_materialization_constraints(self):
+        for expr, kinds in [("x,x.clone()", ["copy"]), ("x.half().float()", ["cast", "roundtrip"])]:
+            with self.subTest(expr=expr):
+                graph, scene, _ = self.profile("return " + expr)
+                facts = [v["materialization"] for v in scene["values"].values() if "materialization" in v]
+                self.assertEqual([item["kind"] for item in facts], kinds)
+                self.assertTrue(facts[-1]["output_storage"])
+                self.assertFalse(scene["opportunities"])
+        graph, scene, _ = self.profile("return torch.cat([x, x[:1].expand_as(x)])")
+        self.assertTrue(scene["complete"])
+        self.assertEqual(graph["values"]["n2.0"]["stride"], [0, 1])
+        _, scene, _ = self.profile("x=x[:,:16]; y=x.t(); return (x@y)+(y@x)")
+        self.assertTrue(any("锚点" in note for note in scene["limitations"]))
+        self.assertFalse(scene["opportunities"])
 
     def test_view_copy_and_mutation_degradation(self):
         graph, scene, _ = self.profile("return x.permute(1,0)")
@@ -102,11 +151,20 @@ class GraphTests(unittest.TestCase):
         (item,) = scene["opportunities"]
         self.assertEqual((item["kind"], item["logical_bytes"]), ("layout", 2048))
         self.assertGreater(item["activity_us_per_call"], 0)
+        self.assertEqual(item["potential_bytes"], 0)
         _, scene, profile = self.profile("return x.clone().relu_()")
         self.assertFalse(scene["complete"])
         self.assertIn("mutable", scene["limitations"][0])
         self.assertTrue(profile["rows"])
         self.assertFalse(scene["opportunities"])
+
+    def test_versioned_layout_and_return_evidence(self):
+        for version in (1, 2):
+            with self.subTest(version=version):
+                graph, scene, _ = self.profile("return x, x.clone()", version=version, layout="strided")
+                self.assertEqual(graph["values"]["i0"]["stride"], [64, 2])
+                self.assertEqual([r["kind"] for r in scene["opportunities"]], ["layout"] if version == 1 else [])
+                self.assertEqual(isinstance(graph["returns"], dict), version == 2)
 
     def test_epilogue_excludes_matmul(self):
         _, scene, profile = self.profile("return torch.nn.functional.silu(x @ x.T + 0.25)")
@@ -136,31 +194,63 @@ class GraphTests(unittest.TestCase):
             source_task.run_source(root, job, files / "source.py", files / "inputs.json")
             export_source_zip(root)
             originals = {name: load_object(root / name) for name in ("profile.json", "selection.json", "summary.json")}
-            for attack in ("node", "activity", "duplicate", "amount", "ranking", "reference", "dependency"):
+            # Mutate one relation per copy and reseal every dependent checkpoint.
+            attacks = {
+                "input": {
+                    "shape": [32, 16],
+                    "stride": [0, 0],
+                    "element_bytes": 8,
+                    "offset": 2,
+                    "dtype": "torch.int32",
+                    "device": "cpu",
+                    "contiguous": False,
+                },
+                "output": {"storage": "n3.0", "offset": False, "shape": [-1, 32], "stride": [1], "element_bytes": True},
+                "row": {
+                    "shapes": [[111, 222], [333, 444]],
+                    "line": True,
+                    "gpu_span_us": 0,
+                    "node": "absent",
+                    "activity_ids": [9999],
+                    "kernel_count": True,
+                    "cuda_us": 12345.6789,
+                },
+                "event": {"start_us": -1, "duration_us": -1, "correlation": False, "stream": -1},
+                "region": {"activity_us_per_call": 12345.6789, "evidence": ["missing"]},
+                "graph": {"returns": {"ref": "unknown"}},
+                "profile": {"graph_version": 1, "repeats": True},
+            }
+            changes = [(group, k, v) for group, fields in attacks.items() for k, v in fields.items()]
+            for group, key, value in changes + [(k, None, None) for k in ("duplicate", "ranking", "dependency")]:
                 docs = copy.deepcopy(originals)
                 profile = docs["profile.json"]["result"][0]
                 scene = docs["selection.json"]["result"]["analysis"]["visible"]
+                graph = profile["graph"]
                 row = profile["rows"][0]
-                match attack:
-                    case "node":
-                        row["node"] = "absent"
-                    case "activity":
-                        row["activity_ids"] = [9999]
-                    case "duplicate":
-                        row["activity_ids"].append(row["activity_ids"][-1])
-                    case "amount":
-                        row["cuda_us"] += 10
-                    case "ranking":
-                        scene["opportunities"].reverse()
-                    case "reference":
-                        scene["opportunities"][0]["evidence"] = ["missing"]
-                    case "dependency":
-                        profile["graph"]["nodes"][1]["arguments"][0][0]["ref"] = "n99.0"
+                if group == "duplicate":
+                    row["activity_ids"].append(row["activity_ids"][-1])
+                elif group == "ranking":
+                    scene["opportunities"].reverse()
+                elif group == "dependency":
+                    graph["nodes"][1]["arguments"][0][0]["ref"] = "n99.0"
+                else:
+                    targets = {
+                        "input": graph["values"]["i0"],
+                        "output": graph["values"]["n1.0"],
+                        "row": row,
+                        "event": profile["activities"][0],
+                        "region": scene["opportunities"][0],
+                        "graph": graph,
+                        "profile": profile,
+                    }
+                    targets[group][key] = value
+                    if key == "stride" and group == "input":
+                        targets[group]["contiguous"] = False
                 scene["profile_sha256"] = fingerprint(profile)
                 docs["summary.json"]["selection"] = docs["selection.json"]["result"]
                 for name, record in docs.items():
                     if name != "summary.json":
                         record["sha256"] = fingerprint(record["result"])
                     save_result(root / name, record)
-                with self.subTest(attack=attack), self.assertRaises(ValueError):
+                with self.subTest(group=group, field=key), self.assertRaises(ValueError):
                     export_source_zip(root)

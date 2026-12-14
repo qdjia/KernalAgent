@@ -8,6 +8,7 @@ import sys
 from .attention_input import tensor_bytes
 from .source_replay import capture_metadata, captured_digests, restore_arguments, restore_capture
 from .source_rules import parse_entry
+from .source_graph import Invocation, UnsupportedGraph, VERSION
 from .pair import fingerprint
 
 DTYPES = {"float16", "bfloat16", "float32", "bool", "int64"}
@@ -282,7 +283,7 @@ def guard(rewrite, parameters, cases):
     return None
 
 
-def profile_entry(function, filename, inputs, *, repeats=3, execution=False, graph=False):
+def profile_entry(function, filename, inputs, *, repeats=3, execution=False, graph=False, graph_version=VERSION):
     import torch
     from torch.utils._python_dispatch import TorchDispatchMode
     from torch.utils._pytree import tree_leaves
@@ -291,7 +292,6 @@ def profile_entry(function, filename, inputs, *, repeats=3, execution=False, gra
     from time import perf_counter
 
     from .activity import capture_trace, read_trace
-    from .source_graph import Invocation
 
     labels, dispatches = {}, []
 
@@ -305,8 +305,10 @@ def profile_entry(function, filename, inputs, *, repeats=3, execution=False, gra
         start = perf_counter()
         try:
             yield
-        except (ValueError, RuntimeError) as error:
+        except UnsupportedGraph as error:
             failure_reason = str(error)
+        except RuntimeError as error:
+            raise ValueError(f"graph metadata at dispatch {ordinal}: {error}") from error
         capture_ms += (perf_counter() - start) * 1000
 
     class Capture(TorchDispatchMode):
@@ -343,7 +345,7 @@ def profile_entry(function, filename, inputs, *, repeats=3, execution=False, gra
             ordinal = 0
             if graph and not failure_reason:
                 with observe():
-                    invocation = Invocation(inputs)
+                    invocation = Invocation(inputs, graph_version)
             with Capture():
                 result = function(*inputs)
             if graph and not failure_reason:
@@ -372,6 +374,9 @@ def profile_entry(function, filename, inputs, *, repeats=3, execution=False, gra
     if graph:
         if any(row["calls"] != repeats for row in rows):
             failure_reason = failure_reason or "incomplete dispatch scopes across profiler repetitions"
+        if graph_version != 1:
+            result["graph_version"] = graph_version
+            result["device"] = str(next(x.device for x in inputs if isinstance(x, torch.Tensor)))
         result["capture_ms"] = capture_ms
         result["graph"] = {"reason": failure_reason} if failure_reason else observation
     if execution:

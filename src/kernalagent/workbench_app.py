@@ -548,13 +548,13 @@ def show_source_results(source, run_id):
                          "加速比": round(timing["speedup"], 3) if timing else None})
         st.dataframe(rows, hide_index=True)
     if summary["selection"].get("analysis"):
-        from kernalagent.source_graph import graph_report
+        from kernalagent.source_graph_report import graph_report
 
         st.subheader("计算图与优化机会")
         st.caption("节点与区域按每次调用均摊，CPU 范围含追踪开销。区域可能重叠，逻辑字节不代表显存流量。策略验证覆盖完整入口。")
         for scene in graph_report(summary, profiles).values():
             st.markdown(f"**{scene['title']}**")
-            for note in scene["limitations"]:
+            for note in scene["limitations"] + scene["materials"][:5]:
                 st.caption(note)
             st.dataframe([{"节点":r["node"],"行":r["line"],"ATen":r["operator"],"GPU µs":r["activity_us"],
                            "Kernel µs":r["kernel_us"], "Kernel 数":r["kernels"], "CPU µs":r["cpu_scope_us"],
@@ -563,7 +563,7 @@ def show_source_results(source, run_id):
                 st.caption("排序依据 · " + scene["ranking_basis"])
                 st.dataframe([{"排名":r["rank"],"方向":r["kind"],"源码行":str(r["lines"]), "依据":r["confidence"],
                                "区域 µs": r["activity_us_per_call"], "另计矩阵 µs": r.get("matrix_us_per_call"),
-                               "逻辑 B": r["logical_bytes"], "假设": r["benefit"],
+                               "逻辑 B": r["logical_bytes"], "可减少 B（假设）": r.get("potential_bytes"), "假设": r["benefit"],
                                "约束":r["constraints"], "策略与实测":str(r["trial_outcomes"]) if r["strategies"] else "无适用规则",
                                "已推荐":r["recommended"]} for r in scene["opportunities"]], hide_index=True)
             else:

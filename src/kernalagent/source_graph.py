@@ -4,17 +4,23 @@ import math
 from collections import Counter, defaultdict
 
 from .activity import activity_stats
+from .attention_input import ELEMENT_BYTES
 from .pair import fingerprint
 
-VERSION = 1
+VERSION = 2
+
+
+class UnsupportedGraph(ValueError):
+    """The operation ran, but its dataflow cannot be represented reliably."""
 
 
 class Invocation:
     """One eager call. Weak identity for live Tensor objects, weak storage handles for views."""
 
-    def __init__(self, inputs):
+    def __init__(self, inputs, version=VERSION):
         from torch.utils.weak import WeakIdKeyDictionary
 
+        self.version = version
         self.refs = WeakIdKeyDictionary()
         self.storage = {}
         self.values = {}
@@ -32,12 +38,16 @@ class Invocation:
                 return value
             if isinstance(value, (torch.dtype, torch.device, torch.memory_format, torch.layout)):
                 return str(value)
-            raise ValueError(f"unsupported argument {type(value).__name__}")
+            raise UnsupportedGraph(f"unsupported argument {type(value).__name__}")
         if name is None:
             ref = self.refs.get(value)
             if ref is None:
-                raise ValueError("tensor producer outside the observed entry")
+                raise UnsupportedGraph("tensor producer outside the observed entry")
             return {"ref": ref}
+        if value.layout != torch.strided:
+            raise UnsupportedGraph(f"unsupported tensor layout {value.layout}")
+        if str(value.dtype)[6:] not in WIDTHS:
+            raise UnsupportedGraph(f"unsupported tensor dtype {value.dtype}")
         storage = self.storage.setdefault(StorageWeakRef(value.untyped_storage()), name)
         self.values[name] = {
             "shape": list(value.shape),
@@ -52,18 +62,30 @@ class Invocation:
         self.refs[value] = name
         return {"ref": name}
 
+    def encode(self, value):
+        # Encode every container, including user dictionaries, before serializing.
+        if self.version == 1:
+            from torch.utils._pytree import tree_map
+
+            return tree_map(lambda x: self.record(x, None), value)
+        if isinstance(value, dict):
+            return {"dict": [[k, self.encode(v)] for k, v in value.items()]}
+        if isinstance(value, (tuple, list)):
+            return {"tuple" if isinstance(value, tuple) else "list": [self.encode(v) for v in value]}
+        return self.record(value, None)
+
     def operation(self, func, line, args, kwargs, output):
         import torch
-        from torch.utils._pytree import tree_leaves, tree_map
+        from torch.utils._pytree import tree_leaves
 
         if func._schema.is_mutable:
-            raise ValueError(f"mutable operation {func} at line {line}, alias versions unknown")
+            raise UnsupportedGraph(f"mutable operation {func} at line {line}, alias versions unknown")
         key = f"n{len(self.nodes) + 1}"
-        arguments = tree_map(lambda x: self.record(x, None), [list(args), kwargs])
+        arguments = [[self.encode(x) for x in args], self.encode(kwargs)]
         outputs = []
         for i, t in enumerate(tree_leaves(output)):
             if not isinstance(t, torch.Tensor):
-                raise ValueError(f"scalar extracted by {func} at line {line}, dataflow unknown")
+                raise UnsupportedGraph(f"scalar extracted by {func} at line {line}, dataflow unknown")
             outputs.append(self.record(t, f"{key}.{i}")["ref"])
         self.nodes.append(
             {
@@ -78,71 +100,188 @@ class Invocation:
         )
 
     def finish(self, result):
-        from torch.utils._pytree import tree_map
-
         return {
             "inputs": self.inputs,
             "nodes": self.nodes,
             "values": self.values,
-            "returns": tree_map(lambda x: self.record(x, None), result),
+            "returns": self.encode(result),
         }
 
 
-def references(tree):
+def references(tree, *, version=VERSION, container=True):
+    """Visit tensor leaves in order, preserving repeated returns and ignoring dictionary keys."""
     if isinstance(tree, dict):
         if set(tree) == {"ref"}:
+            if not isinstance(tree["ref"], str):
+                raise ValueError("ambiguous tensor reference")
             yield tree["ref"]
+            return
+        if version == 1:
+            children = tree.values()
+        elif set(tree) == {"dict"}:
+            pairs = tree["dict"]
+            if not isinstance(pairs, list) or any(
+                not isinstance(p, list) or len(p) != 2 or type(p[0]) is not str for p in pairs
+            ):
+                raise ValueError("invalid dictionary entries")
+            children = dict(pairs).values()
+            if len(children) != len(pairs):
+                raise ValueError("duplicate dictionary keys")
+        elif set(tree) in ({"tuple"}, {"list"}):
+            children = next(iter(tree.values()))
+            if not isinstance(children, list):
+                raise ValueError("invalid sequence")
         else:
-            yield from references(list(tree.values()))
-    elif isinstance(tree, (list, tuple)):
-        for item in tree:
-            yield from references(item)
+            raise ValueError("unknown graph container")
+    elif isinstance(tree, (tuple, list)):
+        if version != 1 and not container:
+            raise ValueError("untagged graph container")
+        children = tree
+    else:
+        if isinstance(tree, float) and not math.isfinite(tree):
+            raise ValueError("non-finite scalar")
+        return
+    for item in children:
+        yield from references(item, version=version, container=isinstance(tree, (list, tuple)))
 
 
-def dataflow(graph, rows, arguments):
-    """Validate topological order. Tensor consumers count operations, not argument occurrences."""
+WIDTHS = {
+    **ELEMENT_BYTES,
+    "int64": 8,
+    "int32": 4,
+    "int16": 2,
+    "uint8": 1,
+    "int8": 1,
+    "float64": 8,
+    "uint16": 2,
+    "uint32": 4,
+    "uint64": 8,
+    "complex32": 4,
+    "complex64": 8,
+    "complex128": 16,
+}
+VIEWS = {
+    "view",
+    "_unsafe_view",
+    "transpose",
+    "t",
+    "permute",
+    "expand",
+    "slice",
+    "select",
+    "detach",
+    "squeeze",
+    "unsqueeze",
+    "as_strided",
+    "alias",
+    "split",
+    "unbind",
+}
+
+
+def valid_dims(dims):
+    return isinstance(dims, list) and all(type(n) is int and n >= 0 for n in dims)
+
+
+def check_layout(meta):
+    shape, stride = meta["shape"], meta["stride"]
+    if (
+        not valid_dims(shape)
+        or not valid_dims(stride)
+        or len(shape) != len(stride)
+        or type(meta["offset"]) is not int
+        or meta["offset"] < 0
+        or type(meta["element_bytes"]) is not int
+        or meta["element_bytes"] <= 0
+        or not isinstance(meta["dtype"], str)
+        or not meta["dtype"].startswith("torch.")
+        or WIDTHS.get(meta["dtype"][6:]) != meta["element_bytes"]
+    ):
+        raise ValueError("invalid tensor shape, stride, offset or dtype width")
+    # Singleton axes may carry arbitrary strides. Empty strided tensors are contiguous.
+    dense, step, contiguous = [], 1, True
+    for n, actual in zip(reversed(shape), reversed(stride)):
+        dense.append(step)
+        contiguous &= n == 1 or actual == step
+        step *= n
+    if meta["contiguous"] is not (step == 0 or contiguous):
+        raise ValueError("inconsistent tensor contiguity")
+    return dense[::-1]
+
+
+def validated_inputs(graph, arguments, device):
+    """Generated inputs use dense storage or every second element. Captures specify exact strides."""
     values = graph["values"]
-    consumers = defaultdict(set)
+    dense = {ref: check_layout(meta) for ref, meta in values.items()}
     seen = set()
     for i, (item, arg) in enumerate(zip(graph["inputs"], arguments, strict=True)):
         if "scalar" in arg:
-            if item != arg["scalar"]:
+            if type(item) is not type(arg["scalar"]) or item != arg["scalar"]:
                 raise ValueError("graph scalar differs from input")
             continue
         key = f"i{i}"
         meta = values[key]
+        factor = 2 if arg.get("layout") == "strided" else 1
+        stride = arg.get("stride", [n * factor for n in dense[key]])
         if (
             item != {"ref": key}
             or meta["shape"] != arg["shape"]
             or meta["dtype"] != "torch." + arg["dtype"]
-            or ("stride" in arg and meta["stride"] != arg["stride"])
+            or meta["stride"] != stride
+            or meta["storage"] != key
+            or meta["offset"] != 0
+            or meta["device"] != device
         ):
             raise ValueError("graph tensor differs from input")
         seen.add(key)
-    nodes = {}
+    return seen
+
+
+def dataflow(graph, rows, arguments, version, device):
+    """Validate topological order. Count consumer operations, not argument occurrences."""
+    values = graph["values"]
+    seen = validated_inputs(graph, arguments, device)
+    consumers = defaultdict(set)
+    nodes, types = {}, {}
     for index, node in enumerate(graph["nodes"], 1):
         key = node["id"]
         row = rows[key]
         if key != f"n{index}" or node["operator"] != row["operator"] or node["line"] != row["line"]:
             raise ValueError("dispatch identity differs from graph")
+        if any(type(node[tag]) is not bool for tag in ("pointwise", "random")) or type(node["line"]) is not type(
+            row["line"]
+        ):
+            raise ValueError("invalid dispatch metadata")
         nodes[key] = node
-        for ref in references(node["arguments"]):
+        positional, kwargs = node["arguments"]
+        if not isinstance(positional, list) or not isinstance(kwargs, dict) or version >= 2 and set(kwargs) != {"dict"}:
+            raise ValueError("invalid dispatch argument structure")
+        refs = list(references(node["arguments"], version=version))
+        for ref in refs:
             if ref not in seen:
                 raise ValueError("missing or forward tensor reference")
             consumers[ref].add(key)
+        shapes = [values[x["ref"]]["shape"] for x in positional if isinstance(x, dict) and set(x) == {"ref"}]
+        if row["shapes"] != shapes:
+            raise ValueError("hotspot shapes differ from direct positional tensors")
+        namespace, _, operator = node["operator"].partition(".")
+        op = types[key] = operator.partition(".")[0] if namespace == "aten" else None
+        sources = {values[r]["storage"] for r in refs}
         for j, ref in enumerate(node["outputs"]):
             if ref != f"{key}.{j}":
                 raise ValueError("invalid tensor output identity")
+            owner = values[ref]["storage"]
+            if ((owner != ref or op in VIEWS) and owner not in sources) or (op in COPY and owner != ref):
+                raise ValueError("storage differs from dispatch inputs or alias contract")
             seen.add(ref)
-            if values[ref]["storage"] not in seen:
-                raise ValueError("invalid storage reference")
-    returned = set(references(graph["returns"]))
-    if seen != values.keys() or not returned <= seen or rows.keys() != nodes.keys():
+            sources.add(owner)
+    returned = Counter(references(graph["returns"], version=version, container=False))
+    if seen != values.keys() or not returned.keys() <= seen or rows.keys() != nodes.keys():
         raise ValueError("graph and profile references differ")
     facts = {}
     for ref, meta in values.items():
         owner = meta["storage"]
-        if owner not in values or values[owner]["storage"] != owner or len(meta["shape"]) != len(meta["stride"]):
+        if values[owner]["device"] != meta["device"]:
             raise ValueError("invalid tensor metadata")
         facts[ref] = {
             "bytes": math.prod(meta["shape"]) * meta["element_bytes"],
@@ -151,7 +290,36 @@ def dataflow(graph, rows, arguments):
             "alias": owner != ref,
             "input_storage": owner.startswith("i"),
         }
-    return nodes, facts
+        if version >= 2:
+            facts[ref]["return_count"] = returned[ref]
+    if version >= 2:
+        exposed = {values[r]["storage"] for r in returned}
+        for key, op in types.items():
+            if op not in COPY:
+                continue
+            node = nodes[key]
+            source = node["arguments"][0][0]["ref"]
+            (ref,) = node["outputs"]
+            before, after = values[source], values[ref]
+            if before["dtype"] != after["dtype"]:
+                kind = "cast"
+                upstream = facts[source].get("materialization")
+                if upstream and upstream["from_dtype"] == after["dtype"]:
+                    kind = "roundtrip"
+            elif before["stride"] != after["stride"]:
+                kind = "layout"
+            else:
+                kind = "copy"
+            facts[ref]["materialization"] = {
+                "kind": kind,
+                "source": source,
+                "from_dtype": before["dtype"],
+                "to_dtype": after["dtype"],
+                "output_storage": ref in exposed,
+            }
+            if ref in exposed and before["storage"] in exposed:
+                facts[ref]["materialization"]["independent_outputs"] = True
+    return nodes, types, facts
 
 
 def coverage(events, linked):
@@ -205,11 +373,8 @@ GUIDANCE = {
 }
 
 
-def regions(nodes, values, facts):
+def regions(nodes, types, values, facts, version, notes):
     """Yield (kind, participating ops, cost-bearing ops, possibly avoidable materializations)."""
-    types = {
-        k: node["operator"].split(".")[1] if node["operator"].startswith("aten.") else None for k, node in nodes.items()
-    }
     aliases = {v["storage"] for k, v in values.items() if k != v["storage"]}
     edges = {}
     duplicates = defaultdict(list)
@@ -222,7 +387,21 @@ def regions(nodes, values, facts):
             continue
         op = types[key]
         if op in COPY:
-            yield "layout", {key}, {key}, {ref}
+            if version == 1:
+                yield "layout", {key}, {key}, {ref}
+            else:
+                material = fact["materialization"]
+                # An independent return must still exist. Layout changes can be
+                # produced directly; a precision conversion cannot simply vanish.
+                if material.get("independent_outputs"):
+                    continue
+                if material["kind"] == "layout" or (
+                    material["kind"] == "copy"
+                    and not material["output_storage"]
+                    and ref not in aliases
+                    and len(fact["consumers"]) == 1
+                ):
+                    yield "layout", {key}, {key}, {ref}
         if op in PURE and ref not in aliases and not fact["returned"] and fact["consumers"]:
             duplicates[fingerprint([node["operator"], node["arguments"], values[ref]["dtype"]])].append(key)
         if (
@@ -267,6 +446,9 @@ def regions(nodes, values, facts):
             todo.update(chains.pop(key) - part)
         internal = {nodes[k]["outputs"][0] for k in part if edges.get(k) in part}
         anchors = {k for k in part if types[k] in MATRIX}
+        if version >= 2 and len(anchors) > 1:
+            notes.append("矩阵分支 " + ", ".join(sorted(anchors)) + " 汇合，无法确定唯一后处理锚点，未计融合收益。")
+            continue
         if anchors:
             yield "epilogue", part, part - anchors, internal
         elif any(types[k] in REDUCTIONS for k in part):
@@ -275,21 +457,36 @@ def regions(nodes, values, facts):
             yield "pointwise", part, part, internal
 
 
+def valid_time(value):
+    return type(value) in (int, float) and math.isfinite(value) and value >= 0
+
+
 def verified_scopes(profile, case, source_lines):
     """Check activity identities and totals before deriving region costs."""
     graph = profile["graph"]
     events = profile["activities"]
     repeats = profile["repeats"]
+    if not isinstance(graph, dict):
+        raise ValueError("invalid graph evidence")
     complete = "reason" not in graph
     notes = [s for s in (profile["limitation"], graph.get("reason")) if s]
+    if not complete and (set(graph) != {"reason"} or not isinstance(graph["reason"], str) or not graph["reason"]):
+        raise ValueError("invalid degraded graph")
+    if not valid_time(profile["capture_ms"]) or profile["timing"] != "kineto_linked_activity_us":
+        raise ValueError("invalid profile timing")
     if type(repeats) is not int or repeats < 1:
         raise ValueError("invalid profiler repeat count")
     rows = {}
     owners = defaultdict(set)
     for event in events:
         if (
-            event["duration_us"] < 0
-            or not math.isfinite(event["duration_us"])
+            not valid_time(event["duration_us"])
+            or not valid_time(event["start_us"])
+            or type(event["stream"]) is not int
+            or event["stream"] < 0
+            or (
+                event["correlation"] is not None and (type(event["correlation"]) is not int or event["correlation"] < 0)
+            )
             or event["kind"] not in ("kernel", "gpu_memcpy", "gpu_memset")
         ):
             raise ValueError("invalid GPU activity")
@@ -301,7 +498,12 @@ def verified_scopes(profile, case, source_lines):
         line = row["line"]
         if (
             line is not None
-            and not 1 <= line <= len(source_lines)
+            and (type(line) is not int or not 1 <= line <= len(source_lines))
+            or type(row["calls"]) is not int
+            or row["calls"] < 1
+            or not valid_time(row["cpu_us"])
+            or not valid_time(row["cpu_self_us"])
+            or not all(valid_dims(shape) for shape in row["shapes"])
             or row["id"] != f"{case['name']}/op-{i}"
             or row["expression"] != (source_lines[line - 1].strip() if line else None)
             or complete
@@ -311,11 +513,13 @@ def verified_scopes(profile, case, source_lines):
         ):
             raise ValueError("invalid dispatch scope or duplicate activity reference")
         stats = activity_stats(events, ids, profile["limitation"])
-        if any(row[field] != value for field, value in stats.items()):
+        if any(type(row[field]) is not type(value) or row[field] != value for field, value in stats.items()):
             raise ValueError("profile totals differ from linked device activities")
         rows[key] = row
         for j in ids:
             owners[j].add(key)
+    if any("ambiguous_scopes" in events[index] for index in owners) or (not events and not profile["limitation"]):
+        raise ValueError("inconsistent device activity attribution")
     linked = coverage(events, owners.keys())
     if any(len(keys) > 1 for keys in owners.values()):
         notes.append("shared scope activities counted once, attribution is not exclusive")
@@ -336,17 +540,30 @@ def verified_scopes(profile, case, source_lines):
 
 def analyze(profile, case, candidates, source_lines):
     """Rebuild all derived graph evidence without PyTorch or a model."""
+    version = profile.get("graph_version", 1)
+    if type(version) is not int or version not in (1, VERSION):
+        raise ValueError("unknown profile graph version")
     analysis, rows, owners = verified_scopes(profile, case, source_lines)
     if not analysis["complete"]:
         return analysis
     graph = profile["graph"]
     events = profile["activities"]
     repeats = profile["repeats"]
-    nodes, facts = dataflow(graph, rows, case["args"])
+    device = (
+        profile["device"]
+        if version >= 2
+        else next((meta["device"] for key, meta in graph["values"].items() if key.startswith("i")), None)
+    )
+    if not isinstance(device, str) or not device.startswith("cuda:") or not device[5:].isdigit():
+        raise ValueError("invalid source device")
+    nodes, types, facts = dataflow(graph, rows, case["args"], version, device)
     analysis.update(values=facts, operators=dict(Counter(n["operator"] for n in nodes.values())))
     result = analysis["opportunities"]
     total = analysis["coverage"]["all"]["us"]
-    for kind, region, affected, possible in regions(nodes, graph["values"], facts):
+    complete_evidence = not analysis["limitations"]
+    for kind, region, affected, possible in regions(
+        nodes, types, graph["values"], facts, version, analysis["limitations"]
+    ):
         order = sorted(region, key=lambda key: int(key[1:]))
         ids = {j for k in affected for j in rows[k]["activity_ids"]}
         # Shared work cannot be assigned exclusively to a post-op or a duplicate.
@@ -363,9 +580,7 @@ def analyze(profile, case, candidates, source_lines):
         )
         if kind in ("pointwise", "reduction"):
             supported = supported and kernels >= 2 * repeats
-        confidence = (
-            "observed" if supported and not analysis["limitations"] else "partial" if supported else "structural"
-        )
+        confidence = "observed" if supported and complete_evidence else "partial" if supported else "structural"
         item = {
             "id": f"{case['name']}/{kind}/" + "-".join(order),
             "kind": kind,
@@ -391,6 +606,19 @@ def analyze(profile, case, candidates, source_lines):
         item["potential_launch_reduction"] = (
             max(0, kernels / repeats - int(kind in ("pointwise", "reduction"))) if supported else None
         )
+        if version >= 2:
+            item["potential_bytes"] = item["logical_bytes"]
+            if kind == "layout" and any(facts[r]["materialization"]["output_storage"] for r in possible):
+                item.update(
+                    potential_bytes=0,
+                    potential_launch_reduction=None,
+                    benefit="尝试由上游直接生成目标布局，不能直接删除输出复制",
+                    constraints="保留输出独立存储、别名、连续性和步幅",
+                )
+            elif kind == "reuse" and any("materialization" in facts[r] for r in possible):
+                item.update(
+                    benefit="复用相同精度转换的结果，保留首次转换", constraints="保持舍入、目标 dtype 和输出别名"
+                )
         if kind == "epilogue":
             main = {j for k in region - affected for j in rows[k]["activity_ids"]}
             anchor = activity_stats(events, main, profile["limitation"])["cuda_us"]
@@ -401,128 +629,29 @@ def analyze(profile, case, candidates, source_lines):
     for item in result:
         for ref in item["nodes"] + item["activity_ids"]:
             uses[ref].add(item["id"])
+    by_id = {item["id"]: item for item in result}
     for item in result:
         related = set().union(*(uses[ref] for ref in item["nodes"] + item["activity_ids"]))
         item["overlaps"] = sorted(related - {item["id"]})
+        if version >= 2 and item["overlaps"]:
+            item["alternatives"] = {
+                other: {
+                    "activities": sorted(set(item["activity_ids"]).intersection(by_id[other]["activity_ids"])),
+                    "tensors": sorted(set(item["tensor_refs"]).intersection(by_id[other]["tensor_refs"])),
+                }
+                for other in item["overlaps"]
+            }
     return analysis
 
 
 def ranking(item):
-    """Evidence first, then availability, affected share, risk and possible work saved."""
+    """Rank evidence independently of strategy availability in v2."""
     return (
         ("observed", "partial", "structural").index(item["confidence"]),
-        not item["strategies"],
+        not item["strategies"] if "potential_bytes" not in item else item["potential_bytes"] == 0,
         -(item["share"] or 0),
         item["kind"] in ("reduction", "epilogue"),
         -(item["potential_launch_reduction"] or 0),
-        -item["logical_bytes"],
+        -item.get("potential_bytes", item["logical_bytes"]),
         item["id"],
     )
-
-
-def graph_report(summary, profiles):
-    """One presentation contract for the CLI, Markdown and the workbench."""
-    analysis = summary["selection"].get("analysis", {})
-    trials = {t["candidate_id"]: t for t in summary["attempts"]}
-    report = {}
-    for profile in profiles:
-        name = profile["name"]
-        if name not in analysis:
-            continue
-        scene = analysis[name]
-        graph = profile["graph"]
-        repeats = scene["repeats"]
-        totals = scene["coverage"]["all"]
-        ratio = totals["time_fraction"]
-        fraction = "未知" if ratio is None else f"{ratio:.1%}"
-        status = "完整" if scene["complete"] else "降级"
-        operators = (
-            Counter(scene["operators"]) if scene["complete"] else Counter(row["operator"] for row in profile["rows"])
-        )
-        top = ", ".join(op for op, _ in operators.most_common(3))
-        title = (
-            f"{name} · {status} · {len(graph.get('nodes', []))} 个操作 · GPU 活动关联 "
-            f"{totals['linked']}/{totals['count']} · 时间覆盖 {fraction} · {repeats} 次追踪 · {top}"
-        )
-        hot = []
-        for row in profile["rows"]:
-            hot.append(
-                {
-                    **{
-                        key: row[key]
-                        for key in (
-                            "node",
-                            "line",
-                            "operator",
-                            "expression",
-                            "activity_ids",
-                            "shapes",
-                            "calls",
-                            "gpu_span_us",
-                        )
-                    },
-                    "activity_us": row["cuda_us"] / repeats if row["cuda_us"] is not None else None,
-                    "kernel_us": row["kernel_us"] / repeats if row["kernel_us"] is not None else None,
-                    "kernels": row["kernel_count"] / repeats if row["kernel_count"] is not None else None,
-                    "cpu_scope_us": row["cpu_us"] / repeats,
-                    "evidence": row["id"],
-                }
-            )
-        # One strategy may cover several overlapping regions. Its benchmark
-        # measured the full entry and is referenced once, never split across regions.
-        checks = {}
-        for key, trial in trials.items():
-            if name in trial["correctness"]:
-                checks[key] = {
-                    "correct": trial["correctness"][name]["passed"],
-                    "verdict": trial["measurements"].get(name, {}).get("verdict"),
-                    "outcome": trial["outcome"],
-                    "evidence": trial["folder"] + "/attempt.json",
-                }
-        items = []
-        for rank, item in enumerate(scene["opportunities"], 1):
-            status = {key: trials[key]["outcome"] if key in trials else "untried" for key in item["strategies"]}
-            items.append(
-                {
-                    **item,
-                    "rank": rank,
-                    "trial_outcomes": status,
-                    "recommended": summary["selected"] in status,
-                    "implementation": "linked" if status else "no_eligible_rewrite",
-                }
-            )
-        report[name] = {
-            **scene,
-            "title": title,
-            "ranking_basis": "证据完整性、已有策略、受影响活动占比、数值风险、理论可减少提交、逻辑字节、稳定 ID",
-            "entry_checks": checks,
-            "hotspots": hot,
-            "opportunities": items,
-            "graph": graph,
-            "activities": profile["activities"],
-            "graph_version": VERSION,
-            "capture_ms": profile["capture_ms"],
-        }
-    return report
-
-
-def graph_lines(report):
-    for scene in report.values():
-        yield scene["title"]
-        yield scene["ranking_basis"]
-        yield from scene["limitations"]
-        for row in scene["hotspots"][:3]:
-            if row["activity_us"] is not None and row["activity_us"] > 0:
-                yield f"- {row['node']} L{row['line']} {row['operator']} · {row['activity_us']:.3f} µs/次 · {row['evidence']}"
-        if not scene["opportunities"]:
-            yield "当前证据未定位到可支持的优化区域。"
-        for item in scene["opportunities"][:5]:
-            cost = item["activity_us_per_call"]
-            label = "未知" if cost is None else f"{cost:.3f} µs/次"
-            if item.get("matrix_us_per_call") is not None:
-                label += f"（另计矩阵 {item['matrix_us_per_call']:.3f} µs/次）"
-            strategies = ", ".join(f"{k} ({v})" for k, v in item["trial_outcomes"].items()) or "无适用规则"
-            yield (
-                f"- {item['rank']}. {item['id']} · L{item['lines']} · {item['confidence']} · {label} · "
-                f"{item['benefit']} · {item['constraints']} · {strategies}"
-            )

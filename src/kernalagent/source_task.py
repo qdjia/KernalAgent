@@ -53,7 +53,9 @@ def sysinfo():
 
 
 def audit_call(journal, turn, role, settings, prompt, payload, validate, *, backend=None):
-    call = journal.call(turn, role, settings, backend if backend is not None else ChatBackend(), prompt, payload, validate)
+    # Scenario names are local search policy, not backend configuration.
+    public = {k: v for k, v in settings.items() if k not in ("holdouts", "visible_only")}
+    call = journal.call(turn, role, public, backend if backend is not None else ChatBackend(), prompt, payload, validate)
     # Diagnostic data is restricted to identifiers and validated structured output.
     return {key: value for key, value in call.items() if key != "raw_reply" and key not in CONNECTION_FIELDS}
 
@@ -258,7 +260,7 @@ def source_profiles(baseline, path, source, cases, references, settings, graph_v
             except (AssertionError, ValueError) as error:
                 raise InvalidInput(f"{name}: baseline replay differs from captured output: {error}") from error
         visible = name == "visible" if "final" in settings else name not in holdouts
-        profile = profile_entry(baseline, path, inputs, graph=bool(graph_version and visible))
+        profile = profile_entry(baseline, path, inputs, graph=bool(graph_version and visible), graph_version=graph_version)
         for index, row in enumerate(profile["rows"], 1):
             row["id"] = f"{case['name']}/op-{index}"
             row["expression"] = lines[row["line"] - 1].strip() if row["line"] else None

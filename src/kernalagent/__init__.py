@@ -313,7 +313,7 @@ def main() -> int:
                 elif args.optimize_command == "graph":
                     from io import BytesIO
                     from .experiment import load_object
-                    from .source_graph import graph_lines, graph_report
+                    from .source_graph_report import graph_lines, graph_report
                     from .source_task import open_source_evidence
                     from .workbench import export_source_zip
 

@@ -198,7 +198,7 @@ def proposal_decision(output):
     return {key: value for key, value in output.items() if key != "execution_fact_ids"}, None
 
 
-def propose(source, entry, goal, previous, choices, slot, plan, facts, layouts, journal, model, turn, backend, *, execution=None):
+def propose(source, entry, goal, previous, choices, slot, plan, facts, layouts, journal, model, turn, backend, *, execution=None, opportunities=()):
     frozen = plan["frozen"]
     strategy = plan.get("strategy", "legacy")
     action = {"candidate_id": slot, "reason": "sealed_proposal_replay" if frozen else "model_proposal",
@@ -246,6 +246,10 @@ def propose(source, entry, goal, previous, choices, slot, plan, facts, layouts, 
                "primitive_contracts": {"torch.addcmul(a,b,c)": "a + b*c", "torch.nn.functional.silu(x)": "x*sigmoid(x)",
                                        "torch.rsqrt(x)": "1/sqrt(x)", "torch.square(x)": "x*x"},
                "previous_attempts": feedback}
+    if opportunities:
+        payload["graph_regions"] = [{k: item[k] for k in ("id","lines","activity_us_per_call","logical_bytes",
+                                    "evidence","confidence","constraints")} for item in opportunities]
+        prompt += " Graph regions are hypotheses. Use visible hotspot IDs for citations, not graph IDs."
     if strategy == "contextual":
         tree, function = parse_entry(source, entry)
         payload["parameter_order"] = [arg.arg for arg in (*function.args.posonlyargs, *function.args.args)]

@@ -123,7 +123,7 @@ def show_source_form(workbench):
             st.error(redact(str(error)))
             return
     goal = st.text_input("优化目标", "保持输出一致，降低整段入口函数的 CUDA 延迟")
-    mode = st.selectbox("候选排序与审查", MODES, index=MODES.index("adaptive" if inputs_text else "rules"),
+    mode = st.selectbox("候选排序与审查", MODES, index=MODES.index("rules"),
                         help="仅控制排序和审查。输入建议和补丁生成需分别授权。")
     if inputs_text is None:
         assist = st.checkbox("授权向模型发送源码及目标，辅助推断一次")
@@ -131,7 +131,7 @@ def show_source_form(workbench):
     attempts = budget_cols[0].number_input("最多尝试候选", min_value=1, max_value=16, value=2)
     budget_text = budget_cols[1].text_input("配对预算", placeholder="留空则按候选上限分配")
     model_proposal = st.checkbox("让模型为无规则的入口提出补丁", help="向配置的模型发送源码和可见场景的布局及热点")
-    holdouts = st.text_input("隐藏验证场景", placeholder="例如 held_out，多个名称用逗号分隔") if model_proposal and inputs_text else ""
+    holdouts = st.text_input("隐藏验证场景", placeholder="例如 held_out，多个名称用逗号分隔") if inputs_text else ""
     trusted = st.checkbox("我信任并允许运行这份源码")
     ready = False
     if syntax:
@@ -547,8 +547,33 @@ def show_source_results(source, run_id):
                             (("原实现 µs", "baseline_ms"), ("候选 µs", "candidate_ms"), ("A/A 阈值 µs", "threshold_ms"))},
                          "加速比": round(timing["speedup"], 3) if timing else None})
         st.dataframe(rows, hide_index=True)
-    st.subheader("热点与源码位置")
-    for profile in profiles:
+    if summary["selection"].get("analysis"):
+        from kernalagent.source_graph import graph_report
+
+        st.subheader("计算图与优化机会")
+        st.caption("节点与区域按每次调用均摊，CPU 范围含追踪开销。区域可能重叠，逻辑字节不代表显存流量。策略验证覆盖完整入口。")
+        for scene in graph_report(summary, profiles).values():
+            st.markdown(f"**{scene['title']}**")
+            for note in scene["limitations"]:
+                st.caption(note)
+            st.dataframe([{"节点":r["node"],"行":r["line"],"ATen":r["operator"],"GPU µs":r["activity_us"],
+                           "Kernel µs":r["kernel_us"], "Kernel 数":r["kernels"], "CPU µs":r["cpu_scope_us"],
+                           "输入形状":str(r["shapes"]), "证据":r["evidence"]} for r in scene["hotspots"][:15]],hide_index=True)
+            if scene["opportunities"]:
+                st.caption("排序依据 · " + scene["ranking_basis"])
+                st.dataframe([{"排名":r["rank"],"方向":r["kind"],"源码行":str(r["lines"]), "依据":r["confidence"],
+                               "区域 µs": r["activity_us_per_call"], "另计矩阵 µs": r.get("matrix_us_per_call"),
+                               "逻辑 B": r["logical_bytes"], "假设": r["benefit"],
+                               "约束":r["constraints"], "策略与实测":str(r["trial_outcomes"]) if r["strategies"] else "无适用规则",
+                               "已推荐":r["recommended"]} for r in scene["opportunities"]], hide_index=True)
+            else:
+                st.caption("当前证据未定位到可支持的优化区域。")
+            with st.expander("张量布局、依赖、覆盖率与机会引用"):
+                st.json(scene, expanded=False)
+    remaining = [p for p in profiles if p["name"] not in summary["selection"].get("analysis", {})]
+    if remaining:
+        st.subheader("热点与源码位置")
+    for profile in remaining:
         st.markdown(f"**{profile['name']}**")
         if profile["timing"] != "kineto_linked_activity_us":
             st.caption("历史归档未区分同名 CPU 和 GPU 标记，仅展示原口径。")
@@ -623,7 +648,8 @@ def show_candidate_comparison(source, summary):
             verdict = "审查暂缓推荐"
         elif trial and trial["outcome"] == "passed" and summary["selected"]:
             verdict = "通过验收，排序靠后"
-        for label, hotspot in item["cuda_us_by_case"].items():
+        for label in cases:
+            hotspot = item["cuda_us_by_case"].get(label)
             result = trial["measurements"].get(label, {}) if trial else {}
             check = trial["correctness"][label]["passed"] if trial else None
             rows.append({"候选": item["id"], "源码行": f"{item['lines'][0]}–{item['lines'][1]}", "场景": label, "输入": cases[label],

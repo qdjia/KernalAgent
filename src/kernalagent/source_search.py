@@ -10,6 +10,7 @@ from .experiment import load_object, save_result, save_text
 from .model_api import model_settings
 from .pair import execution_lock, fingerprint
 from .portfolio import sha256
+from .source_graph import VERSION, analyze, graph_lines, graph_report, ranking
 from .source_rules import find_rewrites, rewrite_source
 from .source_replay import captured_digests
 from .source_runtime import materialize_cases, validate_inputs
@@ -65,13 +66,15 @@ def choose(remaining, previous, goal, budget, settings, journal, turn, backend):
     first = remaining[0]
     decision = {"candidate_id": first["id"], "reason": "highest_measured_hotspot", "audit": None,
                 "evidence": [first["top_hotspots"][0]["id"]], "legal": [row["id"] for row in remaining], "changed_order": False}
+    if first.get("opportunities"):
+        decision.update(reason="ranked_opportunity", opportunities=first["opportunities"])
     if len(remaining) == 1 or settings["mode"] == "rules":
         if len(remaining) == 1:
             decision["reason"] = "only_legal_candidate"
         return decision
 
     visible_only = settings.get("visible_only")
-    previous_facts = {} if visible_only else {f"attempt/{trial['candidate_id']}": trial["outcome"] for trial in previous}
+    previous_facts = {} if visible_only or settings.get("holdouts") else {f"attempt/{trial['candidate_id']}": trial["outcome"] for trial in previous}
     candidates = []
     for row in remaining:
         item = {key: row[key] for key in ("id", "strategy", "lines", "cuda_us_by_case", "top_hotspots")}
@@ -79,6 +82,8 @@ def choose(remaining, previous, goal, budget, settings, journal, turn, backend):
             item["cuda_us_by_case"] = {"visible": row["cuda_us_by_case"]["visible"]}
             item["top_hotspots"] = [fact for fact in row["top_hotspots"] if fact["id"].startswith("visible/")]
         item["fact_ids"] = [ref for ref in row["evidence"] if not visible_only or ref.startswith("visible/")]
+        if row.get("opportunities"):
+            item["opportunities"] = row["opportunities"][:3]
         candidates.append(item)
 
     def validate(content):
@@ -103,6 +108,9 @@ def choose(remaining, previous, goal, budget, settings, journal, turn, backend):
     if decision["audit"]["status"] == "validated":
         output = decision["audit"]["output"]
         decision.update(**output, reason="model_selected", changed_order=output["candidate_id"] != first["id"])
+        selected = next(item for item in remaining if item["id"] == output["candidate_id"])
+        if "opportunities" in selected:
+            decision["opportunities"] = selected["opportunities"]
     else:
         decision["reason"] = "model_fallback_hotspot_order"
     return decision
@@ -150,7 +158,7 @@ def review_podium(ranked, goal, mode, settings, journal, backend):
 
     def observations(item):
         return {f"performance/{item['candidate_id']}/{name}": {key: row[key] for key in ("speedup", "deltas_ms", "threshold_ms", "verdict")}
-                for name, row in item["measurements"].items() if not settings.get("visible_only") or name == "visible"}
+                for name, row in item["measurements"].items()}
 
     winner_facts = observations(best)
     facts = {ref: value for item in ranked[:2] for ref, value in observations(item).items()}
@@ -204,8 +212,26 @@ def search(directory, catalog, limits, settings, goal, context, journal, attempt
     stop = stop_reason(catalog, remaining, attempts, limits)
     progress("reviewing", None, attempts)
     ranked = podium(attempts)
+
+    def review_visible():
+        hidden = settings.get("holdouts")
+        if not hidden or not ranked:
+            return review_podium(ranked, goal, settings["mode"], settings, journal, backend)
+        # Recompute the trigger and ordering without holdout outcomes, including
+        # candidates that only failed on a private measurement.
+        visible = []
+        for trial in attempts:
+            results = {k: v for k, v in trial["measurements"].items() if k not in hidden}
+            checks = {k: v for k, v in trial["correctness"].items() if k not in hidden}
+            value, outcome = score(checks, results)
+            visible.append(dict(trial, measurements=results, score=value, outcome=outcome))
+        public = podium(visible)
+        if not public or public[0]["candidate_id"] != ranked[0]["candidate_id"]:
+            return {"reason": "private_selection", "audit": None, "withheld": None}
+        return review_podium(public, goal, settings["mode"], settings, journal, backend)
+
     review, _ = cached(directory / "final-review.json", fingerprint([context, attempts, stop]),
-                       lambda: review_podium(ranked, goal, settings["mode"], settings, journal, backend))
+                       review_visible)
     # Withholding a winner preserves the original. The reviewer only assessed the proposed winner.
     winner = ranked[0] if ranked and not review["withheld"] else None
     return {"attempts": attempts, "choices": choices, "review": review, "stop": stop, "remaining_budget": budget,
@@ -221,6 +247,38 @@ def proposal_catalog(rule_catalog, plan, limit):
     ids = [frozen["candidate_id"]] if frozen else ["proposal-2"] if plan.get("revision_seed") else [f"proposal-{index}" for index in range(1, limit + 1)]
     return {**rule_catalog, "eligible": [{"id": candidate_id, "strategy": "model"} for candidate_id in ids],
             "reason": "model proposals from visible profiling evidence"}
+
+
+def search_catalog(plan, rewrites, profiles, source, scenarios):
+    proposal = plan.get("proposal")
+    version = plan.get("graph_version")
+    if version and version != VERSION:
+        raise ValueError("unknown graph evidence version")
+    holdouts = (proposal or plan).get("holdouts", [])
+    if "input_digests" in plan:
+        holdouts = ["selection"]
+    visible = [p for p in profiles if not version or p["name"] not in holdouts]
+    try:
+        catalog = discover_candidates(rewrites, visible, source, plan["entry"], scenarios)
+        if not version:
+            return proposal_catalog(catalog, proposal, plan["limits"]["max_candidates"])
+        eligible = catalog["eligible"]
+        cases = {case["name"]: case for case in scenarios}
+        lines = source.splitlines()
+        graphs = {p["name"]: analyze(p, cases[p["name"]], eligible, lines) for p in visible}
+    except (IndexError, KeyError, TypeError) as error:
+        raise ValueError(f"invalid source evidence: {error}") from error
+    catalog["analysis"] = graphs
+    ranked = sorted((item for scene in graphs.values() for item in scene["opportunities"]), key=ranking)
+    for candidate in eligible:
+        candidate["opportunities"] = [item["id"] for item in ranked if candidate["id"] in item["strategies"]]
+    order = {item["id"]: i for i, item in enumerate(ranked)}
+    eligible.sort(key=lambda c: order[c["opportunities"][0]] if c["opportunities"] else len(order))
+    if eligible and eligible[0]["opportunities"]:
+        catalog.update(selected=eligible[0]["id"], reason="highest ranked linked opportunity")
+    elif ranked and not eligible:
+        catalog["reason"] = "structural opportunities found without an eligible measured rewrite"
+    return proposal_catalog(catalog, proposal, plan["limits"]["max_candidates"])
 
 
 def rejected_trial(candidate_id, folder, *, keep=False):
@@ -243,6 +301,10 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
         runtime = sysinfo()
         conditions = {"source_sha256": job["source_sha256"], "inputs_sha256": job["inputs_sha256"], "runtime": runtime,
                       "entry": job["entry"], "mode": job["mode"], "goal": job["goal"], "limits": limits, "contract": 2}
+        if job.get("graph_version") and not (proposal_plan or {}).get("revision_seed"):
+            conditions["graph_version"] = job["graph_version"]
+        if job.get("holdouts"):
+            conditions["holdouts"] = job["holdouts"]
         if job.get("quality_version"):
             conditions["quality_version"] = job["quality_version"]
         if proposal_plan:
@@ -286,6 +348,7 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
                                reviewer_calls=int(model_mode in ("adaptive", "planner+reviewer")))
         if independent:
             model["visible_only"] = True
+        model["holdouts"] = ["selection"] if independent else (proposal_plan or job).get("holdouts", [])
         cases, references = materialize_cases(inputs_settings, raw_inputs)
         if independent and any(digests != conditions["input_digests"][case["name"]] for case, _, digests in cases):
             raise ValueError("materialized inputs differ from frozen probes")
@@ -293,10 +356,12 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
                                               references=references, seed=seed[2] if seed else None)
         del cases, references
         rewrites = {item.id: item for item in find_rewrites(source, job["entry"])}
-        catalog, _ = cached(directory / "selection.json", context, lambda: proposal_catalog(discover_candidates(
-            rewrites.values(), profiles, source, job["entry"], inputs_settings["scenarios"]), proposal_plan, limits["max_candidates"]))
+        catalog, _ = cached(directory / "selection.json", context, lambda: search_catalog(
+            conditions, rewrites.values(), profiles, source, inputs_settings["scenarios"]))
         propose_candidate = None
         if proposal_plan:
+            hints = [item for scene in catalog.get("analysis", {}).values() for item in scene["opportunities"]]
+            hints.sort(key=ranking)
             facts, layouts = visible_evidence(profiles, inputs_settings, proposal_plan["holdouts"], proposal_plan["frozen"])
 
             def propose_candidate(slot, previous, choices, turn):
@@ -315,7 +380,7 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
                         {"baseline": directory / "original.py", "candidate": saved}, job["entry"], inputs_settings,
                         raw_inputs, proposal_plan["holdouts"]))
                 return propose(source, job["entry"], job["goal"], previous, choices, slot, proposal_plan, facts, layouts,
-                               journal, model, turn, backend, execution=execution)
+                               journal, model, turn, backend, execution=execution, opportunities=hints[:3])
 
         def attempt(folder, item, update):
             if proposal_plan and item["proposal"] is None:
@@ -407,8 +472,13 @@ def write_search_report(directory, summary):
                                   zip(output_labels[name], check["output_max_abs_errors"], strict=True))
             lines.append(f"| {number} | [{attempt['candidate_id']}]({attempt['folder']}/attempt.json) | {choice['reason']} | {name} | "
                          f"{'通过' if check['passed'] else '失败'} | {error} | {latency} | {speedup} | {attempt['outcome']} |")
+    if captures or summary["selection"].get("analysis"):
+        profiles = load_object(directory / "profile.json")["result"]
+    if summary["selection"].get("analysis"):
+        lines.extend(["", "## 计算图与优化机会", "", "设备活动按追踪次数归一化，重叠区域不可相加。优化假设须经独立配对验证。", ""])
+        lines.extend(graph_lines(graph_report(summary, profiles)))
     if captures:
-        references = {row["name"]: row.get("capture_check") for row in load_object(directory / "profile.json")["result"]}
+        references = {row["name"]: row.get("capture_check") for row in profiles}
         for case in captures:
             workload = case["capture"]["workload"]
             reference = references[case["name"]]
@@ -518,8 +588,7 @@ def verify_search(bundle, summary, names):
                 raise ValueError(f"captured replay fingerprints or reference check differ: {case['name']}")
             verify_output_errors(case, check)
     rewrites = {item.id: item for item in find_rewrites(syntax, summary["entry"])}
-    if catalog != proposal_catalog(discover_candidates(rewrites.values(), profiles, syntax, summary["entry"], inputs["scenarios"]),
-                                   proposal_plan, limits["max_candidates"]):
+    if catalog != search_catalog(plan, rewrites.values(), profiles, syntax, inputs["scenarios"]):
         raise ValueError("source search candidates differ from source or measured hotspots")
     if proposal_plan:
         facts, _ = visible_evidence(profiles, inputs, proposal_plan["holdouts"], proposal_plan["frozen"])
@@ -537,6 +606,11 @@ def verify_search(bundle, summary, names):
                 choice != sealed(f"{folder}/choice.json", turn) or
                 trial != sealed(f"{folder}/attempt.json", fingerprint([turn, candidate]))):
             raise ValueError(f"invalid source trial order, code or budget: {folder}")
+        if plan.get("graph_version") and not proposal_plan:
+            item = next(row for row in catalog["eligible"] if row["id"] == candidate)
+            if (choice.get("opportunities", []) != item["opportunities"] or
+                    not set(choice["evidence"]) & set(item["evidence"])):
+                raise ValueError("choice refers to unrelated graph evidence")
         if proposal_plan:
             if "final" in inputs and not proposal_plan["frozen"]:
                 feedback = choice.get("revision_feedback", [])

@@ -285,7 +285,7 @@ class WorkerIntakeTests(unittest.TestCase):
     def test_cli_model_permissions(self):
         competing = REPO / "examples/source/competing_softmax.py"
         square = self.service.root / "square.py"
-        save_text(square, "import torch\ndef f(x):\n    return x*x\n")
+        save_text(square, "import torch\ndef f(x):\n    return (x*x).tanh()\n")
 
         class Backend:
             source = "fixture"
@@ -302,10 +302,11 @@ class WorkerIntakeTests(unittest.TestCase):
                     reply = {"candidate_id": item["id"], "fact_id": item["fact_ids"][0]}
                 elif "source_lines" in payload:
                     calls.append("patch")
+                    self.assertTrue(payload["graph_regions"][0]["id"].startswith("visible/pointwise/"))
                     reply = {
                         "start_line": 3,
                         "end_line": 3,
-                        "replacement": "return torch.square(x)",
+                        "replacement": "return torch.square(x).tanh()",
                         "hypothesis": "use square",
                         "fact_ids": [payload["hotspots"][0]["id"]],
                     }
@@ -377,7 +378,7 @@ class WorkerIntakeTests(unittest.TestCase):
             calls.append(fn.__code__.co_filename)
             return stable_timer(fn, inputs, settings)
 
-        stops = ["visible-aa-baseline-1.json", "final-review.json", "check-final.json"]
+        stops = ["selection.json", "visible-aa-baseline-1.json", "final-review.json", "check-final.json"]
 
         def interrupt(path, row):
             save_result(path, row)
@@ -385,13 +386,19 @@ class WorkerIntakeTests(unittest.TestCase):
                 stops.pop(0)
                 raise SystemExit
 
-        with patch.object(source_task, "save_result", interrupt):
-            for _ in range(3):
+        with patch.object(source_task, "save_result", interrupt), patch.object(
+            source_task, "profile_entry", wraps=source_task.profile_entry
+        ) as profile:
+            for _ in range(len(stops)):
                 with self.assertRaises(SystemExit):
                     source_task.run_source(*args, measure=timer)
             source_task.run_source(*args, measure=timer)
+        self.assertEqual(profile.call_count, 2)
+        self.assertEqual([call.kwargs["graph"] for call in profile.call_args_list], [True, False])
         self.assertEqual(len(calls), 36)
         summary = load_object(root / "summary.json")
+        self.assertEqual(list(summary["selection"]["analysis"]), ["visible"])
+        self.assertTrue(summary["choices"][0]["opportunities"])
         self.assertEqual(summary["completed_pairs"], 18)
         self.assertTrue(summary["recommended"])
         self.assertEqual(summary["final_validation"]["status"], "passed")

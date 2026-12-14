@@ -282,17 +282,36 @@ def guard(rewrite, parameters, cases):
     return None
 
 
-def profile_entry(function, filename, inputs, *, repeats=3, execution=False):
+def profile_entry(function, filename, inputs, *, repeats=3, execution=False, graph=False):
     import torch
     from torch.utils._python_dispatch import TorchDispatchMode
     from torch.utils._pytree import tree_leaves
 
+    from contextlib import contextmanager
+    from time import perf_counter
+
     from .activity import capture_trace, read_trace
+    from .source_graph import Invocation
 
     labels, dispatches = {}, []
 
+    observation = failure_reason = None
+    capture_ms = 0.0
+
+    @contextmanager
+    def observe():
+        # Guard only metadata collection. Never swallow the actual ATen call.
+        nonlocal failure_reason, capture_ms
+        start = perf_counter()
+        try:
+            yield
+        except (ValueError, RuntimeError) as error:
+            failure_reason = str(error)
+        capture_ms += (perf_counter() - start) * 1000
+
     class Capture(TorchDispatchMode):
         def __torch_dispatch__(self, func, types, args=(), kwargs=None):
+            nonlocal ordinal
             frame = sys._getframe(1)
             line = None
             while frame:
@@ -302,10 +321,14 @@ def profile_entry(function, filename, inputs, *, repeats=3, execution=False):
                 frame = frame.f_back
             operator = str(func)
             shapes = tuple(tuple(arg.shape) for arg in args if isinstance(arg, torch.Tensor))
-            key = (line, operator, shapes)
+            ordinal += 1
+            key = (line, operator, shapes, ordinal if graph else None)
             label = labels.setdefault(key, f"source-op-{len(labels) + 1}")
             with torch.profiler.record_function(label):
                 output = func(*args, **(kwargs or {}))
+            if graph and not failure_reason:
+                with observe():
+                    invocation.operation(func, line, args, kwargs or {}, output)
             if execution:
                 storage = {arg.untyped_storage().data_ptr() for arg in tree_leaves((args, kwargs))
                            if isinstance(arg, torch.Tensor)}
@@ -315,18 +338,42 @@ def profile_entry(function, filename, inputs, *, repeats=3, execution=False):
                                                         and arg.untyped_storage().data_ptr() not in storage]})
             return output
 
-    with capture_trace() as (trace, failure), Capture():
+    with capture_trace() as (trace, failure):
         for _ in range(repeats):
-            function(*inputs)
+            ordinal = 0
+            if graph and not failure_reason:
+                with observe():
+                    invocation = Invocation(inputs)
+            with Capture():
+                result = function(*inputs)
+            if graph and not failure_reason:
+                with observe():
+                    current = invocation.finish(result)
+                    if observation is not None and current != observation:
+                        failure_reason = "dataflow changed between profiler repetitions"
+                    observation = current
+            del result
         if torch.cuda.is_available():
             torch.cuda.synchronize()
     data = read_trace(trace, set(labels.values()))
-    rows = [{"line": line, "operator": operator, "shapes": [list(shape) for shape in shapes], **data["scopes"][label]}
-            for (line, operator, shapes), label in labels.items() if label in data["scopes"]]
+    rows = []
+    for (line, operator, shapes, index), label in labels.items():
+        if label not in data["scopes"]:
+            failure_reason = "missing dispatch scope in Kineto"
+            continue
+        row = {"line": line, "operator": operator, "shapes": [list(shape) for shape in shapes], **data["scopes"][label]}
+        if graph:
+            row["node"] = f"n{index}"
+        rows.append(row)
     records = data["activities"]
     result = {"rows": sorted(rows, key=lambda item: item["cuda_us"] or 0, reverse=True),
               "activities": records, "limitation": failure or data["limitation"],
               "timing": "kineto_linked_activity_us", "repeats": repeats}
+    if graph:
+        if any(row["calls"] != repeats for row in rows):
+            failure_reason = failure_reason or "incomplete dispatch scopes across profiler repetitions"
+        result["capture_ms"] = capture_ms
+        result["graph"] = {"reason": failure_reason} if failure_reason else observation
     if execution:
         kernels = [event for event in records if event["kind"] == "kernel"]
         result["execution"] = {"dispatches": dispatches, "kernel_count": len(kernels) if records else None,

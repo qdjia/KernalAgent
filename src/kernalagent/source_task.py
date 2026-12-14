@@ -72,10 +72,16 @@ def discover_candidates(rewrites, profiles, syntax, entry, scenarios):
         if reason or not relevant:
             rejected.append({"id": rewrite.id, "reason": reason or "no measured CUDA hotspot at these lines"})
             continue
-        by_case = {profile["name"]: sum(row["cuda_us"] for row in relevant if row["id"].startswith(profile["name"] + "/"))
-                   for profile in profiles}
+        by_case = {}
+        for profile in profiles:
+            rows = [row for row in relevant if row["id"].startswith(profile["name"] + "/")]
+            if "graph" in profile:
+                ids = {i for row in rows for i in row["activity_ids"]}
+                by_case[profile["name"]] = sum(profile["activities"][i]["duration_us"] for i in sorted(ids))
+            else:
+                by_case[profile["name"]] = sum(row["cuda_us"] for row in rows)
         allowed.append({"id": rewrite.id, "strategy": rewrite.rule, "lines": [rewrite.first, rewrite.last],
-                        "cuda_us": sum(row["cuda_us"] for row in relevant), "evidence": [row["id"] for row in relevant],
+                        "cuda_us": sum(by_case.values()) if any("graph" in p for p in profiles) else sum(row["cuda_us"] for row in relevant), "evidence": [row["id"] for row in relevant],
                         "cuda_us_by_case": by_case,
                         "applicability": {"arguments": list(rewrite.arguments), "scale": rewrite.scale,
                                           "contract": {"softmax": "last axis, floating-point input",
@@ -225,14 +231,15 @@ def profile_baseline(directory, job, source, inputs_text, context, cases, settin
         elif artifact.read_bytes() != text.encode():
             raise ValueError(f"frozen source artifact changed: {artifact.name}")
     baseline = load_entry(source, path, job["entry"])
+    holdouts = job.get("proposal", job).get("holdouts", [])
     profiles, _ = cached(directory / "profile.json", context, lambda: seed if seed is not None else source_profiles(
-        baseline, path, source, cases, references, settings))
+        baseline, path, source, cases, references, settings, job.get("graph_version"), holdouts))
     if any(case[2] != profile["input_sha256"] for case, profile in zip(cases, profiles, strict=True)):
         raise ValueError("replay input hashes changed")
     return baseline, profiles
 
 
-def source_profiles(baseline, path, source, cases, references, settings):
+def source_profiles(baseline, path, source, cases, references, settings, graph_version, holdouts):
     profiles = []
     lines = source.splitlines()
     for case, inputs, digests in cases:
@@ -250,7 +257,8 @@ def source_profiles(baseline, path, source, cases, references, settings):
                 capture_check = check_reference(actual, references[name], settings)
             except (AssertionError, ValueError) as error:
                 raise InvalidInput(f"{name}: baseline replay differs from captured output: {error}") from error
-        profile = profile_entry(baseline, path, inputs)
+        visible = name == "visible" if "final" in settings else name not in holdouts
+        profile = profile_entry(baseline, path, inputs, graph=bool(graph_version and visible))
         for index, row in enumerate(profile["rows"], 1):
             row["id"] = f"{case['name']}/op-{index}"
             row["expression"] = lines[row["line"] - 1].strip() if row["line"] else None

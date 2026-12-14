@@ -42,7 +42,7 @@ uv run --no-sync kernalagent optimize start $src --constraints '{\"a\":{\"shape\
 uv run --no-sync kernalagent optimize start examples/source/fused_softmax.py --entry probabilities --inputs examples/source/fused_softmax.json --mode rules
 ```
 
-自动模式默认 `rules`，无需 API。目标和源码只在明确启用相应模型功能时发送给配置的平台。`--assist-inputs` 只允许在有推断假设时请求一次输入建议，后续仍按所选策略搜索。`--mode planner` 允许多候选排序，`planner+reviewer` 或 `adaptive` 还允许按需复审。无适用规则时可单独用 `--model-proposal` 授权补丁提案。各授权可组合，已记录的请求在续跑时复用。仅在授权发送源码时执行以下示例。
+自动和专家模式默认 `rules`，无需 API。目标和源码只在明确启用相应模型功能时发送给配置的平台。`--assist-inputs` 只允许在有推断假设时请求一次输入建议，后续仍按所选策略搜索。`--mode planner` 允许多候选排序，`planner+reviewer` 或 `adaptive` 还允许按需复审。无适用规则时可单独用 `--model-proposal` 授权补丁提案。各授权可组合，已记录的请求在续跑时复用。仅在授权发送源码时执行以下示例。
 
 ```powershell
 uv run --no-sync --env-file .env kernalagent optimize start $src --assist-inputs --goal "FP16，矩阵乘法 M=16 K=48 N=24，向量偏置"
@@ -67,6 +67,30 @@ uv run --no-sync kernalagent optimize verify .\evidence.zip
 复跑时使用与该任务相同的源码和入口。离线核验检查清单、约束、输入身份、配对和盲测决策的一致性。确认实际张量与计算结果仍需在同一环境重放。冻结接入评测可用 `uv run --no-sync python tests/evaluate_intake.py results/intake-eval` 在新目录执行，分项记录在 `metrics.json`。
 
 规则覆盖末轴手写 Softmax、满足条件的无 mask Attention、Llama RMSNorm 和 Eager GQA。[带 mask 的反例](examples/source/masked_attention.py) 可用于检查适用边界。
+
+## 复核计算图和优化机会
+
+新建源码任务默认使用本地规则，包括专家 JSON。完成上面的 `projection.py` 任务后，使用它的 `$id`，或从工作台 **结果与证据 → 计算图与优化机会** 查看同一份分析。下载 ZIP 后可在没有 GPU 和模型 API 的环境复核。
+
+```powershell
+uv run --no-sync kernalagent optimize graph $id
+uv run --no-sync kernalagent optimize graph .\evidence.zip --json
+uv run --no-sync kernalagent optimize verify .\evidence.zip
+```
+
+- **图的边界**。在已有 Profiler 重复执行中，TorchDispatch 按调用顺序记录实际经过的 ATen 操作、参数、来源行和张量布局。同一行的两次调用仍有各自的节点。仅分析可见输入。普通专家 JSON 可用 `--holdout 场景名` 排除本地筛选输入。遇到可变操作、未知来源或重复间依赖变化，保留原热点并注明降级原因。旧包仍可核验，无法事后补出未捕获的依赖。
+- **时间的分母**。Kineto 按 CPU 提交关联设备活动。`coverage.all` 统计记录到的 Kernel、memcpy、memset，`coverage.kernel` 仅统计 Kernel。各自给出关联条数、累计时长及占比。缺失时用 `null`。热点和区域的每次活动耗时按追踪次数均摊，CPU 范围含追踪开销，GPU 跨度可含空隙与重叠。活动按 ID 去重，重叠区域不可相加。只有无追踪配对可用于性能判定。
+- **排序与决策**。逐元素链、矩阵后处理、归约、布局物化、纯计算复用按证据强度、可执行策略、受影响活动占比、风险、可能减少的提交、逻辑字节和稳定 ID 排序。矩阵主计算另列。逻辑字节按元素数与元素大小估算，不代表 DRAM 流量。优先试关联规则。没有合法实现时保留分析和原实现。只有显式授权才向模型提供可见摘要。
+- **离线接口**。`--json` 的 `scenarios.<场景>` 提供图、热点、活动和带验证状态的 `opportunities`。在包内，`profile.json` 的 `result[].graph` 保存实际依赖，`activity_ids` 索引同场景的 `activities`。`selection.json` 的 `result.analysis` 保存区域、引用、重叠和排序。核验会重建分析并与摘要比对，无法证明采集机器上的原始事件未经伪造。
+
+专项评测使用新目录。首条命令在 CUDA 上执行，第二条只重放封存证据。参考类别、禁止项和目标 ATen 区域在运行前保存到 `suite.json`，逐例结果见 `comparison.json`，额外追踪开销见 `overhead.json`。
+
+```powershell
+uv run --no-sync python tests/evaluate_graph.py results/graph-eval --overhead
+uv run --no-sync python tests/evaluate_graph.py results/graph-eval --replay
+```
+
+RTX 4060 Laptop 的 20 个样例中，规则覆盖 1 个，19 个有设备热点，14 个有图机会。14 个有人工参考的正例里，按活动耗时排单节点的 Top-1 / Top-3 命中 9 / 12 个，图区域覆盖目标操作的为 14 / 14 个，机会类别命中 12 / 14 个。单节点与区域粒度不同。6 个反例未报机会。参考项不穷举所有可行优化。唯一进入配对的双 Softmax 因本地筛选测量不稳定而停止，本轮没有推荐补丁。
 
 ## Agent 如何做决定
 

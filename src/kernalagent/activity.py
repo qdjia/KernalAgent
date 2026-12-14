@@ -57,7 +57,7 @@ def attribute(events, names):
             device.append(event)
 
     scopes = {}
-    external, launches = {}, {}
+    external, launches = defaultdict(set), defaultdict(set)
     for group in groups.values():
         stack = []
         for event in sorted(group, key=lambda e: (e["ts"], -e["dur"])):
@@ -78,31 +78,40 @@ def attribute(events, names):
             tags = {key for _, key in stack if key}
             args = event.get("args", {})
             if "correlation" in args:
-                launches[args["correlation"]] = tags
+                launches[args["correlation"]].add(frozenset(tags))
             if "External id" in args and event["cat"] in ("cpu_op", "user_annotation"):
-                external[args["External id"]] = tags
+                external[args["External id"]].add(frozenset(tags))
 
     records = []
     unlinked = 0
     for i, event in enumerate(device):
         args = event.get("args", {})
-        tags = launches.get(args.get("correlation"), external.get(args.get("External id")))
-        if tags is None:
-            unlinked += 1
-        else:
-            for label in tags:
+        links = launches.get(args.get("correlation")) or external.get(args.get("External id"))
+        if links and len(links) == 1:
+            for label in next(iter(links)):
                 scopes[label]["activity_ids"].append(i)
+        else:
+            unlinked += 1
         records.append({"kind": event["cat"], "name": event["name"], "stream": event["tid"],
                         "correlation": args.get("correlation"), "start_us": event["ts"], "duration_us": event["dur"]})
+        if links and len(links) > 1:
+            records[-1]["ambiguous_scopes"] = sorted(set.union(*(set(link) for link in links)))
     limitation = ("No CUDA activity recorded" if not records else
                   f"{unlinked} device events lack CPU correlation" if unlinked else None)
     for row in scopes.values():
-        observed = [records[i] for i in row["activity_ids"]]
-        for kind, field in (("kernel", "kernel"), ("gpu_memcpy", "copy"), ("gpu_memset", "set")):
-            durations = [e["duration_us"] for e in observed if e["kind"] == kind]
-            row[field + "_count"] = None if limitation else len(durations)
-            row[field + "_us"] = None if limitation else sum(durations)
-        row["cuda_us"] = None if limitation else sum(e["duration_us"] for e in observed)
-        row["gpu_span_us"] = (max(e["start_us"] + e["duration_us"] for e in observed)
-                              - min(e["start_us"] for e in observed)) if observed and not limitation else None
+        row.update(activity_stats(records, row["activity_ids"], limitation))
     return {"scopes": scopes, "activities": records, "limitation": limitation}
+
+
+def activity_stats(records, indices, limitation=None):
+    """Inclusive union of scope activities. Spans include gaps and overlapping streams."""
+    events = [records[i] for i in sorted(set(indices))]
+    stats = {}
+    for kind, field in (("kernel", "kernel"), ("gpu_memcpy", "copy"), ("gpu_memset", "set")):
+        durations = [e["duration_us"] for e in events if e["kind"] == kind]
+        stats[field + "_count"] = None if limitation else len(durations)
+        stats[field + "_us"] = None if limitation else sum(durations)
+    stats["cuda_us"] = None if limitation else sum(e["duration_us"] for e in events)
+    stats["gpu_span_us"] = (max(e["start_us"] + e["duration_us"] for e in events)
+                            - min(e["start_us"] for e in events)) if events and not limitation else None
+    return stats

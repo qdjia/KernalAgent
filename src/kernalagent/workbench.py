@@ -133,6 +133,7 @@ class Workbench:
                       constraints=None, probes=3, assist=False, seed=71):
         import json
 
+        from .source_graph import VERSION
         from .source_rules import validate_source_filename
         from .source_runtime import validate_inputs
         from .source_replay import MAX_INPUT_SPEC
@@ -146,7 +147,7 @@ class Workbench:
         if len(source_bytes) > 128 * 1024 or len(inputs_bytes) > MAX_INPUT_SPEC:
             raise ValueError("source or input specification exceeds the size limit")
         if mode is None:
-            mode = "adaptive" if inputs is not None and not model_proposal else "rules"
+            mode = "rules"
         if mode not in MODES or not goal.strip():
             raise ValueError("provide a goal and a supported strategy")
         if redact(source) != source or redact(goal) != goal:
@@ -211,13 +212,17 @@ class Workbench:
                 proposal["execution_feedback"] = True
         limits = search_limits(parsed, max_candidates, pair_budget)
         job = {"run_id": run_id, "kind": "source", "filename": filename, "entry": entry, "goal": goal.strip(),
-               "mode": mode, "search_version": 2, "quality_version": 1, "budget": limits["pair_budget"], "max_candidates": max_candidates,
+               "mode": mode, "graph_version": VERSION, "search_version": 2, "quality_version": 1, "budget": limits["pair_budget"], "max_candidates": max_candidates,
                "pairs_per_candidate": limits["pairs_per_candidate"], "source_sha256": source_hash, "inputs_sha256": inputs_hash}
         if intake:
             job["intake"] = intake
             del job["inputs_sha256"]
         if proposal:
             job["proposal"] = proposal
+        elif holdouts and not intake and "final" not in parsed:
+            if not set(holdouts) < {case["name"] for case in parsed["scenarios"]}:
+                raise ValueError("holdouts require named scenarios and at least one visible input")
+            job["holdouts"] = sorted(set(holdouts))
         return self._submit(folder, job, source=source, inputs=inputs)
 
     def _submit(self, folder, job, *, source=None, inputs=None):

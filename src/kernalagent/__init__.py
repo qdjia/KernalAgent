@@ -154,6 +154,9 @@ def main() -> int:
     preview.add_argument("source", type=Path)
     preview.add_argument("--entry")
     preview.add_argument("--constraints", type=json.loads, default={})
+    graph = source_commands.add_parser("graph", help="read verified eager graph opportunities from a run ID or ZIP")
+    graph.add_argument("run_or_zip")
+    graph.add_argument("--json", action="store_true", help="include dataflow, costs, references and trial status")
     source_commands.add_parser("status").add_argument("run_id")
     source_commands.add_parser("resume").add_argument("run_id")
     for command in source_commands.choices.values():
@@ -307,6 +310,25 @@ def main() -> int:
                     from .source_inference import preview_inputs
 
                     payload = preview_inputs(args.source.read_bytes().decode("utf-8-sig"),args.entry,args.constraints)
+                elif args.optimize_command == "graph":
+                    from io import BytesIO
+                    from .experiment import load_object
+                    from .source_graph import graph_lines, graph_report
+                    from .source_task import open_source_evidence
+                    from .workbench import export_source_zip
+
+                    archive = Path(args.run_or_zip)
+                    if not archive.is_file():
+                        archive = BytesIO(export_source_zip(Workbench(args.root).run_dir(args.run_or_zip)))
+                    with open_source_evidence(archive) as (bundle, proof):
+                        summary = load_object(bundle / "summary.json")
+                        if not summary["selection"].get("analysis"):
+                            raise ValueError("this archive predates graph capture, start a new source run")
+                        scenes = graph_report(summary, load_object(bundle / "profile.json")["result"])
+                    if not args.json:
+                        print("\n".join(graph_lines(scenes)))
+                        return 0
+                    payload = {"run_id": proof["run_id"], "scenarios": scenes}
                 elif args.optimize_command == "verify":
                     from .source_task import open_source_evidence, verify_source_evidence
 

@@ -68,8 +68,13 @@ def evaluate(root):
                 summary = load_object(folder / "summary.json")
                 intake = summary["intake"]
                 profiles = load_object(folder / "profile.json")["result"]
+                graph = summary["selection"]["analysis"]["visible"]
                 row.update(
                     success=True,
+                    complete=graph["complete"],
+                    coverage=graph["coverage"],
+                    opportunities=[item["kind"] for item in graph["opportunities"]],
+                    model_calls=summary["costs"]["models"]["model_calls"],
                     hotspot=any(r["kernel_count"] for p in profiles for r in p["rows"]),
                     candidates=len(summary["attempts"]),
                     recommended=summary["recommended"],

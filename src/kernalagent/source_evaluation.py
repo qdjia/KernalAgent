@@ -39,7 +39,10 @@ def evaluate_source(bundle, *, live_models=False):
     best = ranked[0]["candidate_id"] if ranked else None
     catalog = {**frozen["selection"], "eligible": [item for item in frozen["selection"]["eligible"] if item["id"] in trials]}
     cases = [("one_candidate", 1, None), ("all_frozen_candidates", len(trials), None)]
-    cases.extend((f"prioritize_{item['name']}", 1, item["name"]) for item in frozen["inputs"]["scenarios"])
+    private = "final" in frozen["inputs"]
+    hidden = {"selection"} if private else set(load_object(bundle / "plan.json")["result"].get("holdouts", []))
+    cases.extend((f"prioritize_{item['name']}", 1, item["name"]) for item in frozen["inputs"]["scenarios"]
+                 if item["name"] not in hidden)
     rows = []
     with TemporaryDirectory(prefix="ka-source-eval-") as temporary:
         root = Path(temporary)
@@ -58,6 +61,7 @@ def evaluate_source(bundle, *, live_models=False):
                 started = perf_counter()
                 journal = CallJournal(root / "models.sqlite3", f"{label}/{mode}")
                 settings = model_settings(mode, planner_calls=attempts, reviewer_calls=1, timeout=35)
+                settings.update(visible_only=private, holdouts=sorted(hidden))
                 backend = None if live_models else ScriptedOrdering(expected)
                 if not live_models:
                     settings.update(planner_model="scripted-frozen-winner", reviewer_model="scripted-accept")

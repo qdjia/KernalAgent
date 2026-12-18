@@ -1,5 +1,6 @@
 """Compare frozen source on independent CUDA workers using a sealed A/A pilot."""
 
+import json
 import math
 import subprocess
 import sys
@@ -22,7 +23,6 @@ from .workbench import export_source_zip
 
 TIMING = "untraced current-stream CUDA Events per call, elapsed block divided by its call count"
 PROTOCOLS = ("original", "calibrated")
-CASES = ("main", "positive", "negative")
 
 
 def frozen_sources(bundle, candidate=None, *, same=False):
@@ -57,6 +57,12 @@ def binding(plan, label, digests):
             "scenario": label, "input_sha256": digests, "condition_sha256": fingerprint(plan)}
 
 
+def block_size(run, pilot):
+    if run["protocol"] == "calibrated":
+        return pilot["selected_block_size"]
+    return run.get("block_size", pilot["original_block_size"])
+
+
 def run_once(root, run, plan, calibration):
     import torch
 
@@ -65,7 +71,7 @@ def run_once(root, run, plan, calibration):
         origin, paths, specification = unpack_origin(root, plan, run["case"], Path(temporary))
         raw = load_object(specification)
         source = paths["baseline"].read_bytes().decode("utf-8")
-        block = calibration["original_block_size" if run["protocol"] == "original" else "selected_block_size"]
+        block = block_size(run, calibration)
         settings = validate_inputs({**raw, "block_size": block}, source, origin["entry"])
         with execution_lock(directory.with_suffix(".lock")), execution_lock(Path.home() / ".kernalagent/gpu-benchmark.lock"), torch.no_grad():
             if directory.exists():
@@ -90,7 +96,7 @@ def run_once(root, run, plan, calibration):
                     raise ValueError(f"{run['name']}/{label} failed correctness: {check['reason']}")
                 checks[label] = check
                 results[label] = measure_pairs(directory, label, functions, inputs, settings, fingerprint(identity),
-                                               lambda *_: None, binding=identity)
+                                               lambda *_: None, binding=identity, quality=bool(run.get("quality_version")))
             pairs = [pair for measured in results.values() for pair in measured["pairs"]]
             result = {"timing_comparison": conditions, **{key: origin[key] for key in ("source_sha256", "inputs_sha256", "entry")},
                       "run_id": run["run_id"], "inputs": settings, "correctness": checks, "measurements": results,
@@ -122,7 +128,7 @@ def verify_timing_run(bundle, summary, names):
         result = summary["measurements"][label]
         digests = captured_digests(case) if "capture" in case else result["pairs"][0]["binding"]["input_sha256"]
         identity = binding(conditions, label, digests)
-        verify_measurements(bundle, result, identity, settings, files)
+        verify_measurements(bundle, result, identity, settings, files, quality=bool(conditions.get("quality_version")))
         for pair in result["pairs"]:
             wall += pair["gpu_wall_ms"]
         check = read_checkpoint(bundle / f"check-{label}.json", fingerprint(identity))
@@ -192,8 +198,11 @@ def run_study(specification, output):
     spec = load_object(specification)
     if spec["repetitions"] < 3:
         raise ValueError("timing study requires at least three independent runs per protocol and control")
+    cases = ("main", "positive", *spec.get("additional", []))
+    if len(set(cases)) != len(cases) or any(not key.isidentifier() or key == "negative" for key in cases):
+        raise ValueError("timing cases require unique identifiers; negative is reserved")
     origins = {}
-    for case in ("main", "positive"):
+    for case in cases:
         item = spec[case]
         source = specification.parent / item["bundle"]
         copy = output / "origins" / f"{case}.zip"
@@ -201,12 +210,24 @@ def run_study(specification, output):
         if not copy.exists():
             copy.write_bytes(source.read_bytes())
         origins[case] = {"file": copy.relative_to(output).as_posix(), "sha256": sha256(source), "candidate": item["candidate"]}
+        if spec.get("quality_version") == 1:
+            with ZipFile(copy) as archive:
+                origins[case]["block_size"] = json.loads(archive.read("summary.json"))["inputs"]["block_size"]
     conditions = {"origins": origins, "visible": spec["visible"], "blocks": spec["blocks"], "repetitions": spec["repetitions"]}
-    scheduled = [(case, protocol, rep) for rep in range(1, spec["repetitions"] + 1) for case in CASES
-                 for protocol in (PROTOCOLS if rep % 2 else PROTOCOLS[::-1])]
+
+    def schedule(case, protocol, rep):
+        run = dict(name=f"{case}-{protocol}-{rep}", case=case, protocol=protocol, repeat=rep, run_id=uuid4().hex)
+        origin = origins["main" if case == "negative" else case]
+        if "block_size" in origin:
+            run["quality_version"] = 1
+            if protocol == "original":
+                run["block_size"] = origin["block_size"]
+        return run
+
     plan, _ = cached(output / "study.json", fingerprint(conditions), lambda: {
-        **conditions, "runs": [{"name": f"{case}-{protocol}-{rep}", "case": case, "protocol": protocol,
-                                "repeat": rep, "run_id": uuid4().hex} for case, protocol, rep in scheduled]})
+        **conditions, "runs": [schedule(case, protocol, rep)
+                               for rep in range(1, spec["repetitions"] + 1) for case in (*cases, "negative")
+                               for protocol in (PROTOCOLS if rep % 2 else PROTOCOLS[::-1])]})
     pilot, _ = cached(output / "calibration.json", fingerprint(plan), lambda: calibrate(output, plan))
     verify_pilot(output, plan, pilot)
     for run in plan["runs"]:
@@ -235,7 +256,7 @@ def summarize_study(root):
         with open_source_evidence(archive) as (bundle, _):
             summary = load_object(bundle / "summary.json")
             comparison = summary["timing_comparison"]
-            block = pilot["original_block_size" if run["protocol"] == "original" else "selected_block_size"]
+            block = block_size(run, pilot)
             if (comparison["block_size"] != block or any(comparison[key] != value for key, value in run.items()) or
                     summary["reused_pairs"]):
                 raise ValueError("formal run differs from the independent study plan")
@@ -248,7 +269,7 @@ def summarize_study(root):
                          "pair_wall_ms": summary["pair_wall_ms"], "worker_wall_ms": summary["wall_ms"],
                          "evidence": archive.relative_to(root).as_posix(), "scenarios": scenes})
     with TemporaryDirectory(prefix="ka-s-") as folder:
-        origins = {case: unpack_origin(root, plan, case, Path(folder) / case)[0] for case in CASES}
+        origins = {case: unpack_origin(root, plan, case, Path(folder) / case)[0] for case in (*plan["origins"], "negative")}
     if any(row["origin"] != origins[row["case"]] or row["runtime"] != rows[0]["runtime"] for row in rows):
         raise ValueError("studied origin or runtime differs between runs")
     if (digests["main"] != digests["negative"] or any(
@@ -260,7 +281,7 @@ def summarize_study(root):
     if len({row["run_id"] for row in rows}) != len(rows):
         raise ValueError("study run IDs must be independent")
     comparisons = {}
-    for case in CASES:
+    for case in origins:
         comparisons[case] = {}
         for mode in PROTOCOLS:
             runs = [row for row in rows if (row["case"], row["protocol"]) == (case, mode)]

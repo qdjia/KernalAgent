@@ -461,6 +461,30 @@ def valid_time(value):
     return type(value) in (int, float) and math.isfinite(value) and value >= 0
 
 
+def validate_activities(events, prefix=""):
+    for event in events:
+        if (
+            not valid_time(event["duration_us"])
+            or not valid_time(event["start_us"])
+            or type(event["stream"]) is not int
+            or event["stream"] < 0
+            or (
+                event["correlation"] is not None and (type(event["correlation"]) is not int or event["correlation"] < 0)
+            )
+            or event["kind"] not in ("kernel", "gpu_memcpy", "gpu_memset")
+        ):
+            raise ValueError(prefix + "invalid GPU activity")
+
+
+def validate_scope(row, events, limitation, prefix=""):
+    ids = row["activity_ids"]
+    if ids != sorted(set(ids)) or any(type(i) is not int or not 0 <= i < len(events) for i in ids):
+        raise ValueError(prefix + "invalid or duplicate activity reference")
+    stats = activity_stats(events, ids, limitation)
+    if any(type(row[k]) is not type(v) or row[k] != v for k, v in stats.items()):
+        raise ValueError(prefix + "profile totals differ from linked device activities")
+
+
 def verified_scopes(profile, case, source_lines):
     """Check activity identities and totals before deriving region costs."""
     graph = profile["graph"]
@@ -478,18 +502,7 @@ def verified_scopes(profile, case, source_lines):
         raise ValueError("invalid profiler repeat count")
     rows = {}
     owners = defaultdict(set)
-    for event in events:
-        if (
-            not valid_time(event["duration_us"])
-            or not valid_time(event["start_us"])
-            or type(event["stream"]) is not int
-            or event["stream"] < 0
-            or (
-                event["correlation"] is not None and (type(event["correlation"]) is not int or event["correlation"] < 0)
-            )
-            or event["kind"] not in ("kernel", "gpu_memcpy", "gpu_memset")
-        ):
-            raise ValueError("invalid GPU activity")
+    validate_activities(events)
     if profile["rows"] != sorted(profile["rows"], key=lambda row: -(row["cuda_us"] or 0)):
         raise ValueError("hotspot order differs from observed cost")
     for i, row in enumerate(profile["rows"], 1):
@@ -508,13 +521,9 @@ def verified_scopes(profile, case, source_lines):
             or row["expression"] != (source_lines[line - 1].strip() if line else None)
             or complete
             and (key in rows or row["calls"] != repeats)
-            or ids != sorted(set(ids))
-            or any(type(j) != int or not 0 <= j < len(events) for j in ids)
         ):
-            raise ValueError("invalid dispatch scope or duplicate activity reference")
-        stats = activity_stats(events, ids, profile["limitation"])
-        if any(type(row[field]) is not type(value) or row[field] != value for field, value in stats.items()):
-            raise ValueError("profile totals differ from linked device activities")
+            raise ValueError("invalid dispatch scope")
+        validate_scope(row, events, profile["limitation"])
         rows[key] = row
         for j in ids:
             owners[j].add(key)

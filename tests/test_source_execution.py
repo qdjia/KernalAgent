@@ -6,7 +6,7 @@ from pathlib import Path
 from kernalagent.decision import CallJournal
 from kernalagent.model_api import ModelReply, model_settings
 from kernalagent.portfolio import sha256
-from kernalagent.source_execution import execution_signature
+from kernalagent.source_execution import execution_comparison, execution_facts, execution_signature, validate_execution
 from kernalagent.source_proposals import propose
 from kernalagent.source_search import run_source_search
 
@@ -26,6 +26,25 @@ class SourceExecutionTests(unittest.TestCase):
         other = {**row, "sequence": [{"operator": "aten.div.Tensor_mode", "distinct_outputs": []}]}
         self.assertEqual(execution_signature(row), execution_signature(other))
         self.assertNotEqual(execution_signature(row), execution_signature({**other, "kernel_names": ["different"] * 3}))
+
+    @unittest.skipUnless(torch is not None and torch.cuda.is_available(), "CUDA required")
+    def test_variable_invocations_do_not_claim_a_repeated_sequence(self):
+        from evaluate_feedback import workload
+        from kernalagent.source_runtime import validate_inputs
+
+        source = "import torch\nturn = iter([True, False, True])\ndef compute(x):\n    return x.sin() if next(turn) else x.cos().abs()"
+        raw = json.loads(workload("gate")[1])
+        settings = validate_inputs(raw, source, "compute")
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "op.py"
+            path.write_bytes(source.encode())
+            result = execution_comparison(dict(baseline=path, candidate=path), "compute", settings, raw, ["selection"])
+        scene = result["scenarios"]["visible"]
+        validate_execution(result, "compute", {"visible": scene["input_sha256"]}, source, source)
+        self.assertEqual(scene["candidate"]["dispatch_count"], 4)
+        self.assertIsNone(execution_signature(scene["candidate"]))
+        self.assertEqual(set(execution_facts(result)), {"execution/visible/candidate/limitation",
+                                                        "execution/visible/baseline/limitation"})
 
     def test_revision_can_keep_original_with_only_visible_execution_citations(self):
         source = (EXAMPLES / PLAN["filename"]).read_text(encoding="utf-8")

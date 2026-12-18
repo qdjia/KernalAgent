@@ -5,6 +5,7 @@ import json
 import subprocess
 import sys
 from collections import Counter
+from math import isfinite
 from pathlib import Path
 from statistics import geometric_mean
 from time import perf_counter
@@ -40,30 +41,39 @@ def workload(name):
     return source, json.dumps(spec), 17 if name == "short_budget" else 36
 
 
+def schedule():
+    for rep in range(3):
+        for name in CASES:
+            for policy in POLICIES[rep:] + POLICIES[:rep]:
+                yield rep, name, policy
+
+
 def collect(root, rep):
     import torch
 
     service = Workbench(root)
-    for name in CASES:
+    runs = load_object(root / "schedule.json")
+    for index, (repeat, name, policy) in enumerate(schedule()):
+        if repeat != rep:
+            continue
         source, inputs, budget = workload(name)
-        for policy in POLICIES[rep:] + POLICIES[:rep]:
-            label = f"{rep}-{name}-{policy}"
-            uid = uuid4().hex
-            torch.cuda.reset_peak_memory_stats()
-            started = perf_counter()
-            with patch("kernalagent.workbench.subprocess.Popen"):
-                job = service.submit_source(uid, "op.py", source, inputs, "compute", "reduce whole-entry latency",
-                                            search=policy, pair_budget=budget, max_candidates=2,
-                                            execution_feedback=policy == "feedback")
-            run(root, uid, job["attempt"])
-            cost = dict(wall_ms=(perf_counter()-started)*1000, peak_bytes=torch.cuda.max_memory_allocated())
-            state = service.status(uid)
-            print(label, uid, state["status"], state["job"]["error"], flush=True)
-            if state["status"] == "finished":
-                (root / f"{label}.zip").write_bytes(export_source_zip(service.run_dir(uid)))
-            else:
-                cost["error"] = state["job"]["error"]
-            save_result(root / f"{label}.json", cost)
+        label = f"{rep}-{name}-{policy}"
+        uid = runs[label]
+        torch.cuda.reset_peak_memory_stats()
+        started = perf_counter()
+        with patch("kernalagent.workbench.subprocess.Popen"):
+            job = service.submit_source(uid, "op.py", source, inputs, "compute", "reduce whole-entry latency",
+                                        search=policy, pair_budget=budget, max_candidates=2,
+                                        execution_feedback=policy == "feedback")
+        run(root, uid, job["attempt"])
+        cost = dict(run_id=uid, index=index, wall_ms=(perf_counter()-started)*1000, peak_bytes=torch.cuda.max_memory_allocated())
+        state = service.status(uid)
+        print(label, uid, state["status"], state["job"]["error"], flush=True)
+        if state["status"] == "finished":
+            (root / f"{label}.zip").write_bytes(export_source_zip(service.run_dir(uid)))
+        else:
+            cost["error"] = state["job"]["error"]
+        save_result(root / f"{label}.json", cost)
 
 
 def metrics(folder):
@@ -87,38 +97,78 @@ def metrics(folder):
 
 
 def replay(root):
-    results, runtime = {}, None
-    for policy in POLICIES:
-        group = results[policy] = {}
-        for name in CASES:
-            source, inputs, budget = workload(name)
-            for rep in range(3):
-                label = f"{rep}-{name}-{policy}"
-                row = group[f"{rep}-{name}"] = load_object(root / f"{label}.json")
-                if "error" in row:
-                    continue
-                with open_source_evidence(root / f"{label}.zip") as (folder, _):
-                    p = load_object(folder / "plan.json")["result"]
-                    runtime = runtime or p["runtime"]
-                    if (p["runtime"] != runtime or p.get("search", "static") != policy or p["mode"] != "rules"
-                            or p["limits"]["pair_budget"] != budget or p["limits"]["max_candidates"] != 2
-                            or p.get("proposal") or p["generation"] != "graph-v1" or p["entry"] != "compute"
-                            or (folder / "original.py").read_bytes() != source.encode()
-                            or (folder / "input-spec.json").read_bytes() != inputs.encode()):
-                        raise ValueError(f"workload changed: {label}")
-                    row.update(metrics(folder))
+    results = {p: {} for p in POLICIES}
+    runtime = None
+    seen = set()
+    path = root / "schedule.json"
+    runs = load_object(path) if path.exists() else None
+    if runs is not None and (list(runs) != [f"{r}-{n}-{p}" for r, n, p in schedule()]
+                             or len(set(runs.values())) != len(runs)):
+        raise ValueError("incomplete schedule or duplicate run_id")
+    if runs is None:
+        print("Historical experiment: repetition order and side costs are unbound observations")
+    for index, (rep, name, policy) in enumerate(schedule()):
+        label = f"{rep}-{name}-{policy}"
+        source, inputs, budget = workload(name)
+        archive, cost = root / f"{label}.zip", root / f"{label}.json"
+        row = results[policy][f"{rep}-{name}"] = {}
+        if cost.exists():
+            side = load_object(cost)
+            if runs is not None and (side.get("run_id") != runs[label] or type(side.get("index")) is not int or side["index"] != index):
+                raise ValueError(f"side cost identity differs: {label}")
+            if runs is None and "run_id" in side:
+                raise ValueError("missing experiment schedule")
+            if (type(side["peak_bytes"]) is not int or side["peak_bytes"] < 0
+                    or type(side["wall_ms"]) not in (int, float) or not isfinite(side["wall_ms"]) or side["wall_ms"] < 0):
+                raise ValueError(f"invalid side costs: {label}")
+            row.update({k: side[k] for k in ("wall_ms", "peak_bytes", "error", "run_id", "index") if k in side})
+        if not archive.exists() or not cost.exists():
+            row.setdefault("error", "missing archive" if cost.exists() else "missing cost record")
+            print(label, row["error"])
+            if not archive.exists():
+                continue
+        elif "error" in row:
+            raise ValueError(f"failed job has a completed archive: {label}")
+        with open_source_evidence(archive) as (folder, proof):
+            uid = proof["run_id"]
+            if uid in seen or runs is not None and runs[label] != uid:
+                raise ValueError(f"duplicate or misplaced run_id: {label}")
+            seen.add(uid)
+            p = load_object(folder / "plan.json")["result"]
+            runtime = runtime or p["runtime"]
+            if ((runs is not None and p.get("run_id") != uid) or p["runtime"] != runtime
+                    or p.get("search", "static") != policy or p["mode"] != "rules" or p["goal"] != "reduce whole-entry latency"
+                    or p["limits"]["pair_budget"] != budget or p["limits"]["max_candidates"] != 2
+                    or p.get("trace_feedback", False) is not (policy == "feedback")
+                    or p.get("quality_version") != 1 or p.get("graph_version") != 2
+                    or p["contract"] != (3 if policy == "static" else 5 if runs else 4)
+                    or p.get("proposal") or p["generation"] != "graph-v1" or p["entry"] != "compute"
+                    or (folder / "original.py").read_bytes() != source.encode()
+                    or (folder / "input-spec.json").read_bytes() != inputs.encode()):
+                raise ValueError(f"workload changed: {label}")
+            result = metrics(folder)
+            if result["calls"]:
+                raise ValueError(f"unexpected model call: {label}")
+            if "error" not in row:
+                row.update(result)
     comparable = set.intersection(*({key for key, row in g.items() if "error" not in row} for g in results.values()))
     for policy, group in results.items():
         rows = [r for r in group.values() if "run" in r]
         speeds = [r["speedup"] for r in rows if r["selected"]]
         totals = "attempts correct measured duplicates changed combined calls pairs gpu_ms feedback_ms trace_ms traces wall_ms reserved released"
-        print(policy, dict(completed=len(rows), tasks=len(group), multi=sum(r["attempts"] > 1 for r in rows),
+        print(policy, dict(completed=len(rows), tasks=len(group), final=dict(Counter(r["final"] for r in rows)),
+                           multi=sum(r["attempts"] > 1 for r in rows),
                            **{k: sum(r[k] for r in rows) for k in totals.split()},
                            peak_bytes=max((r["peak_bytes"] for r in rows), default=None),
                            outcomes=dict(Counter(o for r in rows for o in r["outcomes"])),
                            winning_turn=dict(Counter(r["winning_turn"] for r in rows)),
                            conditional=geometric_mean(speeds) if speeds else None, comparable=len(comparable),
                            overall=geometric_mean(group[k]["speedup"] or 1 for k in sorted(comparable)) if comparable else None))
+        for rep in range(3):
+            subset = [r for k, r in group.items() if k.startswith(f"{rep}-") and "run" in r]
+            print(policy, rep, "completed", len(subset), "pairs", sum(r["pairs"] for r in subset),
+                  "recommended", sum(bool(r["selected"]) for r in subset),
+                  Counter(o for r in subset for o in r["outcomes"]))
     return results
 
 
@@ -131,10 +181,12 @@ if __name__ == "__main__":
     if args.rep is not None:
         collect(args.root, args.rep)
     elif args.replay:
-        if replay(args.root) != load_object(args.root / "metrics.json"):
+        results = replay(args.root)
+        if (args.root / "metrics.json").exists() and results != load_object(args.root / "metrics.json"):
             raise ValueError("feedback metrics differ from archived trials")
     else:
         args.root.mkdir(parents=True, exist_ok=False)
+        save_result(args.root / "schedule.json", {f"{r}-{n}-{p}": uuid4().hex for r, n, p in schedule()})
         for index in range(3):
             subprocess.run([sys.executable, __file__, str(args.root), "--rep", str(index)], check=True)
         save_result(args.root / "metrics.json", replay(args.root))

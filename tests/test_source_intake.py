@@ -451,6 +451,150 @@ class WorkerIntakeTests(unittest.TestCase):
         folder = self.service.job_dir(uid)
         return self.service.run_dir(uid), job, folder / "source.py", folder / "inputs.json"
 
+    def test_earlier_visible_gain_changes_third_candidate(self):
+        from evaluate_feedback import workload
+        from kernalagent.source_feedback import combine
+
+        source, spec, _ = workload("gate")
+        source = source.replace("return a + b", "c = x.abs() + x.abs()\n    return a + b + c")
+        profile = frozen_profiler()
+        runs = []
+        for first in (1., 2.):
+            def timer(fn, inputs, settings):
+                path = Path(fn.__code__.co_filename)
+                value = 2. if path.name == "original.py" else first if path.parent.name == "01" else 3.
+                return [value] * settings["samples"]
+
+            args = self.expert(source, json.loads(spec), max_candidates=3, pair_budget=54)
+            with patch.object(source_task, "profile_entry", profile):
+                source_task.run_source(*args, measure=timer)
+            export_source_zip(args[0])
+            result = load_object(args[0] / "summary.json")
+            runs.append(result["feedback"])
+            self.assertEqual(result["recommended"], first == 1.)
+        gain, noise = runs
+        self.assertEqual(gain[1], noise[1])
+        self.assertEqual(gain[1]["outcome"], "regression")
+        self.assertNotEqual(gain[2]["candidate_id"], noise[2]["candidate_id"])
+        self.assertEqual(gain[2]["strategy"], "combine_reuse")
+        self.assertEqual(noise[2]["strategy"], "reuse_expression")
+        left, right, _ = result["selection"]["eligible"]
+        self.assertIsNone(combine(source, right, left, {gain[1]["ast_sha256"]}))
+
+    def test_feedback_experiment_identity(self):
+        import evaluate_feedback as study
+
+        root = self.service.root
+        with (patch.object(study, "CASES", {"view": study.CASES["view"]}),
+              patch.object(study, "POLICIES", ("feedback",)), redirect_stdout(io.StringIO())):
+            schedule = {f"{r}-{n}-{p}": uuid4().hex for r, n, p in study.schedule()}
+            save_result(root / "schedule.json", schedule)
+            for rep in range(3):
+                study.collect(root, rep)
+                rows = study.replay(root)["feedback"]
+                self.assertEqual(sum("run" in row for row in rows.values()), rep + 1)
+                self.assertEqual(sum("error" in row for row in rows.values()), 2 - rep)
+            path = root / "1-view-feedback.zip"
+            original = path.read_bytes()
+            path.write_bytes((root / "0-view-feedback.zip").read_bytes())
+            with self.assertRaisesRegex(ValueError, "run_id"):
+                study.replay(root)
+            path.write_bytes(original)
+            cost = path.with_suffix(".json")
+            side = load_object(cost)
+            for change in (dict(run_id="wrong"), dict(wall_ms=-1), dict(peak_bytes=-1), dict(index=2)):
+                save_result(cost, dict(side, **change))
+                with self.assertRaisesRegex(ValueError, "side cost"):
+                    study.replay(root)
+            cost.write_text(json.dumps(dict(side, wall_ms=float("inf"))))
+            with self.assertRaisesRegex(ValueError, "side cost"):
+                study.replay(root)
+            save_result(cost, side)
+            source, inputs, budget = study.workload("view")
+            for definition in ((source + "# changed", inputs, budget), (source, inputs, budget + 1),
+                               (source, json.dumps(dict(json.loads(inputs), samples=7)), budget),
+                               (source, inputs.replace("1024", "512"), budget)):
+                with patch.object(study, "workload", return_value=definition), self.assertRaisesRegex(ValueError, "workload"):
+                    study.replay(root)
+            with patch.object(study, "POLICIES", ("staged",)):
+                save_result(root / "schedule.json", {k.replace("feedback", "staged"): v for k, v in schedule.items()})
+                for ext in ("json", "zip"):
+                    (root / f"0-view-staged.{ext}").write_bytes((root / f"0-view-feedback.{ext}").read_bytes())
+                with self.assertRaisesRegex(ValueError, "workload"):
+                    study.replay(root)
+
+    def test_trace_must_be_verified_before_feedback_or_replay(self):
+        from evaluate_feedback import workload
+        from copy import deepcopy
+
+        source, spec, budget = workload("gate")
+        args = self.expert(source, json.loads(spec), model_proposal=True, execution_feedback=True, pair_budget=budget)
+        root = args[0]
+        path = root / "trials/01/trace.json"
+        calls = []
+        timer = Mock(side_effect=lambda fn, values, settings: [1.] * settings["samples"])
+
+        class Backend:
+            source = "fixture"
+
+            def complete(self, role, settings, prompt, payload):
+                calls.append(payload)
+                refs = payload["graph_regions"][0]["evidence"]
+                return ModelReply(json.dumps(dict(keep_original="insufficient evidence", fact_ids=refs)), {})
+
+        def interrupt(file, value):
+            save_result(file, value)
+            if file == path:
+                raise SystemExit
+
+        def corrupt(change):
+            record = deepcopy(original)
+            scene = record["result"]["scenarios"]["visible"]
+            change(scene, scene["candidate"])
+            save_result(path, dict(record, sha256=fingerprint(record["result"])))
+
+        changes = {
+            "dispatch_count": lambda s, t: t.update(dispatch_count=99999),
+            "repeats": lambda s, t: t.update(repeats=1),
+            "missing": lambda s, t: t["sequence"].pop(),
+            "extra": lambda s, t: t["sequence"].append(t["sequence"][0]),
+            "expression": lambda s, t: t["sequence"][0].update(expression="x.nonexistent()"),
+            "location": lambda s, t: t["sequence"][0].update(line=999),
+            "swapped": lambda s, t: s.update(baseline=t, candidate=s["baseline"]),
+            "input": lambda s, t: s.update(input_sha256=[]),
+            "kernel_count": lambda s, t: t.update(kernel_count=999),
+            "kernel_time": lambda s, t: t.update(kernel_cuda_us=0.123),
+            "names": lambda s, t: t.update(kernel_names=["other"]),
+            "copies": lambda s, t: t.update(device_copy_or_set_events=999),
+        }
+        with patch.object(source_task, "ChatBackend", Backend):
+            with patch.object(source_task, "save_result", interrupt), self.assertRaises(SystemExit):
+                source_task.run_source(*args, measure=timer)
+            original = load_object(path)
+            timer.reset_mock()
+            for key, change in changes.items():
+                with self.subTest(key=key):
+                    corrupt(change)
+                    with self.assertRaisesRegex(ValueError, "execution trace"):
+                        source_task.run_source(*args, measure=timer)
+                    timer.assert_not_called()
+                    self.assertEqual(calls, [])
+                    self.assertFalse(path.with_name("feedback.json").exists())
+                    self.assertFalse((root / "trials/02").exists())
+            save_result(path, original)
+            with patch("kernalagent.source_search.execution_comparison", side_effect=AssertionError):
+                source_task.run_source(*args, measure=timer)
+                source_task.run_source(*args, measure=timer)
+            timer.assert_not_called()
+            self.assertEqual(len(calls), 1)
+            facts = calls[0]["visible_feedback"][0]["execution"]["facts"]
+            self.assertEqual(facts["execution/visible/candidate/totals"]["dispatch_count"], 21)
+        export_source_zip(root)
+        for key in ("expression", "dispatch_count"):
+            corrupt(changes[key])
+            with self.assertRaisesRegex(ValueError, "execution trace"):
+                export_source_zip(root)  # Rebuilds SHA256SUMS before verification.
+
     def test_private_outcomes_do_not_reopen_generation(self):
         from evaluate_feedback import workload
 
@@ -503,6 +647,14 @@ class WorkerIntakeTests(unittest.TestCase):
             self.assertEqual(row["feedback"][1]["outcome"], "keep_original")
             runs.append((row["freeze"]["stop"], row["feedback"], [c["decision"] for c in row["choices"]]))
             export_source_zip(args[0])
+            wrong = "unrelated-candidate maximized the minimum measured scenario speedup"
+            save_result(args[0] / "summary.json", dict(row, reason=wrong))
+            with self.assertRaisesRegex(ValueError, "decision reason"):
+                export_source_zip(args[0])
+            save_result(args[0] / "summary.json", row)
+            save_text(args[0] / "report.md", wrong)
+            with self.assertRaisesRegex(ValueError, "report differs"):
+                export_source_zip(args[0])
         self.assertEqual(runs[1:], runs[:1] * 3)
         self.assertEqual(requests[1:], requests[:1] * 3)
         self.assertEqual(requests[0]["visible_feedback"][0]["origin"], "local_generation")

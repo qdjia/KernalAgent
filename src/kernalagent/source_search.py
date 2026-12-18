@@ -23,7 +23,7 @@ from .source_task import (FASTER, all_faster, audit_call, cached, check_candidat
                           save_candidate, sysinfo, verify_candidate_files, verify_measurements)
 from .source_proposals import (CONTEXT_LIMIT, CONTEXT_REJECTION, apply_proposal, context_record, proposal_decision, proposal_request,
                                propose, validate_edit, visible_evidence)
-from .source_execution import execution_comparison, execution_facts, private_scenarios, revision_seed
+from .source_execution import execution_comparison, execution_facts, private_scenarios, revision_seed, validate_execution
 
 SLOWER = "候选更慢"
 METRIC = "max_min_scene_median_speedup"
@@ -301,12 +301,12 @@ def search(directory, catalog, limits, settings, goal, context, journal, attempt
             first = options[0]["id"]
             reason = "static_order"
             if adaptive and history:
-                options, reason = adapt(source, catalog, options, history, model_turn)
+                options, reason = adapt(source, catalog, options, history, model_turn, legacy=plan["contract"] == 4)
             leaders = podium(attempts)
             decision = dict(action=reason, static_first=first, available=budget, reserved=reserved,
                             best=leaders[0]["candidate_id"] if leaders else None,
                             previous=history[-1]["id"] if history else None,
-                            parent=history[-1]["candidate_id"] if history else None,
+                            parent=options[0].get("parent", history[-1]["candidate_id"]) if history else None,
                             options=[r["id"] for r in options])
             identity.append(decision)
         turn_identity = fingerprint(identity)
@@ -351,16 +351,18 @@ def search(directory, catalog, limits, settings, goal, context, journal, attempt
             if trial["outcome"] == "passed":
                 reserved += limits["pairs_per_candidate"] // 2
             observed = None
+            code = (folder / "candidate.py").read_bytes().decode() if trial["candidate_sha256"] else None
             if (plan["trace_feedback"] and not traced and trial["outcome"] == "within_noise"
                     and not next_turn(catalog, attempts, limits, proposals, reserved)[3]):
                 observed, _ = stage(folder / "trace.json", fingerprint([key, trial["candidate_sha256"]]),
                                     lambda: trace(folder), closed=closed or (folder / "feedback.json").exists())
+                validate_execution(observed, plan["entry"], {"visible": plan["input_digests"]["visible"]},
+                                   source, code, legacy=plan["contract"] == 4)
                 traced = True
             elif (folder / "trace.json").exists():
                 raise ValueError("unexpected execution trace")
             started = perf_counter()
-            code = (folder / "candidate.py").read_bytes().decode() if trial["candidate_sha256"] else None
-            fact = observation(candidate, action, trial, code, observed, plan)
+            fact = observation(candidate, action, trial, code, observed)
             if fact["ast_sha256"] and fact["ast_sha256"] in {r["ast_sha256"] for r in history}:
                 raise ValueError("duplicate candidate AST")
             record, _ = stage(folder / "feedback.json", fingerprint([key, trial, action]),
@@ -544,8 +546,10 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
         conditions = {"source_sha256": job["source_sha256"], "inputs_sha256": job["inputs_sha256"], "runtime": runtime,
                       "entry": job["entry"], "mode": job["mode"], "goal": job["goal"], "limits": limits, "contract": 2 if legacy else CONTRACT}
         staged = job.get("search")
+        if not stored_plan or "run_id" in stored_plan:
+            conditions["run_id"] = job["run_id"]
         if staged:
-            conditions.update(contract=4, search=staged, trace_feedback=job["trace_feedback"])
+            conditions.update(contract=stored_plan["contract"] if stored_plan else 5, search=staged, trace_feedback=job["trace_feedback"])
         if job.get("graph_version") and not (proposal_plan or {}).get("revision_seed"):
             conditions["graph_version"] = job["graph_version"]
             if "generation" in job:
@@ -662,6 +666,9 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
                     execution, _ = cached(directory / "execution.json", context, lambda: execution_comparison(
                         {"baseline": directory / "original.py", "candidate": saved}, job["entry"], inputs_settings,
                         raw_inputs, proposal_plan["holdouts"]))
+                    visible = {p["name"]: p["input_sha256"] for p in profiles if p["name"] not in proposal_plan["holdouts"]}
+                    validate_execution(execution, job["entry"], visible, source, saved.read_bytes().decode(),
+                                       legacy="run_id" not in conditions)
                 return propose(source, job["entry"], job["goal"], previous, choices, slot, proposal_plan, facts, layouts,
                                journal, model, turn, backend, execution=execution, opportunities=hints, guidance=guidance)
 
@@ -765,22 +772,35 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
                    "inputs_sha256": job["inputs_sha256"], "inputs": inputs_settings, "runtime": runtime, "limits": limits,
                    "selection": catalog, "correctness": winner["correctness"] if winner else {},
                    "measurements": winner["measurements"] if winner else {}, "recommended": winner is not None,
-                   "reason": (f"{winner['candidate_id']} maximized the minimum measured scenario speedup" if winner else
-                              "independent final validation failed" if result.get("final_validation", {}).get("status") == "failed" else
-                              "review withheld the proposed patch" if result["review"]["withheld"] else
-                              result["stop"] if result["stop"].startswith("measurement_") else
-                              catalog["reason"] if not catalog["eligible"] else "no attempted candidate passed all acceptance gates"),
                    "completed_pairs": len(pairs), "reused_pairs": len(present),
                    "elapsed_current_process_ms": (perf_counter() - started) * 1000,
                    "costs": search_costs(attempts, result["choices"], result["review"], result.get("intake"))}
         if proposal_plan:
             summary["proposal"] = proposal_plan
-        write_search_report(directory, summary)
+        summary["reason"] = decision_reason(summary)
+        save_text(directory / "report.md", search_report(directory, summary))
         verify_search(directory, summary, {path.relative_to(directory).as_posix() for path in directory.rglob("*") if path.is_file()})
         save_result(directory / "summary.json", summary)
 
 
-def write_search_report(directory, summary):
+def decision_reason(summary):
+    if summary["selected"]:
+        return f"{summary['selected']} maximized the minimum measured scenario speedup"
+    if summary.get("final_validation", {}).get("status") == "failed":
+        return "independent final validation failed"
+    if summary["review"]["withheld"]:
+        return "review withheld the proposed patch"
+    stop = summary["stop"]
+    if stop.startswith("measurement_"):
+        return stop
+    if not summary["selection"]["eligible"]:
+        return summary["selection"]["reason"]
+    if summary.get("contract", 2) >= 5:
+        return f"{stop}: no attempted candidate passed all acceptance gates"
+    return "no attempted candidate passed all acceptance gates"
+
+
+def search_report(directory, summary):
     lines = report_heading(summary) + ["## 候选搜索", "",
              f"停止原因 `{summary['stop']}`。剩余 {summary['remaining_budget']} 个配对。"
              "排序指标为各场景配对加速比中位数中的最小值，取该指标最高的通过候选。", "",
@@ -866,7 +886,7 @@ def write_search_report(directory, summary):
             lines.append(f"输入试运行 {len(intake['attempts'])} 次。[约束、假设与成本](intake.json)")
     if summary["recommended"]:
         lines.append("[推荐候选代码](candidate.py) · [Unified diff](patch.diff)")
-    save_text(directory / "report.md", "\n".join(lines) + "\n")
+    return "\n".join(lines) + "\n"
 
 
 def verify_check(case, check, inputs):
@@ -919,12 +939,14 @@ def verify_search(bundle, summary, names):
 
     plan = sealed("plan.json")
     context = fingerprint(plan)
-    if type(plan["contract"]) is not int or plan["contract"] not in (2, CONTRACT, 4) or plan["contract"] != summary.get("contract", 2):
+    if "run_id" in plan and plan["run_id"] != summary["run_id"]:
+        raise ValueError("run_id differs from sealed plan")
+    if type(plan["contract"]) is not int or plan["contract"] not in (2, CONTRACT, 4, 5) or plan["contract"] != summary.get("contract", 2):
         raise ValueError("search correctness contract differs")
     if any(plan[key] != summary[key] for key in ("source_sha256", "inputs_sha256", "entry", "runtime", "limits")):
         raise ValueError("source search plan differs from summary")
     staged = plan.get("search")
-    if ((plan["contract"] == 4) != bool(staged) or bool(staged) != ("freeze.json" in names)
+    if ((plan["contract"] >= 4) != bool(staged) or bool(staged) != ("freeze.json" in names)
             or bool(staged) != ("feedback" in summary) or staged and (
             staged not in ("staged", "feedback") or not plan.get("generation") or "final" not in summary["inputs"]
             or plan["trace_feedback"] and staged != "feedback" or not plan.get("quality_version"))):
@@ -941,22 +963,20 @@ def verify_search(bundle, summary, names):
     live_trace = (proposal_plan and not catalog.get("mixed") and proposal_plan.get("execution_feedback") and len(summary["attempts"]) > 1
                   and (visible_score(summary["attempts"][0], private_scenarios(plan)) if "generation" in plan
                        else summary["attempts"][0])["outcome"] == "within_noise")
+    syntax = (bundle / "original.py").read_bytes().decode("utf-8")
     if revision:
-        first, _, archived_profiles, _ = revision_seed(bundle / "seed.zip", proposal_plan, plan)
+        first, _, archived_profiles, trace_code = revision_seed(bundle / "seed.zip", proposal_plan, plan)
         if profiles != archived_profiles:
             raise ValueError("revision baseline hotspots differ from the common seed")
     elif live_trace:
         first = summary["attempts"][0]
+        trace_code = (bundle / first["folder"] / "candidate.py").read_bytes().decode()
     if live_trace or (revision and revision["execution_feedback"]):
         observed = sealed("execution.json", context)
         visible = {row["name"]: row["input_sha256"] for row in profiles if row["name"] not in proposal_plan["holdouts"]}
-        if set(observed["scenarios"]) != set(visible) or any(
-                row["input_sha256"] != visible[label] or row["baseline"]["sha256"] != summary["source_sha256"]
-                or row["candidate"]["sha256"] != first["candidate_sha256"] for label, row in observed["scenarios"].items()):
-            raise ValueError("visible execution trace differs from the seed code or inputs")
+        validate_execution(observed, plan["entry"], visible, syntax, trace_code, legacy="run_id" not in plan)
         execution = execution_facts(observed)
     inputs = summary["inputs"]
-    syntax = (bundle / "original.py").read_bytes().decode("utf-8")
     validated_inputs = validate_inputs(load_object(bundle / "input-spec.json"), syntax, summary["entry"])
     limits = summary["limits"]
     if inputs != validated_inputs or limits != search_limits(inputs, limits["max_candidates"], limits["pair_budget"]):
@@ -1045,6 +1065,13 @@ def verify_search(bundle, summary, names):
             summary["completed_pairs"] != len(pair_names) or pair_names != {name for name in names if "/pairs/" in name} or
             summary["costs"] != search_costs(attempts, summary["choices"], review, summary.get("intake"))):
         raise ValueError("final source search decision or cost differs")
+    if summary["reason"] != decision_reason(summary):
+        raise ValueError("final source decision reason differs from verified selection")
+    report = (bundle / "report.md").read_text(encoding="utf-8")
+    matches = (report == search_report(bundle, summary) if "run_id" in plan
+               else report.splitlines()[:3] == report_heading(summary)[:3])
+    if not matches:
+        raise ValueError("report differs from final source decision")
     if winner and any(sha256(bundle / name) != sha256(bundle / winner["folder"] / name) for name in ("candidate.py", "patch.diff")):
         raise ValueError("recommended files differ from winning candidate")
     if (summary["correctness"], summary["measurements"]) != ((winner["correctness"], winner["measurements"]) if winner else ({}, {})):
@@ -1052,4 +1079,4 @@ def verify_search(bundle, summary, names):
     if not winner and {"candidate.py", "patch.diff"} & names:
         raise ValueError("source search has deployable files without a recommendation")
     return {"run_id": summary["run_id"], "pairs": len(pair_names), "verified_files": len(names), "attempts": len(attempts),
-            "selected": summary["selected"], "recommended": summary["recommended"]}
+            "selected": summary["selected"], "recommended": summary["recommended"], "reason": summary["reason"]}

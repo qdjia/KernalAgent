@@ -4,17 +4,18 @@ from hashlib import sha256
 from statistics import median
 
 from .pair import fingerprint
-from .source_execution import execution_facts, execution_signature
+from .source_execution import execution_facts, same_execution
 from .source_generation import apply_edits, ast_id
-from .source_runtime import execution_totals
 
 
-def combine(source, left, right, known):
+def combine(source, left, right, known, *, legacy=False):
     """Compose two independent, already bound CSE sites on original UTF-8 coordinates."""
     if not all(r.get("direct_inputs") and r["strategy"].startswith("reuse_") for r in (left, right)):
         return
     if not (left["lines"][1] < right["lines"][0] or right["lines"][1] < left["lines"][0]):
         return
+    if not legacy and right["lines"] < left["lines"]:
+        left, right = right, left
     edits = left["edits"] + right["edits"]
     # Both insertions would introduce the same fresh name. Rebind the second only.
     if all(any(a == b for a, b, _ in r["edits"]) for r in (left, right)):
@@ -39,21 +40,35 @@ def combine(source, left, right, known):
                 cuda_us_by_case={"visible": sum(r["cuda_us_by_case"]["visible"] for r in (left, right))})
 
 
-def adapt(source, catalog, options, history, model_turn):
+def adapt(source, catalog, options, history, model_turn, *, legacy=False):
     last = history[-1]
     outcome = last["outcome"]
     if model_turn:
         return options, "reserved_proposal_with_feedback"
-    if outcome in ("passed", "within_noise") and not last.get("execution", {}).get("same_signature"):
-        rows = catalog["eligible"]
-        parent = next((r for r in rows if r["id"] == last["candidate_id"]), None)
-        known = {r.get("ast_sha256") for r in rows + history} | {ast_id(source)}
-        if parent:
-            for other in options:
-                combined = combine(source, parent, other, known)
-                if combined:
-                    action = "extend_visible_gain" if outcome == "passed" else "amplify_below_noise"
-                    return [combined, *options], action
+    # Prefer independent regions over retrying the same failed intervention.
+    # Keep retries available when alternatives have been exhausted.
+    avoid = {(r["strategy"], region) for r in history[:-1] for region in r["opportunities"]
+             if r["outcome"] in ("correctness_failed", "regression") or r.get("execution", {}).get("same_signature")}
+    if avoid and not legacy:
+        fresh = [r for r in options if not any((r["strategy"], region) in avoid for region in r["opportunities"])]
+        if fresh and len(fresh) != len(options):
+            return fresh + [r for r in options if r not in fresh], "prioritize_untried_regions"
+    rows = catalog["eligible"]
+    parents = {r["id"]: r for r in rows if r.get("direct_inputs")}
+    known = {r.get("ast_sha256") for r in rows + history} | {ast_id(source)}
+    # Prefer a demonstrated visible gain to an inconclusive most recent edit.
+    prior = [r for r in history[:-1] if r["outcome"] == "passed"] if not legacy and "timing" in last else []
+    anchors = sorted(prior + [last], key=lambda r: -r["timing"]["speedup"] if r["outcome"] == "passed" else 0)
+    for fact in anchors:
+        parent = parents.get(fact["candidate_id"])
+        if not parent or fact["outcome"] not in ("passed", "within_noise") or fact.get("execution", {}).get("same_signature"):
+            continue
+        for other in options:
+            combined = combine(source, parent, other, known, legacy=legacy)
+            if combined:
+                combined["parent"] = fact["candidate_id"]
+                action = "extend_visible_gain" if fact["outcome"] == "passed" else "amplify_below_noise"
+                return [combined, *options], action
     if outcome == "passed":
         return options, "retain_best_explore_alternative"
     reason = {"correctness_failed": "avoid_failed_contract", "regression": "switch_after_regression",
@@ -63,27 +78,12 @@ def adapt(source, catalog, options, history, model_turn):
                                           r["strategy"] == last["strategy"])), reason
 
 
-def trace_summary(trace, plan, trial):
-    scene = trace["scenarios"]["visible"]
-    if (list(trace["scenarios"]) != ["visible"] or scene["input_sha256"] != plan["input_digests"]["visible"]
-            or scene["baseline"]["sha256"] != plan["source_sha256"]
-            or scene["candidate"]["sha256"] != trial["candidate_sha256"]):
-        raise ValueError("feedback trace does not match visible inputs or code")
-    for role in ("baseline", "candidate"):
-        observed = scene[role]
-        totals = execution_totals(observed["activities"])
-        if any(observed[k] != v for k, v in totals.items()):
-            raise ValueError("execution feedback differs from recorded activities")
-    return {"same_signature": execution_signature(scene["baseline"]) == execution_signature(scene["candidate"]),
-            "facts": execution_facts(trace), "scope": trace["scope"]}
-
-
 def paired_facts(row):
     return {"verdict": row["verdict"], "deltas_ms": row["deltas_ms"], "threshold_ms": row["threshold_ms"],
             "median_delta_ms": median(row["deltas_ms"])}
 
 
-def observation(item, choice, trial, code, trace, plan):
+def observation(item, choice, trial, code, trace):
     proposal = choice.get("proposal") or {}
     audit = choice["audit"] or {}
     row = dict(candidate_id=item["id"], origin=item["origin"], strategy=item["strategy"],
@@ -104,6 +104,8 @@ def observation(item, choice, trial, code, trace, plan):
         row["timing"] = dict(paired_facts(result), baseline_ms=result["baseline_ms"], candidate_ms=result["candidate_ms"],
                              speedup=result["speedup"], quality=result["quality"]["status"],
                              issues=sorted({issue["kind"] for issue in result["quality"]["issues"]}))
-    if trace:
-        row["execution"] = trace_summary(trace, plan, trial)
+    if trace is not None:
+        scene = trace["scenarios"]["visible"]
+        row["execution"] = {"same_signature": same_execution(scene["baseline"], scene["candidate"]),
+                            "facts": execution_facts(trace), "scope": trace["scope"]}
     return {**row, "id": fingerprint(row)}

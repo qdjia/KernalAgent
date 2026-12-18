@@ -144,9 +144,13 @@ uv run --no-sync kernalagent optimize status $id --export "results/$id.zip"
 uv run --no-sync kernalagent optimize verify "results/$id.zip"
 ```
 
-工作台在「优化源码」选择搜索协议。结果页和 `status` 共用搜索历程。契约 4 的 `trials/NN/attempt.json` 记录可见试验，`feedback.json` 绑定候选 AST、诊断与计时，下一轮 `choice.json` 引用其事实 ID。`freeze.json` 封存入围名单、决策与预留，`screen.json` 保存本地筛选。未筛选的 Visible 通过不能作为部署依据。
+工作台在「优化源码」选择搜索协议。结果页和 `status` 共用搜索历程。分阶段契约 5 会参考较早的 Visible 记录，优先扩展已测得收益的独立区域，降低同一区域已失败方向的优先级。契约 4 按原策略恢复和复算。`trials/NN/attempt.json` 记录可见试验，`feedback.json` 绑定候选 AST、诊断与计时，下一轮 `choice.json` 引用事实 ID。`freeze.json` 封存入围名单、决策与预留，`screen.json` 保存本地筛选。Selection 和 Final 不回流到搜索。
 
-运行 `uv run --no-sync python tests/evaluate_feedback.py results/feedback` 使用新目录完成 8 例 × 3 种协议 × 3 次轮换顺序的独立进程实验。加 `--replay` 只复核 ZIP 并比对汇总。无模型调用。条件加速比只统计获推荐任务，全组几何平均按共同完成任务计算，未推荐计 1×。任务墙钟包含输入、采集、搜索与报告，不含 Python 启动和导出。模拟模型、固定计时和故障注入的机制测试另见 `tests/test_source_intake.py`。
+可选的 `trace.json` 只采集 Visible。新追踪记录三次调用的签名，相同序列只存一份。序列变化时保留分次证据，停用该侧的执行签名比较。在线、续跑、离线复算都先核对源码行、输入摘要、调用次数和设备活动，再使用反馈。旧追踪未保存逐次签名，只能交叉核对已有字段。核验检查证据内部一致性，不能认证采集机器或证明实验真实发生。相同签名也不能证明数值或性能相同。
+
+运行 `uv run --no-sync python tests/evaluate_feedback.py results/feedback` 使用新目录完成 8 例 × 3 种协议 × 3 次轮换顺序的独立进程实验。每次重复单独启动进程，不调用模型。`schedule.json` 预先绑定顺序和唯一运行 ID。加 `--replay` 可离线复核 ZIP，列出缺失项并核对已有汇总。条件加速比只统计获推荐任务，全组几何平均按共同完成任务计算，未推荐计 1×。配对成本来自包内记录。墙钟和峰值显存是按运行 ID 关联的旁路观测，不能从 ZIP 复算。墙钟包含输入、采集、搜索与报告，不含 Python 启动和导出。旧批次无法证明成本与重复顺序的绑定。固定计时和模拟模型只用于机制测试。
+
+独立计时研究使用 `optimize timing-study <spec.json> --output-dir <新目录>`。在原研究配置中指定 `"quality_version": 1`，各原协议沿用其归档块大小，两组均启用正式质量门槛。可用 `additional` 列出额外案例名，并像 `main`、`positive` 一样提供 `bundle` 和 `candidate`。只按主案例可见基线的 A/A 阈值从预设块大小中选择，随后冻结，轮换执行。相同实现负对照沿用主案例输入。研究结果不会改写生产计时配置。
 
 评测保存三种本地策略的独立运行，原实现是每对 A/B 的同步对照。每任务至多两次尝试，测量不稳定时停止。20 个任务包含 18 个自动接入、1 个显式非连续输入和 1 个 [Transformers 4.57.6 官方 LlamaRMSNorm 回放](portfolio/source-rmsnorm/evidence.zip)。后者将 self 展开为权重和 epsilon，原函数与适配版的误差、上游路径及哈希见捕获记录。它使用已有规则和两个真实场景，没有独立 Final。查看 metrics.json、每项 ZIP 与独立的可见追踪。时间、显存旁路统计来自评测进程，ZIP 复算检查试验记录的一致性。不同策略的单次运行可能受噪声影响。
 

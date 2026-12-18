@@ -306,7 +306,7 @@ class Workbench:
                 progress.update(history=list(timeline(summary)), freeze=summary["freeze"], released=summary["released"],
                                 remaining_budget=summary["remaining_budget"])
             if job.get("quality_version"):
-                progress.update(stop=summary["stop"], recommended=summary["recommended"], selected=summary["selected"],
+                progress.update(reason=summary["reason"], stop=summary["stop"], recommended=summary["recommended"], selected=summary["selected"],
                                 trials=[{k:t[k] for k in ("candidate_id","outcome","folder","score")} for t in summary["attempts"]],
                                 quality={trial["candidate_id"]: {label: row["quality"]["status"]
                                          for label, row in trial["measurements"].items()} for trial in summary["attempts"]})

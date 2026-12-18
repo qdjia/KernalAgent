@@ -315,7 +315,7 @@ def profile_entry(function, filename, inputs, *, repeats=3, execution=False, gra
 
     from .activity import capture_trace, read_trace
 
-    labels, dispatches = {}, []
+    labels, dispatches, invocations = {}, [], []
 
     observation = failure_reason = None
     capture_ms = 0.0
@@ -376,6 +376,9 @@ def profile_entry(function, filename, inputs, *, repeats=3, execution=False, gra
                     if observation is not None and current != observation:
                         failure_reason = "dataflow changed between profiler repetitions"
                     observation = current
+            if execution:
+                invocations.append(dispatches)
+                dispatches = []
             del result
         if torch.cuda.is_available():
             torch.cuda.synchronize()
@@ -402,7 +405,7 @@ def profile_entry(function, filename, inputs, *, repeats=3, execution=False, gra
         result["capture_ms"] = capture_ms
         result["graph"] = {"reason": failure_reason} if failure_reason else observation
     if execution:
-        result["execution"] = {"dispatches": dispatches, **execution_totals(records)}
+        result["execution"] = {"invocations": invocations, **execution_totals(records)}
     return result
 
 

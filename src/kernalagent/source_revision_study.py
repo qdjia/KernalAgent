@@ -10,7 +10,7 @@ from .experiment import load_object, save_result
 from .model_api import model_settings
 from .pair import fingerprint
 from .portfolio import sha256
-from .source_execution import execution_signature, trace_bundle
+from .source_execution import same_execution, trace_bundle, validate_execution
 from .source_runtime import measure_entry
 from .source_search import run_source_search
 from .source_task import cached, open_source_evidence, read_checkpoint
@@ -78,15 +78,21 @@ def summarize_revision_study(root):
                         choice["audit"]["model"] != plan["model"] or choice["audit"]["source"] != "real_api" or
                         summary["costs"]["models"]["model_calls"] != 1):
                     raise ValueError("revision study evidence differs from the frozen plan")
-                data[mode] = (trial, choice, summary)
+                post = None
+                if trial["measurements"]:
+                    post = load_object(root / name / mode / "evaluation-trace.json")
+                    profiles = load_object(folder / "profile.json")["result"]
+                    visible = {r["name"]: r["input_sha256"] for r in profiles if r["name"] not in summary["proposal"]["holdouts"]}
+                    validate_execution(post, summary["entry"], visible, (folder / "original.py").read_bytes().decode(),
+                                       (folder / trial["folder"] / "candidate.py").read_bytes().decode(),
+                                       legacy="run_id" not in load_object(folder / "plan.json")["result"])
+                data[mode] = (trial, choice, summary, post)
                 if mode == "execution":
                     trace = load_object(folder / "execution.json")["result"]
         if data["execution"][1]["revision_feedback"] != data["existing"][1]["revision_feedback"]:
             raise ValueError("revision conditions do not share the same first-attempt feedback")
         for mode in MODES:
-            trial, choice, summary = data[mode]
-            post = root / name / mode / "evaluation-trace.json"
-            post_trace = load_object(post) if trial["measurements"] else None
+            trial, choice, summary, post_trace = data[mode]
             changed = None
             if post_trace:
                 if (post_trace["origin"]["run_id"] != summary["run_id"] or
@@ -94,8 +100,10 @@ def summarize_revision_study(root):
                         {label: row["input_sha256"] for label, row in post_trace["scenarios"].items()} !=
                         {label: row["input_sha256"] for label, row in trace["scenarios"].items()}):
                     raise ValueError("evaluation trace does not match the evaluated patch")
-                changed = {label: execution_signature(row["candidate"]) != execution_signature(trace["scenarios"][label]["candidate"])
-                           for label, row in post_trace["scenarios"].items()}
+                changed = {}
+                for label, row in post_trace["scenarios"].items():
+                    same = same_execution(row["candidate"], trace["scenarios"][label]["candidate"])
+                    changed[label] = None if same is None else not same
             rows.append({"id": name, "mode": mode, "seed": summary["proposal"]["revision_seed"],
                          "valid_patch": choice["proposal"] is not None, "keep_original": choice.get("keep_original"),
                          "outcome": trial["outcome"], "correctness": trial["correctness"], "execution_changed_vs_seed": changed,

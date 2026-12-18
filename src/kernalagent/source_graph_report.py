@@ -9,10 +9,28 @@ HOTSPOT_FIELDS = ("node", "line", "operator", "expression", "activity_ids", "sha
 MATERIALS = {"copy": "独立复制", "layout": "布局物化", "cast": "精度转换", "roundtrip": "类型往返，需保留中间舍入"}
 
 
+def candidates(summary):
+    rows = list(summary["selection"]["eligible"])
+    known = {r["id"] for r in rows}
+    for fact in summary.get("feedback", ()):
+        if fact["candidate_id"] not in known:
+            rows.append(dict(fact, id=fact["candidate_id"], cuda_us_by_case={}))
+    return rows
+
+
+def timeline(summary):
+    for index, (choice, fact, trial) in enumerate(zip(summary["choices"], summary["feedback"], summary["attempts"], strict=True), 1):
+        d = choice["decision"]
+        yield {"turn": index, "candidate": fact["candidate_id"], "origin": fact["origin"], "strategy": fact["strategy"],
+               "parent": d["parent"], "action": d["action"], "visible": fact["outcome"], "outcome": trial["outcome"],
+               "available_before": d["available"], "reserved_before": d["reserved"], "best_before": d["best"]}
+
+
 def graph_report(summary, profiles):
     """One presentation contract for the CLI, Markdown and the workbench."""
     analysis = summary["selection"].get("analysis", {})
     trials = {t["candidate_id"]: t for t in summary["attempts"]}
+    implementations = candidates(summary)
     report = {}
     for profile in profiles:
         name = profile["name"]
@@ -66,7 +84,7 @@ def graph_report(summary, profiles):
                 }
         items = []
         for rank, item in enumerate(scene["opportunities"], 1):
-            strategies = [c["id"] for c in summary["selection"]["eligible"] if item["id"] in c.get("opportunities", ())]
+            strategies = [c["id"] for c in implementations if item["id"] in c.get("opportunities", ())]
             outcomes = {key: trials[key]["outcome"] if key in trials else "untried" for key in strategies}
             items.append(
                 {
@@ -106,14 +124,14 @@ def graph_lines(report):
         yield from scene["materials"][:5]
         for row in scene["hotspots"][:3]:
             if row["activity_us"] is not None and row["activity_us"] > 0:
-                yield f"- {row['node']} L{row['line']} {row['operator']} · {row['activity_us']:.3f} µs/次 · {row['evidence']}"
+                yield f"- {row['node']} L{row['line']} {row['operator']} · {row['activity_us']:.3f} μs/次 · {row['evidence']}"
         if not scene["opportunities"]:
             yield "当前证据未定位到可支持的优化区域。"
         for item in scene["opportunities"][:5]:
             cost = item["activity_us_per_call"]
-            label = "未知" if cost is None else f"{cost:.3f} µs/次"
+            label = "未知" if cost is None else f"{cost:.3f} μs/次"
             if item.get("matrix_us_per_call") is not None:
-                label += f"（另计矩阵 {item['matrix_us_per_call']:.3f} µs/次）"
+                label += f"（另计矩阵 {item['matrix_us_per_call']:.3f} μs/次）"
             strategies = ", ".join(f"{k} ({v})" for k, v in item["trial_outcomes"].items()) or "无适用规则"
             yield (
                 f"- {item['rank']}. {item['id']} · L{item['lines']} · {item['confidence']} · {label} · "

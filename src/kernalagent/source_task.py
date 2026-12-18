@@ -19,7 +19,7 @@ from .portfolio import CONNECTION_FIELDS, sha256, verify_manifest
 from .quality import qualify
 from .rounds import NOISE_MULTIPLIER, evaluate
 from .source_rules import find_rewrites, parse_entry, rewrite_source, validate_source_filename
-from .source_runtime import (InvalidInput, check_reference, checked_call, compare_outputs, compare_result, guard, input_failure, inputs_for, load_entry,
+from .source_runtime import (InvalidInput, OutputMismatch, check_reference, checked_call, compare_outputs, compare_result, guard, input_failure, inputs_for, load_entry,
                              measure_entry, profile_entry, validate_inputs)
 
 FASTER = "候选更快"
@@ -172,6 +172,8 @@ def measure_pairs(directory, name, functions, inputs, settings, context, progres
 
         path = directory / "pairs" / f"{filename}.json"
         record, cached_pair = cached(path, fingerprint([context, pair_id, order]), benchmark)
+        if cached_pair and binding is not None and "samples" in settings:
+            verify_pair_record(record, pair_id, phase, order, binding, settings["samples"])
         rounds.append({**record, "evidence": path.relative_to(directory).as_posix()})
         reused += int(cached_pair)
         progress(pair_id, cached_pair)
@@ -286,8 +288,10 @@ def check_candidate(baseline, candidate, inputs, settings):
         actual = checked_call(candidate, inputs)
         compare_outputs(actual, checked_call(candidate, inputs), 0, 0)
         return compare_result(expected, actual, settings)
+    except OutputMismatch as error:
+        return {"passed": False, "kind": error.kind, "reason": f"ValueError: {error}"[:400]}
     except (AssertionError, RuntimeError, TypeError, ValueError, AttributeError, NameError, IndexError, ZeroDivisionError) as error:
-        return {"passed": False, "reason": f"{type(error).__name__}: {error}"[:400]}
+        return {"passed": False, "kind": "execution", "reason": f"{type(error).__name__}: {error}"[:400]}
 
 
 def read_source_job(job, source_path, inputs_path):
@@ -427,15 +431,20 @@ def verify_pair_samples(pair, samples, name):
         raise ValueError(f"CUDA sample medians differ: {name}")
 
 
+def verify_pair_record(pair, pair_id, phase, order, binding, samples):
+    if ((pair["id"], pair["phase"], pair["order"], pair["binding"]) != (pair_id, phase, order, binding)
+            or not math.isfinite(pair["gpu_wall_ms"]) or pair["gpu_wall_ms"] < 0):
+        raise ValueError(f"source pair binding differs: {pair_id}")
+    verify_pair_samples(pair, samples, pair_id)
+
+
 def verify_bound_pair(bundle, name, pair, scheduled, binding, samples):
     filename, phase, order = scheduled
     pair_id = f"{binding['candidate_id']}/{filename}"
-    if ((pair["id"], pair["evidence"], pair["phase"], pair["order"], pair["binding"]) !=
-            (pair_id, name, phase, order, binding) or not math.isfinite(pair["gpu_wall_ms"]) or pair["gpu_wall_ms"] < 0 or
-            {key: value for key, value in pair.items() if key != "evidence"} !=
+    if (pair["evidence"] != name or {key: value for key, value in pair.items() if key != "evidence"} !=
             read_checkpoint(bundle / name, fingerprint([fingerprint(binding), pair_id, order]))):
         raise ValueError(f"source pair binding differs: {name}")
-    verify_pair_samples(pair, samples, name)
+    verify_pair_record(pair, pair_id, phase, order, binding, samples)
 
 
 def verify_measurements(bundle, result, binding, settings, files, *, folder="", quality=False):

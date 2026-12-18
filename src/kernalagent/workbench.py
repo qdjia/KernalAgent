@@ -130,7 +130,7 @@ class Workbench:
 
     def submit_source(self, run_id, filename, source, inputs, entry, goal, mode=None, *, max_candidates=2, pair_budget=None,
                       model_proposal=False, holdouts=(), proposal_from=None, proposal_strategy="contextual", execution_feedback=False,
-                      constraints=None, probes=3, assist=False, seed=71, generation="graph"):
+                      constraints=None, probes=3, assist=False, seed=71, generation="graph", search="static"):
         import json
 
         from .source_graph import VERSION
@@ -179,8 +179,12 @@ class Workbench:
         if generation not in ("graph", "rules", "local"):
             raise ValueError("expected graph, rules or local generation")
         proposal = None
-        if execution_feedback and not model_proposal:
-            raise ValueError("execution feedback requires a live model proposal")
+        if search not in ("static", "staged", "feedback"):
+            raise ValueError("unknown search policy")
+        if search != "static" and (proposal_from or not intake and "final" not in parsed):
+            raise ValueError("staged search requires automatic inputs or visible, selection and final, without replay")
+        if execution_feedback and not (search == "feedback" or search == "static" and model_proposal):
+            raise ValueError("execution feedback requires a live model proposal or --search feedback")
         if model_proposal or proposal_from:
             frozen = None
             if proposal_from:
@@ -208,16 +212,18 @@ class Workbench:
             holdouts = set(holdouts)
             if not holdouts or not holdouts < names:
                 raise ValueError("model proposals require a named holdout and at least one visible scenario")
-            if execution_feedback and max_candidates not in (1, 2):
+            if execution_feedback and search == "static" and max_candidates not in (1, 2):
                 raise ValueError("model proposal mode allows one initial proposal and at most one revision")
             proposal = {"holdouts": sorted(holdouts), "frozen": frozen, "filename": filename,
                         "strategy": proposal_strategy}
-            if execution_feedback:
+            if execution_feedback and search == "static":
                 proposal["execution_feedback"] = True
         limits = search_limits(parsed, max_candidates, pair_budget)
         job = {"run_id": run_id, "kind": "source", "filename": filename, "entry": entry, "goal": goal.strip(),
                "mode": mode, "graph_version": VERSION, "search_version": 2, "quality_version": 1, "budget": limits["pair_budget"], "max_candidates": max_candidates,
                "pairs_per_candidate": limits["pairs_per_candidate"], "source_sha256": source_hash, "inputs_sha256": inputs_hash}
+        if search != "static":
+            job.update(search=search, trace_feedback=execution_feedback)
         if not proposal_from:
             job["generation"] = generation + "-v1"
         if intake:
@@ -294,6 +300,11 @@ class Workbench:
         committed = sum(1 for _ in directory.glob(pattern))
         if (directory / "summary.json").is_file():
             summary = load_object(directory / "summary.json")
+            if "freeze" in summary:
+                from .source_graph_report import timeline
+
+                progress.update(history=list(timeline(summary)), freeze=summary["freeze"], released=summary["released"],
+                                remaining_budget=summary["remaining_budget"])
             if job.get("quality_version"):
                 progress.update(stop=summary["stop"], recommended=summary["recommended"], selected=summary["selected"],
                                 trials=[{k:t[k] for k in ("candidate_id","outcome","folder","score")} for t in summary["attempts"]],
@@ -370,11 +381,11 @@ def export_source_zip(source):
     from .source_task import verify_source_evidence
 
     names = {"original.py", "candidate.py", "patch.diff", "input-spec.json", "inputs.json", "summary.json", "report.md",
-             "profile.json", "selection.json", "review.json", "plan.json", "final-review.json", "execution.json", "seed.zip", "intake.json"}
+             "profile.json", "selection.json", "review.json", "plan.json", "final-review.json", "freeze.json", "execution.json", "seed.zip", "intake.json"}
     files = [path for path in source.iterdir() if path.name in names or path.match("check-*.json")]
     files.extend((source / "pairs").glob("*.json"))
     for trial in (source / "trials").glob("[0-9][0-9]"):
-        files.extend(path for path in trial.iterdir() if path.name in {"candidate.py", "patch.diff", "choice.json", "attempt.json"}
+        files.extend(path for path in trial.iterdir() if path.name in {"candidate.py", "patch.diff", "choice.json", "attempt.json", "feedback.json", "trace.json", "screen.json"}
                      or path.match("check-*.json"))
         files.extend((trial / "pairs").glob("*.json"))
     with TemporaryDirectory(prefix="ka-") as temporary:

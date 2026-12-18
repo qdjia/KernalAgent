@@ -277,7 +277,8 @@ def generation_catalog(catalog, plan, ranked, visible, source, rewrites):
         if ordinary_module and item["kind"] in ("reuse", "epilogue"):
             if case not in bindings:
                 bindings[case] = bind_expressions(fn, graph)
-            edit = local_edit(source, fn, target or target_context(item, scene, graph), bindings[case])
+            target = target or target_context(item, scene, graph)
+            edit = local_edit(source, fn, target, bindings[case])
         if not edit:
             if not item["strategies"]:
                 skipped[key] = "no proven local expression binding or native composition"
@@ -304,6 +305,8 @@ def generation_catalog(catalog, plan, ranked, visible, source, rewrites):
             "cuda_us_by_case": {case: item["activity_us_per_call"] * scene["repeats"]},
             "top_hotspots": [{k: r[k] for k in ("id", "operator", "line", "cuda_us")} for r in hot[:3]],
         }
+        if plan.get("search"):
+            row["direct_inputs"] = all(ref.startswith("i") for ref in target["inputs"])
         include(row, code)
 
     order = {region["id"]: i for i, region in enumerate(ranked)}

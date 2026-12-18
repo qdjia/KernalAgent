@@ -118,6 +118,36 @@ uv run --no-sync python tests/evaluate_generation.py results/generation --replay
 
 恢复时从冻结源码、输入、Profile 与计划重新推导候选目录，核对后才继续选择和执行。契约 3 开始执行上述精确比较和字典顺序检查。恢复契约 2 的搜索时会复查要复用的成功校验。离线 verify 只核对归档内部的一致性，不会重新执行张量计算，旧归档的通过记录无法证明符合新数值契约。
 
+### 可见反馈搜索
+
+默认 `--search static` 沿用逐候选完整测量。自动输入或含 visible、selection、final 的三组独立合成输入可选以下协议。捕获输入及封存补丁回放仍使用 static。
+
+- `--search staged` 按原顺序搜索，只先测 visible。通过者预留 selection 配对，搜索封存后本地筛选，按两场景最差加速比选优。未用预留退回余额，不能重新开启搜索。final 仅验证胜者一次，失败就保留原实现。
+- `--search feedback` 在相同分阶段协议上，根据可见错误、回退和噪声改变后续选择。两个直接依赖入口输入且源码范围分离的重复计算区域可以组合。每次都从原文件构造，和原实现配对。测量漂移停止搜索并阻止推荐。可加 `--execution-feedback` 在收益不确定且还能继续时额外追踪一次，和计时分开。仅在另加 `--model-proposal` 时允许模型生成，最多两次。模型只获取可见证据，最近两轮反馈用于修订。
+
+```powershell
+New-Item -ItemType Directory -Force results | Out-Null
+@'
+import torch
+def compute(x):
+    a = x + x.relu() * x.relu()
+    b = x.abs() + x.abs()
+    return a - b
+'@ | Set-Content -Encoding ascii results/repeats.py
+$job = uv run --no-sync kernalagent optimize start results/repeats.py --search feedback --execution-feedback --max-candidates 2 --pair-budget 36 | ConvertFrom-Json
+$id = $job.job.run_id
+uv run --no-sync kernalagent optimize status $id
+# 仅中断后运行
+uv run --no-sync kernalagent optimize resume $id
+# 完成后查看搜索历程、导出并离线复算
+uv run --no-sync kernalagent optimize status $id --export "results/$id.zip"
+uv run --no-sync kernalagent optimize verify "results/$id.zip"
+```
+
+工作台在「优化源码」选择搜索协议。结果页和 `status` 共用搜索历程。契约 4 的 `trials/NN/attempt.json` 记录可见试验，`feedback.json` 绑定候选 AST、诊断与计时，下一轮 `choice.json` 引用其事实 ID。`freeze.json` 封存入围名单、决策与预留，`screen.json` 保存本地筛选。未筛选的 Visible 通过不能作为部署依据。
+
+运行 `uv run --no-sync python tests/evaluate_feedback.py results/feedback` 使用新目录完成 8 例 × 3 种协议 × 3 次轮换顺序的独立进程实验。加 `--replay` 只复核 ZIP 并比对汇总。无模型调用。条件加速比只统计获推荐任务，全组几何平均按共同完成任务计算，未推荐计 1×。任务墙钟包含输入、采集、搜索与报告，不含 Python 启动和导出。模拟模型、固定计时和故障注入的机制测试另见 `tests/test_source_intake.py`。
+
 评测保存三种本地策略的独立运行，原实现是每对 A/B 的同步对照。每任务至多两次尝试，测量不稳定时停止。20 个任务包含 18 个自动接入、1 个显式非连续输入和 1 个 [Transformers 4.57.6 官方 LlamaRMSNorm 回放](portfolio/source-rmsnorm/evidence.zip)。后者将 self 展开为权重和 epsilon，原函数与适配版的误差、上游路径及哈希见捕获记录。它使用已有规则和两个真实场景，没有独立 Final。查看 metrics.json、每项 ZIP 与独立的可见追踪。时间、显存旁路统计来自评测进程，ZIP 复算检查试验记录的一致性。不同策略的单次运行可能受噪声影响。
 
 ## Agent 如何做决定

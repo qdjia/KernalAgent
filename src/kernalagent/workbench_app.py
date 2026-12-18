@@ -132,6 +132,9 @@ def show_source_form(workbench):
     budget_text = budget_cols[1].text_input("配对预算", placeholder="留空则按候选上限分配")
     generation = st.radio("本地生成策略", ["graph", "rules", "local"], horizontal=True,
                           format_func={"graph":"规则与图引导生成", "rules":"仅已有规则", "local":"仅图引导生成"}.get)
+    search = st.radio("搜索协议", ["static", "staged", "feedback"], horizontal=True,
+                      format_func={"static":"原协议", "staged":"先封存再筛选", "feedback":"可见反馈迭代"}.get)
+    trace = search == "feedback" and st.checkbox("收益不明确且可继续搜索时，额外追踪一次可见执行")
     model_proposal = st.checkbox("授权模型根据可见图证据生成补丁", help="向配置的模型发送源码和可见场景的布局及热点")
     holdouts = st.text_input("隐藏验证场景", placeholder="例如 held_out，多个名称用逗号分隔") if inputs_text else ""
     trusted = st.checkbox("我信任并允许运行这份源码")
@@ -146,6 +149,8 @@ def show_source_form(workbench):
                 st.caption("静态预览 · 尚未运行 GPU。visible 和 selection 参与测量，final 仅用于确认已选补丁。")
             else:
                 spec = validate_inputs(json.loads(inputs_text), syntax, entry)
+                if search != "static" and "final" not in spec:
+                    raise ValueError("分阶段搜索需要自动输入或 visible、selection 和 final 三组独立输入。")
                 display_entry = entry
             limits = search_limits(spec, attempts, int(budget_text) if budget_text.strip() else None)
             regions = find_rewrites(syntax, display_entry)
@@ -162,7 +167,7 @@ def show_source_form(workbench):
         try:
             job = workbench.submit_source(st.query_params["draft"], filename, syntax, inputs_text, entry, goal, mode,
                                           max_candidates=attempts, pair_budget=limits["pair_budget"], model_proposal=model_proposal,
-                                          constraints=constraints, assist=assist, generation=generation,
+                                          constraints=constraints, assist=assist, generation=generation, search=search, execution_feedback=trace,
                                           holdouts=[item.strip() for item in holdouts.split(",") if item.strip()])
             navigate("runs", job["run_id"])
         except (OSError, RuntimeError, SyntaxError, ValueError) as error:
@@ -625,6 +630,8 @@ def show_source_captures(captures, profiles):
 
 
 def show_candidate_comparison(source, summary):
+    from kernalagent.source_graph_report import candidates, timeline
+
     outcomes = {"measurement_unstable": "运行状态漂移", "measurement_insufficient_data": "测量样本不足", "passed": "通过验收", "within_noise": "收益未超过波动", "regression": "场景性能回退",
                 "correctness_failed": "正确性失败", "untried": "未尝试", "proposal_rejected": "提案被拒绝",
                 "keep_original": "建议保留原实现"}
@@ -638,7 +645,13 @@ def show_candidate_comparison(source, summary):
     cases = {case["name"]: ", ".join(f"标量 {arg['scalar']}" if "scalar" in arg else f"{arg['shape']} {arg['dtype']}"
                                         for arg in case["args"]) for case in summary["inputs"]["scenarios"]}
     rows = []
-    items = [dict(item) for item in summary["selection"]["eligible"]]
+    if freeze := summary.get("freeze"):
+        st.subheader("搜索历程")
+        st.dataframe(list(timeline(summary)), hide_index=True)
+        st.caption(f"{freeze['search']} · Visible 搜索封存后筛选 {len(freeze['shortlist'])} 项 · "
+                   f"预留 {freeze['reserved']} 对，释放 {summary['released']} 对。未筛选的场景显示为 —。")
+        st.json(summary["feedback"], expanded=False)
+    items = [dict(item) for item in candidates(summary)]
     details = {item["id"]: item for item in items}
     if plan := summary.get("proposal"):
         st.caption("隐藏验证场景 · " + ", ".join(plan["holdouts"]))
@@ -650,6 +663,8 @@ def show_candidate_comparison(source, summary):
         if "lines" not in item:
             continue
         verdict = outcomes[trial["outcome"] if trial else "untried"]
+        if freeze and trial and trial["outcome"] == "passed" and "selection" not in trial["correctness"]:
+            verdict = "仅 Visible 通过，未筛选"
         if item["id"] == summary["selected"]:
             verdict = "推荐补丁"
         elif item["id"] == summary.get("final_validation",{}).get("candidate_id"):
@@ -661,12 +676,13 @@ def show_candidate_comparison(source, summary):
         for label in cases:
             hotspot = item["cuda_us_by_case"].get(label)
             result = trial["measurements"].get(label, {}) if trial else {}
-            check = trial["correctness"][label]["passed"] if trial else None
+            record = trial["correctness"].get(label, {}) if trial else {}
+            check = record.get("passed")
             rows.append({"候选": item["id"], "来源": item.get("origin", item["strategy"]), "策略": item["strategy"],
                          "测量质量": result.get("quality", {}).get("status", "—"), "源码行": f"{item['lines'][0]}–{item['lines'][1]}", "场景": label, "输入": cases[label],
                          "热点 µs": round(hotspot, 3) if hotspot is not None else None,
                          "正确性": "通过" if check else "失败" if check is False else "—",
-                         "最大绝对误差": trial["correctness"][label].get("max_abs_error") if trial else None,
+                         "最大绝对误差": record.get("max_abs_error"),
                          "原实现 µs": round(result["baseline_ms"] * 1000, 3) if result else None,
                          "候选 µs": round(result["candidate_ms"] * 1000, 3) if result else None,
                          "A/A 阈值 µs": round(result["threshold_ms"] * 1000, 3) if result else None,
@@ -696,7 +712,7 @@ def show_candidate_comparison(source, summary):
                     continue
             for case in summary["inputs"]["scenarios"]:
                 capture = case.get("capture")
-                check = trial["correctness"][case["name"]]
+                check = trial["correctness"].get(case["name"])
                 if capture and "tuple" in capture["output"] and check["passed"]:
                     errors = zip(capture["workload"]["outputs"], check["output_max_abs_errors"], strict=True)
                     st.caption(f"{case['name']} 候选逐项误差 · " + " · ".join(f"{label} {error:.6g}" for label, error in errors))

@@ -120,6 +120,20 @@ def stable_timer(fn, inputs, settings):
     return [1.0 if fn.__code__.co_filename.endswith("candidate.py") else 2.0] * settings["samples"]
 
 
+def frozen_profiler():
+    """Hold visible profiler evidence fixed while varying one experimental input."""
+    original = source_task.profile_entry
+    saved = None
+
+    def profile(*args, **kwargs):
+        nonlocal saved
+        if saved is None:
+            saved = original(*args, **kwargs)
+        return saved
+
+    return profile
+
+
 class WorkerIntakeTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -376,6 +390,251 @@ class WorkerIntakeTests(unittest.TestCase):
             self.assertIn("visible_execution", revision)
             export_source_zip(self.service.run_dir(uid))
             requests.clear()
+
+    def test_visible_feedback_counterfactuals_and_screening(self):
+        from evaluate_feedback import workload
+
+        source, spec, _ = workload("gate")
+        settings = json.loads(spec)
+        settings.update(samples=5, rounds=2)
+        profile = frozen_profiler()
+        expected = {
+            "numeric": ("avoid_failed_contract", "reuse_expression"),
+            "regression": ("switch_after_regression", "reuse_expression"),
+            "within_noise": ("amplify_below_noise", "combine_reuse"),
+            "passed": ("extend_visible_gain", "combine_reuse"),
+            "unstable": (None, None),
+        }
+
+        original_check = source_task.check_candidate
+        for case, (action, strategy) in expected.items():
+            def timer(fn, inputs, config):
+                path = Path(fn.__code__.co_filename)
+                if path.name == "original.py":
+                    return [2.] * 5
+                if path.parent.name == "02":
+                    return [3.] * 5
+                if case == "unstable":
+                    return [1., 1., 1., 5., 5.]
+                return [dict(regression=3., within_noise=2.).get(case, 1.)] * 5
+
+            def check(base, candidate, inputs, config):
+                if case == "numeric" and Path(candidate.__code__.co_filename).parent.name == "01":
+                    return dict(passed=False, kind="numeric", reason="injected mismatch")
+                return original_check(base, candidate, inputs, config)
+
+            with self.subTest(case=case), patch.object(source_task, "profile_entry", profile), patch(
+                "kernalagent.source_search.check_candidate", check
+            ):
+                args = self.expert(source, settings)
+                source_task.run_source(*args, measure=timer)
+                summary = load_object(args[0] / "summary.json")
+                if case == "unstable":
+                    self.assertEqual(summary["stop"], "measurement_unstable")
+                    self.assertEqual(len(summary["attempts"]), 1)
+                    continue
+                self.assertEqual(summary["choices"][1]["decision"]["action"], action)
+                self.assertEqual(summary["feedback"][1]["strategy"], strategy)
+                self.assertEqual(summary["recommended"], case == "passed")
+                if case == "passed":
+                    self.assertEqual(summary["selected"], summary["attempts"][0]["candidate_id"])
+                    self.assertEqual(summary["completed_pairs"], 18)
+                if case == "numeric":
+                    self.assertEqual(summary["completed_pairs"], 6)
+                export_source_zip(args[0])
+
+    def expert(self, source, settings, **options):
+        uid = uuid4().hex
+        with patch("kernalagent.workbench.subprocess.Popen"):
+            job = self.service.submit_source(uid, "op.py", source, json.dumps(settings), "compute", "test",
+                                             search="feedback", **options)
+        folder = self.service.job_dir(uid)
+        return self.service.run_dir(uid), job, folder / "source.py", folder / "inputs.json"
+
+    def test_private_outcomes_do_not_reopen_generation(self):
+        from evaluate_feedback import workload
+
+        source, spec, _ = workload("gate")
+        requests, runs = [], []
+        profile = frozen_profiler()
+        original_check = source_task.check_candidate
+
+        class Backend:
+            source = "fixture"
+
+            def complete(self, role, settings, prompt, payload):
+                requests.append(payload)
+                refs = payload["graph_regions"][0]["evidence"]
+                return ModelReply(json.dumps(dict(keep_original="insufficient evidence", fact_ids=refs)), {})
+
+        for change in ("none", "selection", "selection_check", "final"):
+            spec_copy = json.loads(spec)
+            if change.startswith("selection"):
+                spec_copy["scenarios"][1].update(seed=732)
+                spec_copy["scenarios"][1]["args"][0]["shape"][0] = 733
+            if change == "final":
+                spec_copy["final"].update(seed=874)
+
+            def timer(fn, inputs, settings):
+                if inputs[0].shape[0] == 733:
+                    return [1.] * settings["samples"]
+                return stable_timer(fn, inputs, settings)
+
+            def final(*args):
+                if change == "final":
+                    return dict(passed=False, kind="numeric", reason="private final failure")
+                return original_check(*args)
+
+            def check(base, candidate, inputs, config):
+                if change == "selection_check" and inputs[0].shape[0] == 733:
+                    return dict(passed=False, kind="numeric", reason="private failure")
+                return original_check(base, candidate, inputs, config)
+
+            args = self.expert(source, spec_copy, model_proposal=True)
+            with (patch.object(source_task, "profile_entry", profile), patch.object(source_task, "ChatBackend", Backend),
+                  patch("kernalagent.source_search.check_candidate", check),
+                  patch.object(source_intake, "check_candidate", wraps=final) as blind):
+                source_task.run_source(*args, measure=timer)
+                self.assertEqual(blind.call_count, int(change in ("none", "final")))
+            row = load_object(args[0] / "summary.json")
+            self.assertEqual(row["recommended"], change == "none")
+            self.assertEqual(row["released"], 9 if change == "selection_check" else 0)
+            self.assertEqual(row["costs"]["models"]["model_calls"], 1)
+            self.assertEqual(row["feedback"][1]["outcome"], "keep_original")
+            runs.append((row["freeze"]["stop"], row["feedback"], [c["decision"] for c in row["choices"]]))
+            export_source_zip(args[0])
+        self.assertEqual(runs[1:], runs[:1] * 3)
+        self.assertEqual(requests[1:], requests[:1] * 3)
+        self.assertEqual(requests[0]["visible_feedback"][0]["origin"], "local_generation")
+        self.assertNotIn("private final failure", json.dumps(requests))
+
+    def test_feedback_repair_and_checkpoint_integrity(self):
+        from evaluate_feedback import workload
+
+        calls = []
+        source = "import torch\ndef compute(x):\n    return (x*x).tanh()\n"
+        args = self.expert(source, json.loads(workload("gate")[1]), model_proposal=True)
+        root = args[0]
+
+        class Backend:
+            source = "fixture"
+
+            def complete(self, role, settings, prompt, payload):
+                calls.append(payload)
+                edit = "return x.tanh()" if len(calls) == 1 else "return torch.square(x).tanh()"
+                return ModelReply(json.dumps(dict(start_line=3, end_line=3, replacement=edit, hypothesis="square",
+                                                  fact_ids=[payload["hotspots"][0]["id"]])), {})
+
+        stops = ["selection.json", "journal", "choice.json", "candidate.py", "check-visible.json", "feedback.json", "choice.json",
+                 "visible-aa-baseline-1.json", "freeze.json", "selection-aa-baseline-1.json", "screen.json", "check-final.json"]
+
+        def interrupt(path, record):
+            if path.name == "choice.json" and stops and stops[0] == "journal":
+                self.assertEqual(len(calls), 1)
+                stops.pop(0)
+                raise SystemExit
+            (save_text if isinstance(record, str) else save_result)(path, record)
+            if stops and path.name == stops[0]:
+                stops.pop(0)
+                raise SystemExit
+
+        timer = Mock(wraps=stable_timer)
+        with (patch.object(source_task, "ChatBackend", Backend), patch.object(source_task, "save_result", interrupt),
+              patch.object(source_task, "save_text", interrupt),
+              patch.object(source_task, "profile_entry", wraps=source_task.profile_entry) as profile):
+            for _ in range(len(stops)):
+                with self.assertRaises(SystemExit):
+                    source_task.run_source(*args, measure=timer)
+            self.assertFalse(stops)
+            source_task.run_source(*args, measure=timer)
+            for file, edit in (
+                ("trials/01/feedback.json", lambda r: r["fact"].update(outcome="passed")),
+                ("trials/02/choice.json", lambda r: r["decision"].update(parent="proposal-2")),
+                ("trials/02/choice.json", lambda r: r["decision"].update(available=100)),
+                ("freeze.json", lambda r: r.update(shortlist=[])),
+            ):
+                path = root / file
+                original = path.read_bytes()
+                record = load_object(path)
+                edit(record["result"])
+                save_result(path, dict(record, sha256=fingerprint(record["result"])))
+                with self.assertRaises(ValueError):
+                    source_task.run_source(*args, measure=timer)
+                with self.assertRaises(ValueError):
+                    export_source_zip(root)
+                path.write_bytes(original)
+            self.assertEqual(profile.call_count, 1)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[1]["visible_feedback"][0]["check"]["kind"], "numeric")
+        self.assertEqual(timer.call_count, 36)
+        s = load_object(root / "summary.json")
+        self.assertEqual((s["selected"], s["completed_pairs"], s["reused_pairs"]), ("proposal-2", 18, 18))
+        export_source_zip(root)
+
+    def test_model_feedback_noop_alias_and_duplicate(self):
+        from evaluate_feedback import workload
+
+        calls = []
+
+        class Backend:
+            source = "fixture"
+
+            def complete(self, role, settings, prompt, payload):
+                calls.append(payload)
+                edit = edits[len(calls)-1]
+                return ModelReply(json.dumps(dict(start_line=3, end_line=3, replacement=edit, hypothesis="test",
+                                                  fact_ids=[payload["hotspots"][0]["id"]])), {})
+
+        for body, edits, outcome in [
+            ("x*x", ("return torch.mul(x, x)", "return torch.square(x)"), "within_noise"),
+            ("x + 0, x + 0", ("v = x + 0\nreturn v, v", "return torch.add(x, 0), x + 0"), "correctness_failed"),
+            ("(x*x).tanh()", ("return x.tanh()", "return ( x.tanh() )"), "proposal_rejected"),
+        ]:
+            calls.clear()
+            source = f"import torch\ndef compute(x):\n    return {body}\n"
+            args = self.expert(source, json.loads(workload("gate")[1]), generation="rules",
+                               model_proposal=True, execution_feedback=True)
+            with self.subTest(outcome=outcome), patch.object(source_task, "ChatBackend", Backend):
+                source_task.run_source(*args, measure=lambda f, x, s: [1.] * s["samples"])
+                summary = load_object(args[0] / "summary.json")
+                self.assertEqual(len(calls), 2)
+                first = calls[1]["visible_feedback"][0]
+                if outcome == "within_noise":
+                    self.assertTrue(first["execution"]["same_signature"])
+                    self.assertEqual(summary["completed_pairs"], 18)
+                elif outcome == "correctness_failed":
+                    self.assertEqual(first["check"]["kind"], "alias")
+                    self.assertEqual(summary["completed_pairs"], 9)
+                else:
+                    self.assertEqual(summary["feedback"][1]["outcome"], outcome)
+                    self.assertIn("duplicate AST", summary["feedback"][1]["rejection"])
+                    self.assertEqual(summary["completed_pairs"], 0)
+                self.assertIsNone(summary["selected"])
+                export_source_zip(args[0])
+
+    def test_feedback_after_model_rejection_and_conflict(self):
+        from evaluate_feedback import workload
+
+        class Backend:
+            source = "fixture"
+
+            def complete(self, role, settings, prompt, payload):
+                return ModelReply("{}", {})
+
+        for name in ("gate", "dependent"):
+            source, spec, _ = workload(name)
+            args = self.expert(source, json.loads(spec), model_proposal=True, max_candidates=3)
+            with self.subTest(name=name), patch.object(source_task, "ChatBackend", Backend):
+                source_task.run_source(*args, measure=stable_timer)
+                s = load_object(args[0] / "summary.json")
+                self.assertEqual([f["outcome"] for f in s["feedback"]], ["passed", "proposal_rejected", "passed"])
+                self.assertEqual(s["choices"][2]["decision"]["action"], "try_independent_alternative")
+                self.assertTrue(s["recommended"])
+                self.assertEqual(s["completed_pairs"], 36)
+                export_source_zip(args[0])
+        args = self.expert(source, json.loads(spec))
+        source_task.run_source(*args, measure=stable_timer)
+        self.assertEqual([f["strategy"] for f in load_object(args[0] / "summary.json")["feedback"]], ["reuse_expression"]*2)
 
     def test_graph_generated_edits(self):
         from evaluate_generation import CASES

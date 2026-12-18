@@ -138,14 +138,20 @@ def load_entry(source, filename, entry):
     return namespace[entry]
 
 
+class OutputMismatch(ValueError):
+    def __init__(self, kind, detail):
+        super().__init__(detail)
+        self.kind = kind
+
+
 def _tensor_output(value, input_pointers, output_storages):
     import torch
 
     if isinstance(value, torch.Tensor):
         if value.layout != torch.strided:
-            raise ValueError("output tensor must have strided layout")
+            raise OutputMismatch("layout", "output tensor must have strided layout")
         if (value.is_floating_point() or value.is_complex()) and not torch.isfinite(value).all().item():
-            raise ValueError("output tensor contains non-finite values")
+            raise OutputMismatch("nonfinite", "output tensor contains non-finite values")
         # Canonical storage groups span all leaves, including empty tensors.
         storage = value.untyped_storage()._cdata
         group = input_pointers.get(storage)
@@ -158,9 +164,9 @@ def _tensor_output(value, input_pointers, output_storages):
         return ("dict", {key: _tensor_output(item, input_pointers, output_storages) for key, item in value.items()})
     if value is None or type(value) in (str, bool, int, float):
         if type(value) is float and not math.isfinite(value):
-            raise ValueError("scalar output is non-finite")
+            raise OutputMismatch("nonfinite", "scalar output is non-finite")
         return (type(value).__name__, value)
-    raise ValueError(f"unsupported output structure: {type(value).__name__}")
+    raise OutputMismatch("structure", f"unsupported output structure: {type(value).__name__}")
 
 
 class InvalidInput(ValueError):
@@ -205,10 +211,10 @@ def checked_call(function, inputs):
     output = function(*inputs)
     for (_, tensor), previous, meta in zip(tensors, copies, input_meta):
         if (tensor.shape, tensor.stride(), tensor.data_ptr(), tensor._version) != meta or not torch.equal(tensor, previous):
-            raise ValueError("entry mutated an input tensor")
+            raise OutputMismatch("mutation", "entry mutated an input tensor")
     if not torch.equal(cpu_rng, torch.get_rng_state()) or any(not torch.equal(state, torch.cuda.get_rng_state(device))
                                                             for device, state in gpu_rng.items()):
-        raise ValueError("entry consumed random state")
+        raise OutputMismatch("rng", "entry consumed random state")
     pointers = {tensor.untyped_storage()._cdata: index for index, tensor in tensors}
     return _tensor_output(output, pointers, {})
 
@@ -233,30 +239,37 @@ def compare_outputs(origin, candidate, rtol, atol, *, errors=None):
     kind, left, *metadata = origin
     other, right, *candidate_meta = candidate
     if kind != other:
-        raise ValueError(f"output structure changed: expected {kind}, got {other}")
+        raise OutputMismatch("structure", f"output structure changed: expected {kind}, got {other}")
+    if kind == "tensor" and left.shape != right.shape:
+        raise OutputMismatch("shape", f"output shape changed: expected {tuple(left.shape)}, got {tuple(right.shape)}")
     if metadata != candidate_meta:
-        raise ValueError(f"output metadata (device, input alias, output alias, stride, offset) changed: expected {tuple(metadata)}, got {tuple(candidate_meta)}")
+        fields = ("device", "alias", "stride", "offset")
+        field = next(k for k, a, b in zip(fields, metadata, candidate_meta) if a != b)
+        raise OutputMismatch(field, f"output metadata (device, input alias, output alias, stride, offset) changed: expected {tuple(metadata)}, got {tuple(candidate_meta)}")
     if kind == "tensor":
         if left.dtype != right.dtype:
-            raise ValueError(f"output dtype changed: {left.dtype} != {right.dtype}")
+            raise OutputMismatch("dtype", f"output dtype changed: {left.dtype} != {right.dtype}")
         error = 0.0
         if left.is_floating_point() or left.is_complex():
-            torch.testing.assert_close(left, right, rtol=rtol, atol=atol)
+            try:
+                torch.testing.assert_close(left, right, rtol=rtol, atol=atol)
+            except AssertionError as error:
+                raise OutputMismatch("numeric", str(error)) from error
             if left.numel():
                 common_dtype = torch.complex128 if left.is_complex() else torch.float64
                 error = (left.to(common_dtype) - right.to(common_dtype)).abs().max().item()
         elif not torch.equal(left, right):
-            raise ValueError(f"{left.dtype} output must match exactly")
+            raise OutputMismatch("exact", f"{left.dtype} output must match exactly")
         if errors is not None:
             errors.append(error)
         return error
     if kind in ("tuple", "list", "dict"):
         if len(left) != len(right) or (kind == "dict" and tuple(left) != tuple(right)):
-            raise ValueError("output container keys, order or length changed")
+            raise OutputMismatch("structure", "output container keys, order or length changed")
         pairs = ((left[key], right[key]) for key in left) if kind == "dict" else zip(left, right)
         return max((compare_outputs(a, b, rtol, atol, errors=errors) for a, b in pairs), default=0.0)
     if left != right:
-        raise ValueError("non-tensor output changed")
+        raise OutputMismatch("scalar", "non-tensor output changed")
     return 0.0
 
 
@@ -389,12 +402,16 @@ def profile_entry(function, filename, inputs, *, repeats=3, execution=False, gra
         result["capture_ms"] = capture_ms
         result["graph"] = {"reason": failure_reason} if failure_reason else observation
     if execution:
-        kernels = [event for event in records if event["kind"] == "kernel"]
-        result["execution"] = {"dispatches": dispatches, "kernel_count": len(kernels) if records else None,
-                               "kernel_cuda_us": sum(event["duration_us"] for event in kernels) if records else None,
-                               "kernel_names": [event["name"] for event in kernels] if records else None,
-                               "device_copy_or_set_events": len(records) - len(kernels) if records else None}
+        result["execution"] = {"dispatches": dispatches, **execution_totals(records)}
     return result
+
+
+def execution_totals(records):
+    kernels = [event for event in records if event["kind"] == "kernel"]
+    return {"kernel_count": len(kernels) if records else None,
+            "kernel_cuda_us": sum(event["duration_us"] for event in kernels) if records else None,
+            "kernel_names": [event["name"] for event in kernels] if records else None,
+            "device_copy_or_set_events": len(records) - len(kernels) if records else None}
 
 
 def measure_entry(function, inputs, settings, *, costs=None):

@@ -4,9 +4,9 @@ import ast
 import hashlib
 import json
 from collections import Counter
-from statistics import median
 from textwrap import dedent, indent
 
+from .source_feedback import paired_facts
 from .source_generation import CASTS, ast_id
 from .source_rules import parse_entry
 from .source_task import audit_call
@@ -178,9 +178,7 @@ def revision_feedback(previous, choices, layouts, journal):
                 edit = json.loads(call.get("raw_reply", ""))
             except json.JSONDecodeError:
                 pass
-        perf = {name: {**{key: row[key] for key in ("verdict", "deltas_ms", "threshold_ms")},
-                       "median_delta_ms": median(row["deltas_ms"])}
-                for name, row in trial["measurements"].items() if name in layouts}
+        perf = {name: paired_facts(row) for name, row in trial["measurements"].items() if name in layouts}
         row = {"proposal": choice["proposal"], "rejection": rejection,
                "correctness": {name: check for name, check in trial["correctness"].items() if name in layouts},
                "performance": perf}
@@ -274,6 +272,10 @@ def proposal_request(source, entry, goal, facts, layouts, feedback, strategy, gu
                    "In hypothesis briefly name the preserved computation relationship and how the patch saves work. "
                    "You may keep an existing helper call exactly as listed in retained_helpers when its line is in the changed range. "
                    f"Leave the helper definition untouched. {DIV_CONTRACT}")
+    if payload.get("visible_feedback"):
+        prompt += (" Use visible_feedback from any candidate origin. Identify the specific failed contract to repair or "
+                   "the additional work avoided in hypothesis. Measured deltas are untraced baseline minus candidate ms. "
+                   "Trace signatures are diagnostics only. Always edit the ORIGINAL and do not repeat an earlier AST.")
     if feedback:
         prompt += (" Revise the previous attempt using only the supplied visible evidence. "
                    "For a rejected edit, address its line range and the reported syntax or operation restriction. "

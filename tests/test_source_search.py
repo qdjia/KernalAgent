@@ -12,7 +12,7 @@ from kernalagent.decision import CallJournal
 from kernalagent.experiment import load_object
 from kernalagent.model_api import ModelReply, model_settings
 from kernalagent.source_rules import find_rewrites
-from kernalagent.source_search import review_podium, score, search, search_limits
+from kernalagent.source_search import next_turn, review_podium, score, search, search_limits
 from kernalagent.source_task import discover_candidates, measure_pairs
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples" / "source"
@@ -74,6 +74,34 @@ def fixture(root, mode, values, limits=LIMITS, fault=None, candidates=None):
 
 
 class SourceSearchTests(unittest.TestCase):
+    def test_reservation_uses_both_remaining_budgets(self):
+        for order, limit, pairs, tried, expected in (
+            ("aPb", 2, 12, "", "ab"), ("aPb", 2, 12, "a", "P"), ("aPb", 2, 12, "b", "P"),
+            ("aPbc", 2, 12, "c", "P"), ("aPbc", 3, 18, "c", "ab"), ("aPbc", 3, 18, "cb", "P"),
+            ("aPbc", 3, 18, "aP", "bc"), ("aP", 1, 12, "", "P"), ("PQ", 2, 12, "P", "Q"),
+            ("ab", 2, 12, "", "ab"), ("aPb", 2, 6, "", "P"), ("aPb", 2, 5, "", "pair_budget"),
+            ("aPb", 2, 12, "bP", "candidate_limit"),
+        ):
+            with self.subTest(order=order, limit=limit, pairs=pairs, tried=tried):
+                pool = {"generation": "graph-v1", "mixed": not order.isupper() and not order.islower(),
+                        "eligible": [{"id": c, "origin": "model_generation" if c.isupper() else "local_generation"}
+                                     for c in order]}
+                attempts = [{"candidate_id": c, "outcome": "within_noise", "measurements": {"v": {"pairs": [0] * 6}}}
+                            for c in tried]
+                limits = dict(LIMITS, max_candidates=limit, pair_budget=pairs)
+                options, model, left, stop = next_turn(pool, attempts, limits, "P" in order)
+                self.assertEqual(stop or "".join(row["id"] for row in options), expected)
+                self.assertEqual(model, expected.isupper())
+                self.assertEqual(left, pairs - len(tried) * 6)
+
+        local = [{"id": key, "origin": "local_generation"} for key in ("a", "b")]
+        pool = {"mixed": True, "eligible": [*local, {"id": "P", "origin": "model_generation"}]}
+        unstable = {"candidate_id": "a", "outcome": "measurement_unstable", "measurements": {}}
+        self.assertEqual(next_turn(pool, [unstable], LIMITS, True)[-1], "measurement_unstable")
+        for outcome in ("keep_original", "proposal_rejected"):
+            trial = {"candidate_id": "P", "outcome": outcome, "measurements": {}}
+            self.assertEqual(next_turn(pool, [trial], LIMITS, True)[0], local)
+
     def test_two_hotspots_reverse_between_input_scenarios(self):
         first, second = catalog()["eligible"]
         self.assertEqual([first["id"], second["id"]], ["softmax:L5", "softmax:L9"])

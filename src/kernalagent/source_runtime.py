@@ -155,7 +155,7 @@ def _tensor_output(value, input_pointers, output_storages):
     if type(value) in (list, tuple):
         return (type(value).__name__, [_tensor_output(item, input_pointers, output_storages) for item in value])
     if type(value) is dict and all(type(key) is str for key in value):
-        return ("dict", {key: _tensor_output(item, input_pointers, output_storages) for key, item in sorted(value.items())})
+        return ("dict", {key: _tensor_output(item, input_pointers, output_storages) for key, item in value.items()})
     if value is None or type(value) in (str, bool, int, float):
         if type(value) is float and not math.isfinite(value):
             raise ValueError("scalar output is non-finite")
@@ -237,17 +237,22 @@ def compare_outputs(origin, candidate, rtol, atol, *, errors=None):
     if metadata != candidate_meta:
         raise ValueError(f"output metadata (device, input alias, output alias, stride, offset) changed: expected {tuple(metadata)}, got {tuple(candidate_meta)}")
     if kind == "tensor":
-        torch.testing.assert_close(left, right, rtol=rtol, atol=atol)
+        if left.dtype != right.dtype:
+            raise ValueError(f"output dtype changed: {left.dtype} != {right.dtype}")
         error = 0.0
-        if left.numel() and (left.is_floating_point() or left.is_complex()):
-            common_dtype = torch.complex128 if left.is_complex() else torch.float64
-            error = (left.to(common_dtype) - right.to(common_dtype)).abs().max().item()
+        if left.is_floating_point() or left.is_complex():
+            torch.testing.assert_close(left, right, rtol=rtol, atol=atol)
+            if left.numel():
+                common_dtype = torch.complex128 if left.is_complex() else torch.float64
+                error = (left.to(common_dtype) - right.to(common_dtype)).abs().max().item()
+        elif not torch.equal(left, right):
+            raise ValueError(f"{left.dtype} output must match exactly")
         if errors is not None:
             errors.append(error)
         return error
     if kind in ("tuple", "list", "dict"):
-        if len(left) != len(right) or (kind == "dict" and left.keys() != right.keys()):
-            raise ValueError("output container keys or length changed")
+        if len(left) != len(right) or (kind == "dict" and tuple(left) != tuple(right)):
+            raise ValueError("output container keys, order or length changed")
         pairs = ((left[key], right[key]) for key in left) if kind == "dict" else zip(left, right)
         return max((compare_outputs(a, b, rtol, atol, errors=errors) for a, b in pairs), default=0.0)
     if left != right:

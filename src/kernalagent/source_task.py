@@ -56,6 +56,10 @@ def audit_call(journal, turn, role, settings, prompt, payload, validate, *, back
     # Scenario names are local search policy, not backend configuration.
     public = {k: v for k, v in settings.items() if k not in ("holdouts", "visible_only")}
     call = journal.call(turn, role, public, backend if backend is not None else ChatBackend(), prompt, payload, validate)
+    return public_audit(call)
+
+
+def public_audit(call):
     # Diagnostic data is restricted to identifiers and validated structured output.
     return {key: value for key, value in call.items() if key != "raw_reply" and key not in CONNECTION_FIELDS}
 
@@ -240,7 +244,8 @@ def profile_baseline(directory, job, source, inputs_text, context, cases, settin
     holdouts = job.get("proposal", job).get("holdouts", [])
     profiles, _ = cached(directory / "profile.json", context, lambda: seed if seed is not None else source_profiles(
         baseline, path, source, cases, references, settings, job.get("graph_version"), holdouts))
-    if any(case[2] != profile["input_sha256"] for case, profile in zip(cases, profiles, strict=True)):
+    if any(case["name"] != profile["name"] or digests != profile["input_sha256"]
+           for (case, _, digests), profile in zip(cases, profiles, strict=True)):
         raise ValueError("replay input hashes changed")
     return baseline, profiles
 

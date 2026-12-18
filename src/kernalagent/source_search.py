@@ -16,16 +16,17 @@ from .source_graph import VERSION, analyze, ranking
 from .source_graph_report import graph_lines, graph_report
 from .source_rules import find_rewrites, rewrite_source
 from .source_replay import captured_digests
-from .source_runtime import materialize_cases, validate_inputs
+from .source_runtime import load_entry, materialize_cases, validate_inputs
 from .source_task import (FASTER, all_faster, audit_call, cached, check_candidate, discover_candidates,
-                          measure_pairs, profile_baseline, read_checkpoint, read_source_job, report_heading,
+                          measure_pairs, profile_baseline, public_audit, read_checkpoint, read_source_job, report_heading,
                           save_candidate, sysinfo, verify_candidate_files, verify_measurements)
-from .source_proposals import (apply_proposal, context_record, proposal_decision, proposal_request,
+from .source_proposals import (CONTEXT_LIMIT, CONTEXT_REJECTION, apply_proposal, context_record, proposal_decision, proposal_request,
                                propose, validate_edit, visible_evidence)
 from .source_execution import execution_comparison, execution_facts, private_scenarios, revision_seed
 
 SLOWER = "候选更慢"
 METRIC = "max_min_scene_median_speedup"
+CONTRACT = 3  # Exact integral outputs and ordered dictionaries.
 
 
 def search_limits(settings, max_candidates, pair_budget):
@@ -127,31 +128,85 @@ def choose(remaining, previous, goal, budget, settings, journal, turn, backend):
     return decision
 
 
-def ends_search(trial, proposals):
-    return trial["outcome"].startswith("measurement_") or (bool(proposals) and trial["outcome"] == "passed")
-
-
 def podium(attempts):
     if attempts and attempts[-1]["outcome"].startswith("measurement_"):
         return []
     return sorted((row for row in attempts if row["score"] is not None), key=lambda row: (-row["score"], row["candidate_id"]))
 
 
-def stop_reason(catalog, remaining, attempts, limits):
-    if attempts and attempts[-1]["outcome"].startswith("measurement_"):
-        return attempts[-1]["outcome"]
-    if not catalog["eligible"]:
-        return "no_eligible_candidate"
-    if catalog.get("generation") and not remaining and attempts:
-        if attempts[-1]["outcome"] == "keep_original" and not catalog["mixed"]:
-            return "keep_original"
-        if all(t["outcome"] == "proposal_rejected" for t in attempts):
-            return "all_proposals_rejected"
-    if not remaining:
-        return "all_candidates_attempted"
-    if len(attempts) >= limits["max_candidates"]:
-        return "candidate_limit"
-    return "pair_budget"
+def next_turn(catalog, attempts, limits, proposals):
+    """Derive the legal options from committed work, including the last affordable proposal slot."""
+    budget = limits["pair_budget"] - sum(len(trial_pairs(t)) for t in attempts)
+    tried = {t["candidate_id"] for t in attempts}
+    remaining = [r for r in catalog["eligible"] if r["id"] not in tried]
+    last = attempts[-1]["outcome"] if attempts else ""
+    pure_model = proposals and not catalog.get("mixed")
+    if last.startswith("measurement_"):
+        stop = last
+    elif not catalog["eligible"]:
+        stop = "no_eligible_candidate"
+    elif pure_model and last == "keep_original" and catalog.get("generation"):
+        stop = "keep_original"
+    elif not remaining and catalog.get("generation") and all(t["outcome"] == "proposal_rejected" for t in attempts):
+        stop = "all_proposals_rejected"
+    elif not remaining or (pure_model and last == "passed"):
+        stop = "all_candidates_attempted"
+    elif len(attempts) >= limits["max_candidates"]:
+        stop = "candidate_limit"
+    elif budget < limits["pairs_per_candidate"]:
+        stop = "pair_budget"
+    else:
+        if pure_model:
+            return remaining[:1], True, budget, None
+        if not proposals:
+            return remaining, False, budget, None
+        slots = {r["id"] for r in catalog["eligible"] if r["origin"] == "model_generation"}
+        affordable = min(limits["max_candidates"] - len(attempts), budget // limits["pairs_per_candidate"])
+        if affordable == 1 and slots.isdisjoint(tried):
+            slot = next(row for row in remaining if row["id"] in slots)
+            return [slot], True, budget, None
+        if remaining[0]["id"] in slots:
+            return remaining[:1], True, budget, None
+        return [r for r in remaining if r["id"] not in slots], False, budget, None
+    return [], False, budget, stop
+
+
+def checked_choice(choice, options, model_turn, mode, number, proposal_plan):
+    legal = [row["id"] for row in options]
+    key = choice["candidate_id"]
+    if (key not in legal or ("proposal" in choice) != model_turn or
+            choice["changed_order"] is not (key != legal[0])):
+        raise ValueError("candidate outside the scheduled choices")
+    item = options[legal.index(key)]
+    audit = choice["audit"]
+    turn = 2 if proposal_plan and proposal_plan.get("revision_seed") else number
+    if audit and (audit["turn"] != turn or audit["role"] != "planner"
+                  or (audit["status"] == "validated") != bool(audit.get("output"))):
+        raise ValueError("inconsistent model audit")
+    if model_turn:
+        if choice.get("opportunities", []) != item.get("opportunities", []):
+            raise ValueError("model target differs from scheduled opportunity")
+        frozen = proposal_plan and proposal_plan["frozen"]
+        if frozen:
+            if audit or choice["proposal"] != frozen["proposal"]:
+                raise ValueError("proposal differs from frozen replay")
+        elif choice["reason"] == "context_limit":
+            if (audit or choice["context"]["bytes"] <= CONTEXT_LIMIT or choice["proposal"] is not None
+                    or choice.get("keep_original") != CONTEXT_REJECTION):
+                raise ValueError("invalid context limit")
+        elif not audit or proposal_decision(audit.get("output")) != (choice["proposal"], choice.get("keep_original")):
+            raise ValueError("proposal differs from the model record")
+    else:
+        if choice["legal"] != legal or bool(audit) != (mode != "rules" and len(legal) > 1):
+            raise ValueError("candidate set or planner authorization differs")
+        selected = audit.get("output") if audit else None
+        if (key != (selected["candidate_id"] if selected else legal[0]) or
+                selected and choice["evidence"] != selected["evidence"]):
+            raise ValueError("candidate differs from the planner decision")
+        if (choice.get("opportunities", []) != item.get("opportunities", []) or
+                not set(choice["evidence"]) & set(item["evidence"])):
+            raise ValueError("choice refers to unrelated graph evidence")
+    return item
 
 
 def ranking_noise(trial):
@@ -202,37 +257,40 @@ def review_podium(ranked, goal, mode, settings, journal, backend):
     return result
 
 
-def search(directory, catalog, limits, settings, goal, context, journal, attempt, progress, *, backend=None, propose_candidate=None):
+def search(directory, catalog, limits, settings, goal, context, journal, attempt, progress, *,
+           backend=None, propose_candidate=None, proposal_plan=None, verify_restored=None):
     attempts, choices = [], []
-    remaining = list(catalog["eligible"])
-    budget = limits["pair_budget"]
-    while remaining and len(attempts) < limits["max_candidates"] and budget >= limits["pairs_per_candidate"]:
+    while True:
+        options, model_turn, budget, stop = next_turn(catalog, attempts, limits, propose_candidate is not None)
+        if stop:
+            break
         number = len(attempts) + 1
         folder = directory / "trials" / f"{number:02d}"
         turn_identity = fingerprint([context, number, budget, [row["candidate_id"] for row in attempts]])
+        if (folder / "attempt.json").exists() and not (folder / "choice.json").exists():
+            raise ValueError("missing choice for stored attempt")
         progress("selecting", None, attempts)
 
         def select():
-            if propose_candidate and remaining[0].get("origin", "model_generation") == "model_generation":
-                return propose_candidate(remaining[0]["id"], attempts, choices, number)
-            available = [item for item in remaining if item.get("origin") != "model_generation"]
-            return choose(available, attempts, goal, budget, settings, journal, number, backend)
+            if model_turn:
+                return propose_candidate(options[0]["id"], attempts, choices, number)
+            return choose(options, attempts, goal, budget, settings, journal, number, backend)
 
-        action, _ = cached(folder / "choice.json", turn_identity, select)
-        candidate = next(row for row in remaining if row["id"] == action["candidate_id"])
+        action, reused = cached(folder / "choice.json", turn_identity, select)
+        candidate = checked_choice(action, options, model_turn, settings["mode"], number, proposal_plan)
+        if reused and action["audit"] and not any(public_audit(r) == action["audit"] for r in journal.records()):
+            raise ValueError("stored choice differs from call journal")
         progress("checking", candidate["id"], attempts)
         if "proposal" in action:
             candidate = candidate | {"proposal": action["proposal"], "keep": action.get("keep_original")}
-        trial, _ = cached(folder / "attempt.json", fingerprint([turn_identity, candidate["id"]]),
-                          lambda: attempt(folder, candidate, lambda stage: progress(stage, candidate["id"], attempts)))
-        budget -= len(trial_pairs(trial))
-        remaining = [item for item in remaining if item["id"] != candidate["id"]]
+        trial, restored = cached(
+            folder / "attempt.json", fingerprint([turn_identity, candidate["id"]]),
+            lambda: attempt(folder, candidate, lambda stage: progress(stage, candidate["id"], attempts)),
+        )
+        if restored and verify_restored:
+            verify_restored(folder, candidate, trial)
         attempts.append(trial)
         choices.append(action)
-        if ends_search(trial, propose_candidate and not catalog.get("mixed")) or (
-                catalog.get("generation") and trial["outcome"] == "keep_original" and not catalog["mixed"]):
-            remaining.clear()
-    stop = stop_reason(catalog, remaining, attempts, limits)
     progress("reviewing", None, attempts)
     ranked = podium(attempts)
 
@@ -303,6 +361,17 @@ def search_catalog(plan, rewrites, profiles, source, scenarios):
     return proposal_catalog(catalog, proposal, plan["limits"]["max_candidates"])
 
 
+def verify_catalog(stored, expected):
+    # Only wall time belongs to the original run. All other fields are deterministic.
+    if "generation" in expected:
+        elapsed = stored["analysis_ms"]
+        if type(elapsed) not in (int, float) or not math.isfinite(elapsed) or elapsed < 0:
+            raise ValueError("invalid generation time")
+        expected["analysis_ms"] = elapsed
+    if fingerprint(expected) != fingerprint(stored):
+        raise ValueError("source search candidates differ from source or measured hotspots")
+
+
 def rejected_trial(candidate_id, folder, *, keep=False):
     return {"candidate_id": candidate_id, "candidate_sha256": None, "folder": folder,
             "correctness": {}, "measurements": {}, "score": None, "outcome": "keep_original" if keep else "proposal_rejected"}
@@ -329,8 +398,11 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
         raise RuntimeError("CUDA is required for source measurement")
     with execution_lock(directory / "optimization.lock"), execution_lock(Path.home() / ".kernalagent/gpu-benchmark.lock"), torch.no_grad():
         runtime = sysinfo()
+        plan_path = directory / "plan.json"
+        stored_plan = read_checkpoint(plan_path) if plan_path.exists() else None
+        legacy = stored_plan is not None and stored_plan["contract"] == 2
         conditions = {"source_sha256": job["source_sha256"], "inputs_sha256": job["inputs_sha256"], "runtime": runtime,
-                      "entry": job["entry"], "mode": job["mode"], "goal": job["goal"], "limits": limits, "contract": 2}
+                      "entry": job["entry"], "mode": job["mode"], "goal": job["goal"], "limits": limits, "contract": 2 if legacy else CONTRACT}
         if job.get("graph_version") and not (proposal_plan or {}).get("revision_seed"):
             conditions["graph_version"] = job["graph_version"]
             if "generation" in job:
@@ -352,7 +424,15 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
             else:
                 conditions["input_digests"] = commitments(inputs_settings)
         context = fingerprint(conditions)
-        cached(directory / "plan.json", context, lambda: conditions)
+        if stored_plan is None:
+            cached(plan_path, context, lambda: conditions)
+        elif fingerprint(stored_plan) != context:
+            raise ValueError("stored plan differs from current search conditions")
+        path = directory / "selection.json"
+        if not path.exists() and (directory / "trials").exists():
+            raise ValueError("missing candidate catalog for stored trials")
+        if path.exists() and not (directory / "profile.json").exists():
+            raise ValueError("missing profile for stored candidate catalog")
         seed = revision_seed(directory / "seed.zip", proposal_plan, conditions) if proposal_plan and proposal_plan.get("revision_seed") else None
         present = {path.relative_to(directory).as_posix() for path in directory.glob("trials/*/pairs/*.json")}
         committed = set(present)
@@ -363,7 +443,8 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
                         "completed_pairs": len(committed), "remaining_budget": limits["pair_budget"] - len(committed),
                         "total_pairs": limits["pair_budget"], "reused_pairs": len(present)})
 
-        progress("profiling")
+        if not (directory / "profile.json").exists():
+            progress("profiling")
         journal = CallJournal(directory / "journal.sqlite3", job["run_id"])
         model_mode = job["mode"]
         request = job.get("intake", {})
@@ -390,20 +471,13 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
                                               references=references, seed=seed[2] if seed else None)
         del cases, references
         rewrites = {item.id: item for item in find_rewrites(source, job["entry"])}
-        def build_catalog():
-            start = perf_counter()
-            catalog = search_catalog(conditions, rewrites, profiles, source, inputs_settings["scenarios"])
-            if "generation" in conditions:
-                catalog["analysis_ms"] = (perf_counter() - start) * 1000
-            return catalog
-
-        catalog, _ = cached(directory / "selection.json", context, build_catalog)
-        if conditions.get("generation") != catalog.get("generation"):
-            raise ValueError("generation policy differs from checkpoint")
-        for profile in profiles:
-            scene = catalog.get("analysis", {}).get(profile["name"])
-            if scene and scene["profile_sha256"] != fingerprint(profile):
-                raise ValueError("stored graph profile changed")
+        start = perf_counter()
+        catalog = search_catalog(conditions, rewrites, profiles, source, inputs_settings["scenarios"])
+        if "generation" in conditions:
+            catalog["analysis_ms"] = (perf_counter() - start) * 1000
+        stored, reused = cached(path, context, lambda: catalog)
+        if reused:
+            verify_catalog(stored, catalog)
         propose_candidate = None
         if proposal_plan:
             hints = [] if "generation" in conditions else sorted(
@@ -436,15 +510,41 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
                 return propose(source, job["entry"], job["goal"], previous, choices, slot, proposal_plan, facts, layouts,
                                journal, model, turn, backend, execution=execution, opportunities=hints, guidance=guidance)
 
+        def candidate_code(item):
+            if "proposal" in item:
+                return apply_proposal(source, job["entry"], item["proposal"], facts, strategy=proposal_strategy)
+            if "edits" in item:
+                return apply_edits(source, item["edits"])
+            return rewrite_source(source, job["entry"], rewrites[item["id"]])
+
+        def recheck_legacy(candidate, inputs):
+            if not check_candidate(baseline, candidate, inputs, inputs_settings)["passed"]:
+                raise ValueError("legacy candidate failed current correctness contract; start a new run")
+
+        def verify_restored(folder, item, trial):
+            relative = folder.relative_to(directory).as_posix()
+            if trial["folder"] != relative or trial["candidate_id"] != item["id"]:
+                raise ValueError("stored attempt differs from scheduled candidate")
+            if "proposal" in item and item["proposal"] is None:
+                if trial != rejected_trial(item["id"], relative, keep=item["keep"]):
+                    raise ValueError("stored rejection differs from proposal")
+                return
+            files = set()
+            code = candidate_code(item)
+            verify_trial(directory, trial, source, code, job["filename"], conditions, context,
+                         inputs_settings, {p["name"]: p["input_sha256"] for p in profiles}, files)
+            if files != {name for name in present if name.startswith(relative + "/")}:
+                raise ValueError("stored attempt differs from committed pairs")
+            if legacy and trial["measurements"]:
+                candidate = load_entry(code, folder / "candidate.py", job["entry"])
+                cases, _ = materialize_cases(inputs_settings, raw_inputs, include_references=False)
+                for _, inputs, _ in cases:
+                    recheck_legacy(candidate, inputs)
+
         def attempt(folder, item, update):
             if "proposal" in item and item["proposal"] is None:
                 return rejected_trial(item["id"], folder.relative_to(directory).as_posix(), keep=item["keep"])
-            if "proposal" in item:
-                code = apply_proposal(source, job["entry"], item["proposal"], facts, strategy=proposal_strategy)
-            elif "edits" in item:
-                code = apply_edits(source, item["edits"])
-            else:
-                code = rewrite_source(source, job["entry"], rewrites[item["id"]])
+            code = candidate_code(item)
             if "source_sha256" in item and hashlib.sha256(code.encode()).hexdigest() != item["source_sha256"]:
                 raise ValueError("candidate differs from generated code")
             candidate, code_hash = save_candidate(folder, job, source, code)
@@ -452,8 +552,13 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
             checks, measurements = {}, {}
             for case, inputs, digests in cases:
                 check_id = fingerprint([context, item["id"], code_hash, case["name"], digests])
-                checks[case["name"]], _ = cached(folder / f"check-{case['name']}.json", check_id,
-                                                lambda: check_candidate(baseline, candidate, inputs, inputs_settings))
+                check, reused = cached(folder / f"check-{case['name']}.json", check_id,
+                                       lambda: check_candidate(baseline, candidate, inputs, inputs_settings))
+                if reused:
+                    verify_check(case, check, inputs_settings)
+                    if legacy and check["passed"]:
+                        recheck_legacy(candidate, inputs)
+                checks[case["name"]] = check
             if all(check["passed"] for check in checks.values()):
                 update("benchmarking")
                 for case, inputs, digests in cases:
@@ -475,7 +580,8 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
                     "correctness": checks, "measurements": measurements, "score": value, "outcome": outcome}
 
         result = search(directory, catalog, limits, model, job["goal"], context, journal, attempt, progress,
-                        backend=backend, propose_candidate=propose_candidate)
+                        backend=backend, propose_candidate=propose_candidate, proposal_plan=proposal_plan,
+                        verify_restored=verify_restored)
         attempts = result["attempts"]
         pairs = [pair for item in attempts for pair in trial_pairs(item)]
         if {pair["evidence"] for pair in pairs} != committed:
@@ -486,13 +592,14 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
             if "intake_sha256" in conditions:
                 result["intake"] = intake
             result["final_validation"] = final_validation(directory, context, winner, baseline, job["entry"],
-                                                          inputs_settings, conditions["input_digests"]["final"])
+                                                          inputs_settings, conditions["input_digests"]["final"], recheck=legacy)
             if result["final_validation"]["status"] == "failed":
                 winner = result["selected"] = None
         if winner:
             for name in ("candidate.py", "patch.diff"):
                 save_text(directory / name, (directory / winner["folder"] / name).read_bytes().decode("utf-8"))
-        summary = {**result, "search_version": 2, "run_id": job["run_id"], "entry": job["entry"], "source_sha256": job["source_sha256"],
+        summary = {**result, "search_version": 2, "contract": conditions["contract"],
+                   "run_id": job["run_id"], "entry": job["entry"], "source_sha256": job["source_sha256"],
                    "inputs_sha256": job["inputs_sha256"], "inputs": inputs_settings, "runtime": runtime, "limits": limits,
                    "selection": catalog, "correctness": winner["correctness"] if winner else {},
                    "measurements": winner["measurements"] if winner else {}, "recommended": winner is not None,
@@ -530,8 +637,9 @@ def write_search_report(directory, summary):
             if check["passed"] and output_labels.get(name):
                 error = ", ".join(f"{label} `{value:.6g}`" for label, value in
                                   zip(output_labels[name], check["output_max_abs_errors"], strict=True))
+            verdict = "通过" if check["passed"] else "失败 · " + check["reason"].splitlines()[0].replace("|", "\\|")
             lines.append(f"| {number} | [{attempt['candidate_id']}]({attempt['folder']}/attempt.json) | {choice['reason']} | {name} | "
-                         f"{'通过' if check['passed'] else '失败'} | {error} | {latency} | {speedup} | {attempt['outcome']} |")
+                         f"{verdict} | {error} | {latency} | {speedup} | {attempt['outcome']} |")
     if "generation" in summary["selection"]:
         lines.extend(["", "### 候选生成", ""])
         for row in summary["selection"]["eligible"]:
@@ -593,20 +701,56 @@ def write_search_report(directory, summary):
     save_text(directory / "report.md", "\n".join(lines) + "\n")
 
 
+def verify_check(case, check, inputs):
+    if check["passed"] is False:
+        if not check.get("reason") or "max_abs_error" in check:
+            raise ValueError("invalid correctness failure")
+        return
+    error = check["max_abs_error"]
+    if (check["passed"] is not True or any(check[k] != inputs[k] for k in ("atol", "rtol"))
+            or type(error) not in (float, int) or not math.isfinite(error) or error < 0):
+        raise ValueError("invalid correctness record")
+    if "tuple" not in case.get("capture", {}).get("output", {}):
+        return
+    errors = check.get("output_max_abs_errors", ())
+    if (len(errors) != 2 or any(type(error) not in (int, float) or not math.isfinite(error) or error < 0 for error in errors)
+            or max(errors) != check["max_abs_error"]):
+        raise ValueError(f"per-output errors differ: {case['name']}")
+
+
+def verify_trial(bundle, trial, syntax, code, filename, plan, context, inputs, cases, pair_names):
+    folder, candidate = trial["folder"], trial["candidate_id"]
+    if verify_candidate_files(bundle / folder, syntax, code, filename) != trial["candidate_sha256"]:
+        raise ValueError(f"source trial candidate fingerprint differs: {folder}")
+    measurements, checks = trial["measurements"], trial["correctness"]
+    if set(checks) != set(cases) or set(measurements) != (set(cases) if all(row["passed"] for row in checks.values()) else set()):
+        raise ValueError(f"source trial scenario coverage differs: {folder}")
+    for case in inputs["scenarios"]:
+        label = case["name"]
+        digests = cases[label]
+        check_id = fingerprint([context, candidate, trial["candidate_sha256"], label, digests])
+        if checks[label] != read_checkpoint(bundle / folder / f"check-{label}.json", check_id):
+            raise ValueError(f"source trial correctness differs: {folder}/{label}")
+        check = checks[label]
+        verify_check(case, check, inputs)
+        if label not in measurements:
+            continue
+        binding = {"candidate_id": candidate, "candidate_sha256": trial["candidate_sha256"], "input_sha256": digests,
+                   "condition_sha256": context, "scenario": label}
+        verify_measurements(bundle, measurements[label], binding, inputs, pair_names,
+                            folder=f"{folder}/", quality="quality_version" in plan)
+    if score(checks, measurements) != (trial["score"], trial["outcome"]):
+        raise ValueError(f"source trial verdict differs: {folder}")
+
+
 def verify_search(bundle, summary, names):
     def sealed(name, identity=None):
         return read_checkpoint(bundle / name, identity)
 
-    def verify_output_errors(case, check):
-        if not check["passed"] or "tuple" not in case.get("capture", {}).get("output", {}):
-            return
-        errors = check.get("output_max_abs_errors", ())
-        if (len(errors) != 2 or any(type(error) not in (int, float) or not math.isfinite(error) or error < 0 for error in errors)
-                or max(errors) != check["max_abs_error"]):
-            raise ValueError(f"per-output errors differ: {case['name']}")
-
     plan = sealed("plan.json")
     context = fingerprint(plan)
+    if type(plan["contract"]) is not int or plan["contract"] not in (2, CONTRACT) or plan["contract"] != summary.get("contract", 2):
+        raise ValueError("search correctness contract differs")
     if any(plan[key] != summary[key] for key in ("source_sha256", "inputs_sha256", "entry", "runtime", "limits")):
         raise ValueError("source search plan differs from summary")
     proposal_plan = plan.get("proposal")
@@ -648,88 +792,51 @@ def verify_search(bundle, summary, names):
         if case["name"] != profile["name"]:
             raise ValueError("profile scenario order differs from input specification")
         if "capture" in case:
-            check = profile.get("capture_check", {})
-            error = check.get("max_abs_error")
-            if (profile["input_sha256"] != captured_digests(case) or check.get("passed") is not True or
-                    check.get("rtol") != inputs["rtol"] or check.get("atol") != inputs["atol"] or
-                    type(error) not in (float, int) or not math.isfinite(error) or error < 0):
+            if profile["input_sha256"] != captured_digests(case) or profile["capture_check"]["passed"] is not True:
                 raise ValueError(f"captured replay fingerprints or reference check differ: {case['name']}")
-            verify_output_errors(case, check)
+            verify_check(case, profile["capture_check"], inputs)
     rewrites = {item.id: item for item in find_rewrites(syntax, summary["entry"])}
-    expected = search_catalog(plan, rewrites, profiles, syntax, inputs["scenarios"])
-    if "generation" in plan:
-        elapsed = catalog["analysis_ms"]
-        if type(elapsed) not in (int, float) or not math.isfinite(elapsed) or elapsed < 0:
-            raise ValueError("invalid generation time")
-        expected["analysis_ms"] = elapsed
-    if fingerprint(catalog) != fingerprint(expected):
-        raise ValueError("source search candidates differ from source or measured hotspots")
+    verify_catalog(catalog, search_catalog(plan, rewrites, profiles, syntax, inputs["scenarios"]))
     if proposal_plan:
         facts, layouts = visible_evidence(profiles, inputs, proposal_plan["holdouts"], proposal_plan["frozen"])
     attempts = summary["attempts"]
-    budget = limits["pair_budget"]
-    checked, pair_names = [], set()
-    items = {item["id"]: item for item in catalog["eligible"]}
-    remaining = list(items)
-    seen = {ast_id(syntax)} | {item["ast_sha256"] for item in items.values() if "ast_sha256" in item}
+    pair_names = set()
+    seen = {ast_id(syntax)} | {item["ast_sha256"] for item in catalog["eligible"] if "ast_sha256" in item}
     for number, (trial, choice) in enumerate(zip(attempts, summary["choices"], strict=True), 1):
         candidate = trial["candidate_id"]
         folder = f"trials/{number:02d}"
-        turn = fingerprint([context, number, budget, checked])
-        model_turn = proposal_plan and remaining and items[remaining[0]].get("origin", "model_generation") == "model_generation"
-        legal = [key for key in remaining if items[key].get("origin") != "model_generation"]
-        if (trial["folder"] != folder or candidate not in remaining or candidate != choice["candidate_id"] or
-                (candidate != remaining[0] if model_turn else choice["legal"] != legal or candidate not in legal) or
-                number > limits["max_candidates"] or budget < limits["pairs_per_candidate"] or
+        previous = attempts[:number-1]
+        options, model_turn, budget, stop = next_turn(catalog, previous, limits, bool(proposal_plan))
+        turn = fingerprint([context, number, budget, [t["candidate_id"] for t in previous]])
+        if (stop or trial["folder"] != folder or candidate != choice["candidate_id"] or
                 choice != sealed(f"{folder}/choice.json", turn) or
                 trial != sealed(f"{folder}/attempt.json", fingerprint([turn, candidate]))):
             raise ValueError(f"invalid source trial order, code or budget: {folder}")
-        item = items[candidate]
-        if plan.get("generation"):
-            audit = choice["audit"]
-            if not model_turn and ("proposal" in choice or (plan["mode"] == "rules" and (audit or candidate != legal[0]))):
-                raise ValueError("candidate origin or unauthorized selection")
-            if audit and (audit["turn"] != number or audit["role"] != "planner"
-                          or (audit["status"] == "validated") != bool(audit.get("output"))):
-                raise ValueError("inconsistent model audit")
-        if plan.get("graph_version") and not model_turn:
-            if (choice.get("opportunities", []) != item["opportunities"] or
-                    not set(choice["evidence"]) & set(item["evidence"])):
-                raise ValueError("choice refers to unrelated graph evidence")
+        item = checked_choice(choice, options, model_turn, plan["mode"], number, proposal_plan)
         if model_turn:
             if "final" in inputs and not proposal_plan["frozen"]:
                 feedback = choice.get("revision_feedback", [])
                 if (choice.get("input_scope") != ["visible"] or len(feedback) != (0 if catalog.get("mixed") else number-1) or
                         any(set(row[field]) - {"visible"} for row in feedback for field in ("correctness", "performance"))):
                     raise ValueError("proposal input scope differs")
-            frozen = proposal_plan["frozen"]
             if "generation" in plan:
                 guidance = model_guidance(plan, catalog, candidate, summary["choices"][:number-1])
                 _, payload = proposal_request(syntax, plan["entry"], plan["goal"], facts, layouts,
                                               choice.get("revision_feedback", []), proposal_plan["strategy"], guidance,
                                               execution=observed if live_trace and number == 2 else None,
                                               execution_refs=execution)
-                if choice["opportunities"] != item["opportunities"] or choice["context"] != context_record(payload):
+                if choice["context"] != context_record(payload):
                     raise ValueError("model target or visible context differs")
-            if choice["reason"] == "context_limit":
-                if choice["context"]["bytes"] <= 32768 or choice["audit"]:
-                    raise ValueError("invalid context limit")
-                output = {"keep_original": "visible context exceeds 32 KiB"}
-            else:
-                output = frozen["proposal"] if frozen else choice["audit"].get("output")
-            sealed_proposal, keep = proposal_decision(output)
+            output = choice["audit"].get("output") if choice["audit"] else None
             refs = (output or {}).get("execution_fact_ids", [])
             available = execution if number == 2 or revision else {}
-            if (choice["proposal"] != sealed_proposal or choice.get("keep_original") != keep or
-                    (output and choice["reason"] != "context_limit" and bool(refs) != bool(available)) or any(ref not in available for ref in refs)):
-                raise ValueError(f"proposal differs from the model or replay record: {folder}")
+            if output and (bool(refs) != bool(available) or any(ref not in available for ref in refs)):
+                raise ValueError(f"proposal execution references differ: {folder}")
+            sealed_proposal = choice["proposal"]
             if sealed_proposal is None:
+                keep = choice.get("keep_original")
                 if trial != rejected_trial(candidate, folder, keep=keep) or any(f"{folder}/{name}" in names for name in ("candidate.py", "patch.diff")):
                     raise ValueError(f"rejected proposal has candidate artifacts: {folder}")
-                checked.append(candidate)
-                remaining.remove(candidate)
-                if keep and catalog.get("generation") and not catalog["mixed"]:
-                    remaining.clear()
                 continue
             code = apply_proposal(syntax, summary["entry"], sealed_proposal, facts, strategy=proposal_plan.get("strategy", "legacy"))
             if "generation" in plan:
@@ -742,40 +849,10 @@ def verify_search(bundle, summary, names):
         else:
             code = apply_edits(syntax, item["edits"]) if "edits" in item else rewrite_source(syntax, summary["entry"], rewrites[candidate])
             filename = trial.get("filename")
-        if verify_candidate_files(bundle / folder, syntax, code, filename) != trial["candidate_sha256"]:
-            raise ValueError(f"source trial candidate fingerprint differs: {folder}")
-        measurements, checks = trial["measurements"], trial["correctness"]
-        if set(checks) != set(cases) or set(measurements) != (set(cases) if all(row["passed"] for row in checks.values()) else set()):
-            raise ValueError(f"source trial scenario coverage differs: {folder}")
-        for case in inputs["scenarios"]:
-            label = case["name"]
-            digests = cases[label]
-            check_id = fingerprint([context, candidate, trial["candidate_sha256"], label, digests])
-            if checks[label] != sealed(f"{folder}/check-{label}.json", check_id):
-                raise ValueError(f"source trial correctness differs: {folder}/{label}")
-            check = checks[label]
-            if "generation" in plan and check["passed"]:
-                error = check["max_abs_error"]
-                if (check["passed"] is not True or any(check[k] != inputs[k] for k in ("atol","rtol"))
-                        or type(error) not in (float,int) or not math.isfinite(error) or error < 0):
-                    raise ValueError("invalid correctness record")
-            verify_output_errors(case, check)
-            if label not in measurements:
-                continue
-            binding = {"candidate_id": candidate, "candidate_sha256": trial["candidate_sha256"], "input_sha256": digests,
-                       "condition_sha256": context, "scenario": label}
-            verify_measurements(bundle, measurements[label], binding, inputs, pair_names,
-                                folder=f"{folder}/", quality="quality_version" in plan)
-        if score(checks, measurements) != (trial["score"], trial["outcome"]):
-            raise ValueError(f"source trial verdict differs: {folder}")
-        checked.append(candidate)
-        remaining.remove(candidate)
-        if ends_search(trial, proposal_plan and not catalog.get("mixed")):
-            remaining.clear()
-        budget -= len(trial_pairs(trial))
-    if remaining and len(attempts) < limits["max_candidates"] and budget >= limits["pairs_per_candidate"]:
+        verify_trial(bundle, trial, syntax, code, filename, plan, context, inputs, cases, pair_names)
+    _, _, budget, expected_stop = next_turn(catalog, attempts, limits, bool(proposal_plan))
+    if not expected_stop:
         raise ValueError("source search stopped with an affordable candidate")
-    expected_stop = stop_reason(catalog, remaining, attempts, limits)
     review = sealed("final-review.json", fingerprint([context, attempts, expected_stop]))
     ranked = podium(attempts)
     if "generation" in plan:

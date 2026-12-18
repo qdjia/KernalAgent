@@ -6,7 +6,7 @@ from functools import partial
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 import torch
@@ -16,6 +16,7 @@ from kernalagent import main, source_intake, source_task
 from kernalagent.decision import CallJournal
 from kernalagent.experiment import load_object, save_result, save_text
 from kernalagent.model_api import ModelFailure, ModelReply
+from kernalagent.pair import fingerprint
 from kernalagent.source_inference import entries, infer, resolve
 from kernalagent.source_runtime import inputs_for, load_entry, validate_inputs
 from kernalagent.workbench_worker import run
@@ -125,10 +126,10 @@ class WorkerIntakeTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.service = Workbench(tmp.name)
 
-    def submit(self, source, **kwargs):
+    def submit(self, source, mode="rules", **kwargs):
         uid = uuid4().hex
         with patch("kernalagent.workbench.subprocess.Popen"):
-            job = self.service.submit_source(uid, "operator.py", source, None, None, "test", "rules", **kwargs)
+            job = self.service.submit_source(uid, "operator.py", source, None, None, "test", mode, **kwargs)
         folder = self.service.job_dir(uid)
         return self.service.run_dir(uid), job, folder / "source.py", folder / "inputs.json"
 
@@ -398,6 +399,124 @@ class WorkerIntakeTests(unittest.TestCase):
                     self.assertEqual(summary["stop"], "pair_budget")
                 if name == "bf16":
                     self.assertIn("shared_ = shared * shared", (args[0] / "candidate.py").read_text())
+
+    def test_wrong_integer_proposal_never_reaches_measurement(self):
+        class Backend:
+            source = "fixture"
+
+            def complete(self, role, settings, prompt, payload):
+                refs = [r["id"] for r in payload["hotspots"] if r["line"] == 4]
+                return ModelReply(json.dumps(dict(start_line=4, end_line=4, replacement="return indices + 1000001",
+                                                  hypothesis="combine additions", fact_ids=refs)), {})
+
+        args = self.submit("import torch\ndef f(x):\n    indices = x.long()\n"
+                           "    return indices + 999994 + 1 + 1 + 1 + 1 + 1 + 1\n",
+                           max_candidates=1, model_proposal=True)
+        root = args[0]
+        with patch.object(source_task, "ChatBackend", Backend), patch("kernalagent.source_search.measure_pairs") as measure:
+            source_task.run_source(*args)
+            measure.assert_not_called()
+        summary = load_object(root / "summary.json")
+        trial, = summary["attempts"]
+        self.assertEqual(summary["choices"][0]["audit"]["status"], "validated")
+        self.assertEqual(trial["outcome"], "correctness_failed")
+        self.assertIn("torch.int64 output must match exactly", trial["correctness"]["visible"]["reason"])
+        self.assertIn("torch.int64 output must match exactly", (root / "report.md").read_text(encoding="utf8"))
+        self.assertNotIn("max_abs_error", trial["correctness"]["visible"])
+        self.assertEqual((summary["completed_pairs"], summary["remaining_budget"]), (0, 18))
+        self.assertIsNone(summary["selected"])
+        self.assertFalse(summary["recommended"])
+        self.assertEqual(summary["final_validation"]["status"], "skipped_no_winner")
+        self.assertTrue((root / trial["folder"] / "candidate.py").is_file())
+        for name in ("candidate.py", "patch.diff", "check-final.json"):
+            self.assertFalse((root / name).exists())
+        export_source_zip(root)
+
+    def test_planner_reordering_and_resealed_checkpoints(self):
+        from evaluate_generation import CASES
+
+        timer = Mock(wraps=stable_timer)
+        requests = []
+
+        class Backend:
+            source = "fixture"
+
+            def complete(self, role, settings, prompt, payload):
+                requests.append(payload)
+                if "candidates" in payload:
+                    last = payload["candidates"][-1]
+                    reply = dict(candidate_id=last["id"], fact_id=last["fact_ids"][0])
+                else:
+                    reply = dict(keep_original="No further edit", fact_ids=payload["graph_regions"][0]["evidence"])
+                return ModelReply(json.dumps(reply), {})
+
+        args = self.submit("import torch\n\ndef " + CASES["two"] + "\n", "planner", max_candidates=2,
+                           model_proposal=True, constraints={"x": {"shape": [32, 128]}})
+        root = args[0]
+        stops = ["selection.json", "choice.json", "attempt.json", "choice.json"]
+
+        def interrupt(path, record):
+            save_result(path, record)
+            if stops and path.name == stops[0]:
+                stops.pop(0)
+                raise SystemExit
+
+        def reseal(path, edit):
+            record = load_object(path)
+            edit(record["result"])
+            save_result(path, dict(record, sha256=fingerprint(record["result"])))
+
+        def reject(path, edit):
+            original = path.read_bytes()
+            reseal(path, edit)
+            before = len(requests), timer.call_count
+            with self.assertRaises(ValueError):
+                source_task.run_source(*args, measure=timer)
+            self.assertEqual((len(requests), timer.call_count), before)
+            path.write_bytes(original)
+
+        with (patch.object(source_task, "ChatBackend", Backend), patch.object(source_task, "save_result", interrupt),
+              patch.object(source_task, "profile_entry", wraps=source_task.profile_entry) as profile):
+            with self.assertRaises(SystemExit):
+                source_task.run_source(*args, measure=timer)
+            selection = root / "selection.json"
+            for edit in (
+                lambda r: r["eligible"][0].update(hypothesis="tampered"),
+                lambda r: r["eligible"][0].update(edits=[]),
+                lambda r: r["eligible"].pop(),
+                lambda r: r["eligible"].reverse(),
+                lambda r: r["eligible"][0].update(evidence=[]),
+                lambda r: r["eligible"][0].update(opportunities=[]),
+                lambda r: r.update(generation="local-v1"),
+                lambda r: r.update(mixed=False),
+                lambda r: r.update(targets={}),
+            ):
+                reject(selection, edit)
+            self.assertFalse((root / "trials").exists())
+            self.assertEqual(requests, [])
+            reseal(selection, lambda r: r.update(analysis_ms=123.5))
+            with self.assertRaises(SystemExit):
+                source_task.run_source(*args, measure=timer)
+            first = root / "trials/01"
+            reject(first / "choice.json", lambda r: r.update(candidate_id=r["legal"][0]))
+            with self.assertRaises(SystemExit):
+                source_task.run_source(*args, measure=timer)
+            self.assertEqual((len(requests), timer.call_count), (1, 36))
+            reject(first / "attempt.json", lambda r: r.update(score=999))
+            with self.assertRaises(SystemExit):
+                source_task.run_source(*args, measure=timer)
+            source_task.run_source(*args, measure=timer)
+            self.assertEqual((profile.call_count, len(requests), timer.call_count), (2, 2, 36))
+        summary = load_object(root / "summary.json")
+        self.assertEqual(summary["selection"]["analysis_ms"], 123.5)
+        legal = [item["id"] for item in requests[0]["candidates"]]
+        self.assertEqual(len(legal), 2)
+        self.assertEqual([a["candidate_id"] for a in summary["attempts"]], [legal[-1], "proposal-1"])
+        self.assertEqual(summary["attempts"][1]["outcome"], "keep_original")
+        self.assertEqual((summary["completed_pairs"], summary["reused_pairs"], summary["remaining_budget"]), (18, 18, 18))
+        self.assertEqual(summary["costs"]["models"]["model_calls"], 2)
+        self.assertNotRegex(json.dumps(requests), "selection|final")
+        export_source_zip(root)
 
     def test_mixed_generation_budget_and_recovery(self):
         from evaluate_generation import CASES

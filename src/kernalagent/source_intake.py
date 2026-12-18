@@ -270,7 +270,7 @@ def final_binding(context, winner, digests):
     return fingerprint([context, winner["candidate_id"], winner["candidate_sha256"], digests])
 
 
-def final_validation(directory, context, winner, baseline, entry, settings, digests):
+def final_validation(directory, context, winner, baseline, entry, settings, digests, *, recheck=False):
     if not winner:
         return {"status": "skipped_no_winner"}
 
@@ -295,7 +295,10 @@ def final_validation(directory, context, winner, baseline, entry, settings, dige
             "elapsed_ms": (perf_counter() - start) * 1000,
         }
 
-    return cached(directory / "check-final.json", final_binding(context, winner, digests), evaluate)[0]
+    result, reused = cached(directory / "check-final.json", final_binding(context, winner, digests), evaluate)
+    if recheck and reused and result["status"] == "passed" and evaluate()["status"] != "passed":
+        raise ValueError("legacy final check failed current correctness contract; start a new run")
+    return result
 
 
 def verify_intake(bundle, plan, summary, cases, context, winner):

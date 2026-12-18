@@ -17,6 +17,8 @@ TORCH_OPS = ("abs", "add", "addcmul", "addmm", "mm", "matmul", "logsumexp", "ler
 METHODS = ("addmm", "abs", "clamp", "contiguous", "exp", "float", "mean", "reshape", "sigmoid", "square", "sum", "tanh", "to")
 TORCH_CALLS = {f"torch{ns}.{op}" for ns in ("", ".nn.functional") for op in TORCH_OPS}
 STRATEGIES = ("legacy", "contextual")
+CONTEXT_LIMIT = 32 * 1024
+CONTEXT_REJECTION = f"visible context exceeds {CONTEXT_LIMIT // 1024} KiB"
 DIV_CONTRACT = "Use a / b or torch.div(a, b); only explicit None is allowed for out or rounding_mode. Preserve input promotion and explicit casts."
 EXPRESSIONS = (ast.Expression, ast.Name, ast.Load, ast.Constant, ast.Call, ast.Attribute, ast.keyword, ast.Tuple, ast.List,
                ast.BinOp, ast.UnaryOp, ast.Add, ast.Sub, ast.Mult, ast.Div, ast.Pow, ast.MatMult, ast.UAdd, ast.USub)
@@ -346,8 +348,8 @@ def propose(source, entry, goal, previous, choices, slot, plan, facts, layouts, 
     if guidance:
         action["opportunities"] = [target["id"]] if target else []
         action["context"] = context_record(payload)
-        if action["context"]["bytes"] > 32768:
-            action.update(reason="context_limit", keep_original="visible context exceeds 32 KiB")
+        if action["context"]["bytes"] > CONTEXT_LIMIT:
+            action.update(reason="context_limit", keep_original=CONTEXT_REJECTION)
             return action
     action["audit"] = audit_call(journal, turn, "planner", model, prompt, payload, validate, backend=backend)
     action["proposal"], keep = proposal_decision(action["audit"].get("output"))

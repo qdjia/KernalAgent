@@ -6,12 +6,13 @@ from pathlib import Path
 from statistics import median
 from time import perf_counter
 
+from . import source_backend as engine
 from .decision import CallJournal, call_metrics
 from .experiment import load_object, save_result, save_text
 from .model_api import model_settings
 from .pair import execution_lock, fingerprint
 from .portfolio import sha256
-from .source_feedback import adapt, observation
+from .source_feedback import adapt, observation, public_history
 from .source_generation import apply_edits, ast_id, generation_catalog
 from .source_graph import VERSION, analyze, ranking
 from .source_graph_report import candidates, graph_lines, graph_report, timeline
@@ -114,7 +115,7 @@ def choose(remaining, previous, goal, budget, settings, journal, turn, backend, 
 
     payload = {"goal": goal, "remaining_pair_budget": budget, "previous_results": previous_facts, "candidates": candidates}
     if history:
-        payload["previous_results"] = history[-2:]
+        payload["previous_results"] = public_history(history)
     decision["audit"] = audit_call(journal, turn, "planner", settings,
                                   "Choose the first single-site optimization to measure given the goal, scenario hotspots and budget. "
                                   'Output only {"candidate_id":"<id>","fact_id":"<fact_id>"}. Copy one exact string '
@@ -142,6 +143,12 @@ def next_turn(catalog, attempts, limits, proposals, reserved=0):
     budget = limits["pair_budget"] - reserved - sum(len(trial_pairs(t)) for t in attempts)
     tried = {t["candidate_id"] for t in attempts}
     remaining = [r for r in catalog["eligible"] if r["id"] not in tried]
+    if "compiler" in catalog:
+        compiled = [t for t in attempts if "economics" in t]
+        if len(compiled) >= catalog["compiler"]["limit"] or any(
+                t["outcome"] == "passed" or t["correctness"]["visible"].get("kind") in ("compile", "graph_break", "unconfirmed")
+                for t in compiled):
+            remaining = [r for r in remaining if "implementation" not in r]
     last = attempts[-1]["outcome"] if attempts else ""
     pure_model = proposals and not catalog.get("mixed")
     if last.startswith("measurement_"):
@@ -352,7 +359,7 @@ def search(directory, catalog, limits, settings, goal, context, journal, attempt
                 reserved += limits["pairs_per_candidate"] // 2
             observed = None
             code = (folder / "candidate.py").read_bytes().decode() if trial["candidate_sha256"] else None
-            if (plan["trace_feedback"] and not traced and trial["outcome"] == "within_noise"
+            if (plan["trace_feedback"] and "implementation" not in candidate and not traced and trial["outcome"] == "within_noise"
                     and not next_turn(catalog, attempts, limits, proposals, reserved)[3]):
                 observed, _ = stage(folder / "trace.json", fingerprint([key, trial["candidate_sha256"]]),
                                     lambda: trace(folder), closed=closed or (folder / "feedback.json").exists())
@@ -363,7 +370,8 @@ def search(directory, catalog, limits, settings, goal, context, journal, attempt
                 raise ValueError("unexpected execution trace")
             started = perf_counter()
             fact = observation(candidate, action, trial, code, observed)
-            if fact["ast_sha256"] and fact["ast_sha256"] in {r["ast_sha256"] for r in history}:
+            identity = (fact.get("backend"), fact["ast_sha256"])
+            if fact["ast_sha256"] and identity in {(r.get("backend"), r["ast_sha256"]) for r in history}:
                 raise ValueError("duplicate candidate AST")
             record, _ = stage(folder / "feedback.json", fingerprint([key, trial, action]),
                               lambda: dict(fact=fact, processing_ms=decision_ms + (perf_counter()-started)*1000,
@@ -425,8 +433,9 @@ def search(directory, catalog, limits, settings, goal, context, journal, attempt
                 verify_restored(folder, item, screen, screen=True)
             checks = trial["correctness"] | screen["correctness"]
             measurements = trial["measurements"] | screen["measurements"]
-            value, outcome = score(checks, measurements)
-            attempts[i] = dict(trial, correctness=checks, measurements=measurements, score=value, outcome=outcome)
+            attempts[i] = dict(trial, correctness=checks, measurements=measurements,
+                               **engine.evaluate(checks, measurements, plan, score))
+            outcome = attempts[i]["outcome"]
             unspent -= len(trial_pairs(screen))
             if outcome.startswith("measurement_"):
                 unstable = outcome
@@ -478,7 +487,8 @@ def search_catalog(plan, rewrites, profiles, source, scenarios):
     for candidate in eligible:
         candidate["opportunities"] = [item["id"] for item in ranked if candidate["id"] in item["strategies"]]
     if "generation" in plan:
-        return generation_catalog(catalog, plan, ranked, visible, source, rewrites)
+        catalog = generation_catalog(catalog, plan, ranked, visible, source, rewrites)
+        return engine.expand(catalog, plan, visible) if "compiler" in plan else catalog
     order = {item["id"]: i for i, item in enumerate(ranked)}
     eligible.sort(key=lambda c: order[c["opportunities"][0]] if c["opportunities"] else len(order))
     if eligible and eligible[0]["opportunities"]:
@@ -486,6 +496,22 @@ def search_catalog(plan, rewrites, profiles, source, scenarios):
     elif ranked and not eligible:
         catalog["reason"] = "structural opportunities found without an eligible measured rewrite"
     return proposal_catalog(catalog, proposal, plan["limits"]["max_candidates"])
+
+
+def pair_binding(context, candidate, code_hash, label, digests, check, settings):
+    binding = dict(candidate_id=candidate, candidate_sha256=code_hash, input_sha256=digests,
+                   condition_sha256=context, scenario=label)
+    if "execution" in check:
+        binding.update(execution_id=fingerprint(check),
+                       calls_per_arm=settings["warmup"] + settings["samples"] * settings["block_size"])
+    return binding
+
+
+def implementation(source, entry, item, rewrites):
+    key = item.get("implementation", item["id"])
+    if key == "original":
+        return source
+    return apply_edits(source, item["edits"]) if "edits" in item else rewrite_source(source, entry, rewrites[key])
 
 
 def verify_catalog(stored, expected):
@@ -510,7 +536,7 @@ def model_guidance(plan, catalog, slot, choices, history=()):
             "backend": plan["runtime"], "source_sha256": plan["source_sha256"],
             "remaining_candidates": plan["limits"]["max_candidates"] - len(choices),
             "attempted": [c["candidate_id"] for c in choices],
-            **({"visible_feedback": list(history[-2:])} if history and plan.get("search") == "feedback" else {})}
+            **({"visible_feedback": public_history(history)} if history and plan.get("search") == "feedback" else {})}
 
 
 def validate_request(plan, catalog, source, action, choices, history, facts, layouts):
@@ -570,6 +596,18 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
                 conditions["input_digests"] = intake["digests"]
             else:
                 conditions["input_digests"] = commitments(inputs_settings)
+        if "compiler" in job:
+            if not (staged and independent):
+                raise ValueError("compiled search requires independent staged inputs")
+            conditions.update(contract=6, compiler=job["compiler"], environment=engine.environment())
+            probe_path = directory / "probe.json"
+            if stored_plan and not probe_path.exists():
+                raise ValueError("missing backend probe")
+            reason = engine.exclusion(conditions)
+            conditions["probe"], _ = cached(
+                probe_path, fingerprint(conditions),
+                lambda: dict(passed=False, kind=reason, reason=reason) if reason else engine.probe(conditions["environment"]))
+            engine.check_policy(conditions)
         context = fingerprint(conditions)
         if stored_plan is None:
             cached(plan_path, context, lambda: conditions)
@@ -675,9 +713,7 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
         def candidate_code(item):
             if "proposal" in item:
                 return apply_proposal(source, job["entry"], item["proposal"], facts, strategy=proposal_strategy)
-            if "edits" in item:
-                return apply_edits(source, item["edits"])
-            return rewrite_source(source, job["entry"], rewrites[item["id"]])
+            return implementation(source, job["entry"], item, rewrites)
 
         def recheck_legacy(candidate, inputs):
             if not check_candidate(baseline, candidate, inputs, inputs_settings)["passed"]:
@@ -696,7 +732,7 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
             cases = {p["name"]: p["input_sha256"] for p in profiles}
             if screen:
                 cases = {"selection": conditions["input_digests"]["selection"]}
-            verify_trial(directory, trial, source, code, job["filename"], conditions, context, inputs_settings, cases, files)
+            verify_trial(directory, trial, item, source, code, job["filename"], conditions, context, inputs_settings, cases, files)
             prefix = relative + "/pairs/" + (next(iter(cases)) + "-" if staged else "")
             if files != {name for name in present if name.startswith(prefix)}:
                 raise ValueError("stored attempt differs from committed pairs")
@@ -715,10 +751,27 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
             candidate, code_hash = save_candidate(folder, job, source, code)
             cases, _ = materialize(screen)
             checks, measurements = {}, {}
+            # Compiler searches are staged: exactly one specialization per attempt.
+            compiled = "implementation" in item
+            obj = None
+
+            def build():
+                nonlocal obj
+                if not compiled:
+                    return check_candidate(baseline, candidate, inputs, inputs_settings)
+                check, obj = engine.prepare(baseline, candidate, inputs, inputs_settings, check_id)
+                return check
+
             for case, inputs, digests in cases:
                 check_id = fingerprint([context, item["id"], code_hash, case["name"], digests])
-                check, reused = cached(folder / f"check-{case['name']}.json", check_id,
-                                       lambda: check_candidate(baseline, candidate, inputs, inputs_settings))
+                path = folder / f"check-{case['name']}.json"
+                if compiled and not path.exists() and any((folder / "pairs").glob(f"{case['name']}-*.json")):
+                    raise ValueError("missing preparation for committed pairs")
+                check, reused = cached(path, check_id, build)
+                if compiled != ("execution" in check):
+                    raise ValueError("check differs from scheduled backend")
+                if compiled:
+                    engine.validate_preparation(check, check_id)
                 if reused:
                     verify_check(case, check, inputs_settings)
                     if legacy and check["passed"]:
@@ -727,8 +780,16 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
             if all(check["passed"] for check in checks.values()):
                 update("benchmarking")
                 for case, inputs, digests in cases:
-                    binding = {"candidate_id": item["id"], "candidate_sha256": code_hash,
-                               "input_sha256": digests, "condition_sha256": context, "scenario": case["name"]}
+                    binding = pair_binding(context, item["id"], code_hash, case["name"], digests,
+                                           checks[case["name"]], inputs_settings)
+
+                    def runtime_object():
+                        if obj is None:
+                            restart = build()
+                            engine.record_restart(folder, case["name"], restart, check_id)
+                            if not restart["passed"]:
+                                raise ValueError("runtime rebuild failed: " + restart["reason"])
+                        return obj
 
                     def on_pair(pair_id, reused):
                         committed.add((folder / "pairs" / f"{pair_id.split('/', 1)[1]}.json").relative_to(directory).as_posix())
@@ -736,13 +797,13 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
 
                     measurements[case["name"]] = measure_pairs(folder, case["name"], {"baseline": baseline, "candidate": candidate},
                                                                inputs, inputs_settings, fingerprint(binding), on_pair,
-                                                               measure=measure, binding=binding, quality="quality_version" in conditions)
+                                                               measure=measure, binding=binding, quality="quality_version" in conditions,
+                                                               compiled=runtime_object if compiled else None)
                     for pair in measurements[case["name"]]["pairs"]:
                         pair["evidence"] = (folder / pair["evidence"]).relative_to(directory).as_posix()
-            value, outcome = score(checks, measurements)
             return {"candidate_id": item["id"], "candidate_sha256": code_hash, "filename": job["filename"],
                     "folder": folder.relative_to(directory).as_posix(),
-                    "correctness": checks, "measurements": measurements, "score": value, "outcome": outcome}
+                    "correctness": checks, "measurements": measurements, **engine.evaluate(checks, measurements, conditions, score)}
 
         result = search(directory, catalog, limits, model, job["goal"], context, journal, attempt, progress,
                         backend=backend, propose_candidate=propose_candidate, proposal_plan=proposal_plan,
@@ -775,6 +836,14 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
                    "completed_pairs": len(pairs), "reused_pairs": len(present),
                    "elapsed_current_process_ms": (perf_counter() - started) * 1000,
                    "costs": search_costs(attempts, result["choices"], result["review"], result.get("intake"))}
+        if "compiler" in conditions:
+            summary["compiler"] = engine.accounting(directory, conditions, summary)
+            if winner and "economics" in winner:
+                summary["deployment"] = engine.descriptor(conditions, winner)
+                descriptor = directory / "deployment.json"
+                if descriptor.exists() and load_object(descriptor) != summary["deployment"]:
+                    raise ValueError("stored deployment differs from winner")
+                save_result(descriptor, summary["deployment"])
         if proposal_plan:
             summary["proposal"] = proposal_plan
         summary["reason"] = decision_reason(summary)
@@ -784,6 +853,11 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
 
 
 def decision_reason(summary):
+    if "deployment" in summary:
+        return ("Inductor wins on estimated total cost for the requested calls per specialization"
+                if summary["deployment"]["expected_calls"] else "Inductor steady gain conditional on each scenario amortizing preparation")
+    if summary["selected"] and "compiler" in summary:
+        return f"{summary['selected']} won as an Eager rewrite under the requested cost policy"
     if summary["selected"]:
         return f"{summary['selected']} maximized the minimum measured scenario speedup"
     if summary.get("final_validation", {}).get("status") == "failed":
@@ -801,9 +875,11 @@ def decision_reason(summary):
 
 
 def search_report(directory, summary):
-    lines = report_heading(summary) + ["## 候选搜索", "",
-             f"停止原因 `{summary['stop']}`。剩余 {summary['remaining_budget']} 个配对。"
-             "排序指标为各场景配对加速比中位数中的最小值，取该指标最高的通过候选。", "",
+    stop = f"停止原因 `{summary['stop']}`。剩余 {summary['remaining_budget']}"
+    compiler = summary.get("compiler")
+    rule = (" 对。按最差场景排序。指定调用次数时计入准备成本，未指定时仅给条件式建议。" if compiler else
+            " 个配对。排序指标为各场景配对加速比中位数中的最小值，取该指标最高的通过候选。")
+    lines = report_heading(summary) + ["## 候选搜索", "", stop + rule, "",
              "| 次序 | 候选 | 选择依据 | 场景 | 正确性 | 最大绝对误差 | 原实现 µs | 候选 µs | A/A 阈值 µs | 配对加速比 | 场景判定 | 搜索结果 |",
              "|---:|---|---|---|---|---:|---:|---:|---:|---:|---|---|"]
     captures = [case for case in summary["inputs"]["scenarios"] if "capture" in case]
@@ -822,6 +898,16 @@ def search_report(directory, summary):
             verdict = "通过" if check["passed"] else "失败 · " + check["reason"].splitlines()[0].replace("|", "\\|")
             lines.append(f"| {number} | [{attempt['candidate_id']}]({attempt['folder']}/attempt.json) | {choice['reason']} | {name} | "
                          f"{verdict} | {error} | {latency} | {speedup} | {attempt['outcome']} |")
+    if compiler:
+        lines += ["", "### 后端与成本", summary["selection"]["reason"],
+                  f"编译方案 {compiler['plans']}/{compiler['policy']['limit']}。准备与检查 {compiler['prepare_ms']:.3f} ms。"
+                  "盈亏平衡仅针对同一输入特化，按包装与首次调用墙钟估算。"]
+        for trial in summary["attempts"]:
+            for name, check in trial["correctness"].items():
+                if exec_info := check.get("execution"):
+                    cost = trial["economics"].get(name)
+                    lines.append(f"- {trial['candidate_id']} / {name} · {exec_info['actual'] or '未确认'} · "
+                                 f"首次调用 ms {exec_info.get('first_ms', '—')} · 平衡次数 {cost['break_even_calls'] if cost else '—'}")
     if freeze := summary.get("freeze"):
         lines.extend(["", f"### 搜索历程 · {freeze['search']}", ""])
         for row in timeline(summary):
@@ -884,7 +970,9 @@ def search_report(directory, summary):
                       f"最终验证 {final['status']}。"])
         if intake := summary.get("intake"):
             lines.append(f"输入试运行 {len(intake['attempts'])} 次。[约束、假设与成本](intake.json)")
-    if summary["recommended"]:
+    if summary.get("deployment"):
+        lines.append("[执行说明](deployment.json) · [配套源码](candidate.py)")
+    elif summary["recommended"]:
         lines.append("[推荐候选代码](candidate.py) · [Unified diff](patch.diff)")
     return "\n".join(lines) + "\n"
 
@@ -906,7 +994,7 @@ def verify_check(case, check, inputs):
         raise ValueError(f"per-output errors differ: {case['name']}")
 
 
-def verify_trial(bundle, trial, syntax, code, filename, plan, context, inputs, cases, pair_names):
+def verify_trial(bundle, trial, item, syntax, code, filename, plan, context, inputs, cases, pair_names):
     folder, candidate = trial["folder"], trial["candidate_id"]
     if verify_candidate_files(bundle / folder, syntax, code, filename) != trial["candidate_sha256"]:
         raise ValueError(f"source trial candidate fingerprint differs: {folder}")
@@ -923,13 +1011,17 @@ def verify_trial(bundle, trial, syntax, code, filename, plan, context, inputs, c
             raise ValueError(f"source trial correctness differs: {folder}/{label}")
         check = checks[label]
         verify_check(case, check, inputs)
+        if ("execution" in check) != ("implementation" in item):
+            raise ValueError("trial backend differs from scheduled execution")
+        if "execution" in check:
+            engine.validate_preparation(check, check_id)
         if label not in measurements:
             continue
-        binding = {"candidate_id": candidate, "candidate_sha256": trial["candidate_sha256"], "input_sha256": digests,
-                   "condition_sha256": context, "scenario": label}
+        binding = pair_binding(context, candidate, trial["candidate_sha256"], label, digests, check, inputs)
         verify_measurements(bundle, measurements[label], binding, inputs, pair_names,
                             folder=f"{folder}/", quality="quality_version" in plan)
-    if score(checks, measurements) != (trial["score"], trial["outcome"]):
+    expected = engine.evaluate(checks, measurements, plan, score)
+    if ("economics" in trial) != ("economics" in expected) or any(trial[k] != v for k, v in expected.items()):
         raise ValueError(f"source trial verdict differs: {folder}")
 
 
@@ -941,10 +1033,18 @@ def verify_search(bundle, summary, names):
     context = fingerprint(plan)
     if "run_id" in plan and plan["run_id"] != summary["run_id"]:
         raise ValueError("run_id differs from sealed plan")
-    if type(plan["contract"]) is not int or plan["contract"] not in (2, CONTRACT, 4, 5) or plan["contract"] != summary.get("contract", 2):
+    if type(plan["contract"]) is not int or plan["contract"] not in (2, CONTRACT, 4, 5, 6) or plan["contract"] != summary.get("contract", 2):
         raise ValueError("search correctness contract differs")
     if any(plan[key] != summary[key] for key in ("source_sha256", "inputs_sha256", "entry", "runtime", "limits")):
         raise ValueError("source search plan differs from summary")
+    if (("compiler" in plan) != (plan["contract"] == 6) or ("probe.json" in names) != ("compiler" in plan)
+            or "compiler" not in plan and any("/restart-" in name for name in names)):
+        raise ValueError("missing compiler plan or probe")
+    if "compiler" in plan:
+        base = {k: v for k, v in plan.items() if k != "probe"}
+        if sealed("probe.json", fingerprint(base)) != plan["probe"]:
+            raise ValueError("probe differs from plan")
+        engine.check_policy(plan)
     staged = plan.get("search")
     if ((plan["contract"] >= 4) != bool(staged) or bool(staged) != ("freeze.json" in names)
             or bool(staged) != ("feedback" in summary) or staged and (
@@ -1041,10 +1141,10 @@ def verify_search(bundle, summary, names):
                 validate_edit(syntax, code, sealed_proposal, guidance["region"])
             filename = proposal_plan["filename"]
         else:
-            code = apply_edits(syntax, item["edits"]) if "edits" in item else rewrite_source(syntax, summary["entry"], rewrites[candidate])
+            code = implementation(syntax, summary["entry"], item, rewrites)
             filename = trial.get("filename")
         scope = {"selection": plan["input_digests"]["selection"]} if screen else cases
-        verify_trial(bundle, trial, syntax, code, filename, plan, context, inputs, scope, pair_names)
+        verify_trial(bundle, trial, item, syntax, code, filename, plan, context, inputs, scope, pair_names)
 
     replayed = search(bundle, catalog, limits, {"mode": plan["mode"]}, plan["goal"], context, None,
                       None, lambda *_: None, proposal_plan=proposal_plan, verify_restored=verify_saved,
@@ -1065,6 +1165,14 @@ def verify_search(bundle, summary, names):
             summary["completed_pairs"] != len(pair_names) or pair_names != {name for name in names if "/pairs/" in name} or
             summary["costs"] != search_costs(attempts, summary["choices"], review, summary.get("intake"))):
         raise ValueError("final source search decision or cost differs")
+    if ("compiler" in plan) != ("compiler" in summary):
+        raise ValueError("summary differs from compiler plan")
+    if "compiler" in plan and summary["compiler"] != engine.accounting(bundle, plan, summary):
+        raise ValueError("compiler costs differ from trial records")
+    descriptor = engine.descriptor(plan, winner) if winner and "economics" in winner else None
+    if (summary.get("deployment") != descriptor or bool(descriptor) != ("deployment.json" in names)
+            or descriptor and load_object(bundle / "deployment.json") != descriptor):
+        raise ValueError("deployment differs from selected execution plan")
     if summary["reason"] != decision_reason(summary):
         raise ValueError("final source decision reason differs from verified selection")
     report = (bundle / "report.md").read_text(encoding="utf-8")

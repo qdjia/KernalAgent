@@ -1,0 +1,354 @@
+"""One opt-in Inductor policy. Replay and cost calculations never import torch."""
+
+import math
+import os
+import platform
+import shutil
+import sys
+from importlib import metadata, util
+from pathlib import Path
+from time import perf_counter
+from types import ModuleType
+
+from .activity import capture_trace, read_trace
+from .source_graph import valid_time
+from .pair import fingerprint
+
+CONFIG = dict(backend="inductor", mode="default", fullgraph=True, dynamic=False)
+
+
+def policy(request, expected_calls, limit):
+    if request not in ("auto", "inductor") or type(limit) is not int or not 0 <= limit <= 16:
+        raise ValueError("expected auto/inductor and a compile budget of 0..16 plans")
+    if expected_calls is not None and (type(expected_calls) is not int or expected_calls < 1):
+        raise ValueError("expected calls must be a positive integer per scenario")
+    return dict(version=1, request=request, expected_calls=expected_calls, limit=limit, config=CONFIG)
+
+
+def environment():
+    import torch
+
+    triton = util.find_spec("triton")
+    packages = {d.name: d.version for d in metadata.distributions()
+                if d.name.lower() in ("triton", "triton-windows")}
+    tcc = triton and triton.origin and Path(triton.origin).parent / "runtime/tcc/tcc.exe"
+    return dict(torch=str(torch.__version__), cuda_build=torch.version.cuda,
+                python=platform.python_version(), system=platform.system(), cuda=torch.cuda.is_available(),
+                capability=list(torch.cuda.get_device_capability()) if torch.cuda.is_available() else None,
+                compile_api=callable(getattr(torch, "compile", None)), backends=sorted(torch._dynamo.list_backends()),
+                triton=packages if triton else {}, bundled_tcc=bool(tcc and tcc.exists()),
+                cl=bool(shutil.which("cl")), nvcc=bool(shutil.which("nvcc")))
+
+
+def unavailable(env):
+    for ready, reason in ((env["cuda"], "no_cuda"), (env["compile_api"], "no_compile_api"),
+                          ("inductor" in env["backends"], "backend_missing"), (env["triton"], "triton_missing")):
+        if not ready:
+            return reason
+
+
+class Compiled:
+    """Observe invocation of Inductor's returned callable, including during timing."""
+
+    def __init__(self, fn):
+        import torch
+
+        self.graphs = self.calls = 0
+        self.cached = []
+        self.fn = torch.compile(fn, **{**CONFIG, "backend": self.compile_graph})
+
+    def compile_graph(self, gm, inputs):
+        import torch
+        from torch._dynamo.utils import counters
+
+        self.graphs += 1
+        stats = counters["inductor"]
+        hits = stats["fxgraph_cache_hit"]
+        execute = torch._dynamo.lookup_backend("inductor")(gm, inputs)
+        self.cached.append(stats["fxgraph_cache_hit"] > hits)
+
+        def counted(*args):
+            self.calls += 1
+            return execute(*args)
+
+        return counted
+
+
+def prepare(base, candidate, args, settings, identity):
+    import torch
+    from torch._dynamo.exc import FailOnRecompileLimitHit, Unsupported
+    from .source_task import check_candidate
+
+    torch.cuda.synchronize()
+    start = perf_counter()
+    memory = torch.cuda.memory_allocated()
+    record = dict(identity=identity, actual=None, graphs=0, calls=0, cache_hits=[], kernels=None)
+    compiled = None
+    phase = "wrapper"
+    # Dynamo resolves imported globals through the module of an exec-loaded entry.
+    module = candidate.__module__
+    transient = module == "kernalagent_user_source" and module not in sys.modules
+    if transient:
+        namespace = ModuleType(module)
+        namespace.__dict__.update(candidate.__globals__)
+        sys.modules[module] = namespace
+    try:
+        compiled = Compiled(candidate)
+        record["wrapper_ms"] = (perf_counter() - start) * 1000
+        phase = "compile"
+
+        def first(*values):
+            nonlocal phase
+            then = perf_counter()
+            out = compiled.fn(*values)
+            torch.cuda.synchronize()
+            record["first_ms"] = (perf_counter() - then) * 1000
+            phase = "execution"
+            return out
+
+        check = check_candidate(base, compiled.fn, args, settings, first=first)
+        if check["passed"]:
+            with capture_trace() as (trace, failure):
+                compiled.fn(*args)
+                torch.cuda.synchronize()
+            events = read_trace(trace, set())["activities"]
+            record["kernels"] = sum(e["kind"] == "kernel" for e in events) if not failure else None
+            if compiled.graphs != 1 or compiled.calls != 5 or not record["kernels"]:
+                kind = "recompiled" if compiled.graphs > 1 else "unconfirmed"
+                check = dict(passed=False, kind=kind, reason="expected one full graph and five confirmed dispatches with GPU work")
+            else:
+                record["actual"] = "inductor"
+    except (torch.cuda.OutOfMemoryError, torch.cuda.CudaError, torch.cuda.AcceleratorError):
+        raise
+    except (RuntimeError, ImportError, OSError, AssertionError, TypeError, ValueError, FailOnRecompileLimitHit) as exc:
+        if isinstance(exc, FailOnRecompileLimitHit):
+            kind = "recompiled"
+        elif isinstance(exc, Unsupported):
+            kind = "graph_break"
+        elif isinstance(exc, TimeoutError):
+            kind = "timeout"
+        elif "CUDA error:" in str(exc) or "CUDA out of memory" in str(exc):
+            raise
+        else:
+            kind = phase
+        check = dict(passed=False, kind=kind, reason=f"{type(exc).__name__}: {str(exc).splitlines()[0][:240]}")
+    finally:
+        if transient:
+            del sys.modules[module]
+    if compiled:
+        record.update(graphs=compiled.graphs, calls=compiled.calls, cache_hits=compiled.cached)
+    record.update(elapsed_ms=(perf_counter() - start) * 1000, allocated_delta=torch.cuda.memory_allocated() - memory)
+    check["execution"] = record
+    return check, compiled
+
+
+def diagnostics():
+    import torch
+    from .benchmark import driver_version
+
+    env = environment()
+    paths = {}
+    for key in ("TORCHINDUCTOR_CACHE_DIR", "TRITON_CACHE_DIR"):
+        if key in os.environ:
+            path = Path(os.environ[key])
+            paths[key] = dict(exists=path.is_dir(), writable=os.access(path, os.W_OK))
+    return dict(environment=env, device=torch.cuda.get_device_name() if env["cuda"] else None,
+                driver=driver_version(), caches=paths, check=probe(env))
+
+
+def probe(env):
+    import torch
+
+    reason = unavailable(env)
+    if reason:
+        return {"passed": False, "kind": reason, "reason": reason}
+
+    def op(x, y):
+        return torch.sigmoid(x) * y + x
+
+    with torch.no_grad():
+        x = torch.linspace(-1, 1, 8192, device="cuda")
+        result, _ = prepare(op, op, (x, x.flip(0)), dict(rtol=1e-5, atol=1e-6), "probe")
+        return {**result, "free_bytes": torch.cuda.mem_get_info()[0]}
+
+
+def validate_preparation(check, identity):
+    record = check["execution"]
+    if (record["identity"] != identity or not valid_time(record["elapsed_ms"])
+            or any(not valid_time(record[k]) for k in ("first_ms", "wrapper_ms") if k in record)
+            or type(check["passed"]) is not bool
+            or any(type(record[k]) is not int or record[k] < 0 for k in ("calls", "graphs"))
+            or any(type(hit) is not bool for hit in record["cache_hits"])):
+        raise ValueError("backend preparation identity or counters differ")
+    if check["passed"]:
+        if (check.get("kind") or not valid_time(check["cross_call_error"]) or record["actual"] != "inductor" or record["calls"] != 5 or record["graphs"] != 1
+                or len(record["cache_hits"]) != 1 or type(record["kernels"]) is not int or record["kernels"] <= 0
+                or not {"wrapper_ms", "first_ms"} <= record.keys()
+                or record["wrapper_ms"] + record["first_ms"] > record["elapsed_ms"]):
+            raise ValueError("unconfirmed Inductor execution")
+    elif record["actual"] is not None or not check.get("reason") or not check.get("kind"):
+        raise ValueError("inconsistent failed compilation")
+
+
+def exclusion(plan):
+    limits = plan["limits"]
+    if not plan["compiler"]["limit"] or limits["pair_budget"] < limits["pairs_per_candidate"]:
+        return "budget"
+    return unavailable(plan["environment"])
+
+
+def check_policy(plan):
+    config = plan["compiler"]
+    if fingerprint(config) != fingerprint(policy(config["request"], config["expected_calls"], config["limit"])):
+        raise ValueError("unknown execution policy")
+    capability = plan["probe"]
+    reason = exclusion(plan)
+    if reason:
+        if capability != dict(passed=False, kind=reason, reason=reason):
+            raise ValueError("invalid backend availability")
+    else:
+        validate_preparation(capability, "probe")
+
+
+def expand(catalog, plan, visible):
+    """Extend the AST-deduplicated catalog with distinct execution identities."""
+    config = plan["compiler"]
+    forced = config["request"] == "inductor"
+    eager = catalog["eligible"]
+    compiled = []
+    hot = [row for profile in visible for row in profile["rows"] if row["cuda_us"]]
+    kernels = max((scene["coverage"]["kernel"]["count"] / scene["repeats"]
+                   for scene in catalog["analysis"].values() if scene["complete"]), default=0)
+    reason = plan["probe"].get("kind")
+    if not reason and not hot:
+        reason = "no visible GPU evidence"
+    if not reason and not forced and (kernels < 2 or config["expected_calls"] == 1):
+        reason = "single invocation or no observed multi-kernel chain"
+    if not reason:
+        original = dict(id="original", source_sha256=plan["source_sha256"], origin="original",
+                        lines=[min(r["line"] or 1 for r in hot), max(r["line"] or 1 for r in hot)],
+                        opportunities=[r["id"] for scene in catalog["analysis"].values() for r in scene["opportunities"]][:3],
+                        top_hotspots=[{k:r[k] for k in ("id","line","operator","cuda_us")} for r in hot[:3]],
+                        evidence=[r["id"] for r in hot], cuda_us_by_case={
+                            p["name"]: sum(r["cuda_us"] or 0 for r in p["rows"]) for p in visible})
+        for item in [original, *eager]:
+            if item["origin"] == "model_generation":
+                continue
+            compiled.append(dict(item, id="inductor-" + item["id"], implementation=item["id"],
+                                 strategy="compile_fullgraph", direct_inputs=False,
+                                 hypothesis="Test whole-entry fusion and intermediate storage reduction",
+                                 risk="Preserve layout, aliases, precision and repeated-call semantics"))
+    catalog["eligible"] = compiled if forced else compiled[:1] + eager + compiled[1:]
+    catalog["compiler"] = dict(limit=config["limit"], visible_kernels=kernels, excluded=reason)
+    catalog["selected"] = next((r["id"] for r in catalog["eligible"]), None)
+    catalog["reason"] = reason or "full-graph Inductor plans ranked by visible kernel evidence"
+    if compiled and plan.get("proposal"):
+        catalog["mixed"] = True
+    return catalog
+
+
+def economics(checks, measurements, expected):
+    costs = {}
+    for name, result in measurements.items():
+        info = checks[name]["execution"]
+        extra = info["wrapper_ms"] + info["first_ms"]
+        base, candidate = result["baseline_ms"], result["candidate_ms"]
+        saving = base - candidate
+        costs[name] = dict(extra_ms=extra, break_even_calls=math.ceil(extra / saving) if saving > 0 else None,
+                           baseline_total_ms=expected * base if expected else None,
+                           candidate_total_ms=extra + expected * candidate if expected else None)
+    return costs
+
+
+def evaluate(checks, measurements, plan, score):
+    value, outcome = score(checks, measurements)
+    if not any("execution" in c for c in checks.values()):
+        if value is not None and plan.get("compiler", {}).get("expected_calls"):
+            value = min(m["baseline_ms"] / m["candidate_ms"] for m in measurements.values())
+        return dict(score=value, outcome=outcome)
+    if any(p["execution"]["graphs"] != 1 or
+           p["execution"]["dispatches"] != p["order"].count("candidate") * p["binding"]["calls_per_arm"]
+           for row in measurements.values() for p in row["pairs"] if "candidate" in p["order"]):
+        return dict(score=None, outcome="measurement_path_changed", economics={})
+    calls = plan["compiler"]["expected_calls"]
+    costs = economics(checks, measurements, calls) if value is not None else {}
+    if costs and any(c["break_even_calls"] is None or calls and c["candidate_total_ms"] >= c["baseline_total_ms"]
+                     for c in costs.values()):
+        value, outcome = None, "not_amortized"
+    elif costs and calls:
+        value = min(c["baseline_total_ms"] / c["candidate_total_ms"] for c in costs.values())
+    return dict(score=value, outcome=outcome, economics=costs)
+
+
+def descriptor(plan, winner):
+    return dict(candidate_id=winner["candidate_id"], source_sha256=winner["candidate_sha256"],
+                entry=plan["entry"], config=CONFIG, runtime=plan["runtime"], environment=plan["environment"],
+                expected_calls=plan["compiler"]["expected_calls"], source="candidate.py", inputs="input-spec.json",
+                invocation="torch.compile(entry, **config) under torch.no_grad()", scenarios=list(winner["correctness"]),
+                inputs_sha256=plan["inputs_sha256"], economics=winner["economics"])
+
+def record_restart(folder, label, check, identity):
+    from .source_task import cached
+
+    validate_preparation(check, identity)
+    index = len(list(folder.glob(f"restart-{label}-*.json")))
+    cached(folder / f"restart-{label}-{index}.json", fingerprint([identity, index]), lambda: check)
+
+
+def accounting(folder, plan, summary):
+    from .source_task import read_checkpoint
+
+    attempts = [t for t in summary["attempts"] if "economics" in t]
+    checks = [c for t in attempts for c in t["correctness"].values()]
+    final = summary["final_validation"].get("check", {})
+    if "execution" in final:
+        checks.append(final)
+    restarts = set()
+    for trial in attempts:
+        for name, check in trial["correctness"].items():
+            path = folder / trial["folder"]
+            identity = check["execution"]["identity"]
+            for index in range(len(list(path.glob(f"restart-{name}-*.json")))):
+                file = path / f"restart-{name}-{index}.json"
+                restart = read_checkpoint(file, fingerprint([identity, index]))
+                validate_preparation(restart, identity)
+                checks.append(restart)
+                restarts.add(file)
+    if restarts != set(folder.glob("trials/*/restart-*.json")):
+        raise ValueError("unexpected runtime rebuild")
+    records = [c["execution"] for c in checks]
+    pairs = [pair for t in attempts for m in t["measurements"].values() for pair in m["pairs"]]
+    return dict(policy=plan["compiler"], probe=plan["probe"], plans=len(attempts), prepares=len(checks),
+                confirmed=sum(c["passed"] for c in checks), restarts=len(restarts),
+                fx_cache_hits=sum(sum(r["cache_hits"]) for r in records),
+                prepare_ms=sum(r["elapsed_ms"] for r in records), pairs=len(pairs),
+                warmup_ms=sum(p["execution"]["warmup_ms"] for p in pairs if "execution" in p),
+                recompiled=sum(r["graphs"] > 1 for r in records),
+                path_changed=sum(t["outcome"] == "measurement_path_changed" for t in attempts))
+
+
+def rebuild(archive):
+    """Explicit trusted execution only. Offline verification does not load any entry."""
+    import torch
+    from .experiment import load_object
+    from .source_runtime import inputs_for, load_entry
+    from .source_task import open_source_evidence, sysinfo
+
+    with open_source_evidence(archive) as (folder, proof), torch.no_grad():
+        summary = load_object(folder / "summary.json")
+        if "deployment" not in summary:
+            raise ValueError("no compiled recommendation in this archive")
+        spec = summary["deployment"]
+        if spec["runtime"] != sysinfo() or spec["environment"] != environment():
+            raise ValueError("different compiler runtime; submit a new experiment")
+        base, candidate = [load_entry(p.read_bytes().decode(), p, spec["entry"])
+                           for p in (folder / "original.py", folder / spec["source"])]
+        settings = summary["inputs"]
+        results = {}
+        for case in [*settings["scenarios"], settings["final"]]:
+            args, digests = inputs_for(case)
+            check, _ = prepare(base, candidate, args, settings, fingerprint([spec, digests]))
+            if not check["passed"]:
+                raise ValueError(f"rebuild failed for {case['name']}: {check['reason']}")
+            results[case["name"]] = check
+        return dict(run_id=proof["run_id"], deployment=spec["candidate_id"], checks=results)

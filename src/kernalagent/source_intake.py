@@ -283,10 +283,15 @@ def final_validation(directory, context, winner, baseline, entry, settings, dige
         if sha256(path) != winner["candidate_sha256"]:
             raise ValueError("final candidate fingerprint differs")
         candidate = load_entry(path.read_bytes().decode(), path, entry)
-        try:
-            check = check_candidate(baseline, candidate, args, settings)
-        except (ValueError, RuntimeError, AssertionError, IndexError, TypeError) as exc:
-            check = {"passed": False, "reason": str(exc)[:400]}
+        if "economics" in winner:
+            from .source_backend import prepare
+
+            check, _ = prepare(baseline, candidate, args, settings, final_binding(context, winner, digests))
+        else:
+            try:
+                check = check_candidate(baseline, candidate, args, settings)
+            except (ValueError, RuntimeError, AssertionError, IndexError, TypeError) as exc:
+                check = {"passed": False, "reason": str(exc)[:400]}
         return {
             "status": "passed" if check["passed"] else "failed",
             "candidate_id": winner["candidate_id"],
@@ -362,6 +367,12 @@ def verify_intake(bundle, plan, summary, cases, context, winner):
     ):
         raise ValueError("final validation identity differs")
     check = final["check"]
+    if "economics" in winner:
+        from .source_backend import validate_preparation
+
+        validate_preparation(check, binding)
+    elif "execution" in check:
+        raise ValueError("unexpected compiled final check")
     if final["status"] == "failed" and check["passed"] is False:
         return None
     if (

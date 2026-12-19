@@ -10,6 +10,9 @@ requires-python = ">=3.12"
 dependencies = []
 
 [project.optional-dependencies]
+compiler = [
+    "triton-windows==3.6.0.post26; sys_platform == 'win32' and platform_machine == 'AMD64' and python_version == '3.12'",
+]
 cuda = ["torch==2.11.0+cu128; sys_platform == 'win32' and platform_machine == 'AMD64'"]
 graph = [
     "langgraph>=1.0,<2",

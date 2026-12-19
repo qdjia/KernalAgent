@@ -132,7 +132,14 @@ def show_source_form(workbench):
     budget_text = budget_cols[1].text_input("配对预算", placeholder="留空则按候选上限分配")
     generation = st.radio("本地生成策略", ["graph", "rules", "local"], horizontal=True,
                           format_func={"graph":"规则与图引导生成", "rules":"仅已有规则", "local":"仅图引导生成"}.get)
-    search = st.radio("搜索协议", ["static", "staged", "feedback"], horizontal=True,
+    backend = st.radio("候选执行后端", ["eager", "auto", "inductor"], horizontal=True,
+                       help="auto 同时考虑源码改写与完整图编译。inductor 只测试编译方案。原始参照始终为 Eager。")
+    compile_budget, calls = 1, None
+    if backend != "eager":
+        left, right = st.columns(2)
+        compile_budget = left.number_input("最多编译方案", 0, 16, 1)
+        calls = right.number_input("每种输入预计调用次数", min_value=1, value=None, placeholder="留空仅给条件式建议")
+    search = st.radio("搜索协议", ["static", "staged", "feedback"] if backend == "eager" else ["feedback", "staged"], horizontal=True,
                       format_func={"static":"原协议", "staged":"先封存再筛选", "feedback":"可见反馈迭代"}.get)
     trace = search == "feedback" and st.checkbox("收益不明确且可继续搜索时，额外追踪一次可见执行")
     model_proposal = st.checkbox("授权模型根据可见图证据生成补丁", help="向配置的模型发送源码和可见场景的布局及热点")
@@ -166,6 +173,7 @@ def show_source_form(workbench):
     if st.button("开始源码优化", type="primary", disabled=not (ready and trusted)):
         try:
             job = workbench.submit_source(st.query_params["draft"], filename, syntax, inputs_text, entry, goal, mode,
+                                          backend=backend, compile_budget=compile_budget, expected_calls=calls,
                                           max_candidates=attempts, pair_budget=limits["pair_budget"], model_proposal=model_proposal,
                                           constraints=constraints, assist=assist, generation=generation, search=search, execution_feedback=trace,
                                           holdouts=[item.strip() for item in holdouts.split(",") if item.strip()])
@@ -503,8 +511,16 @@ def show_source_results(source, run_id):
             st.caption("历史归档未采集或尚未执行正式测量")
         st.caption("Profiler 按追踪调用累计设备活动，正式延迟为无追踪 CUDA Events 单次调用。")
     banner = st.success if summary["recommended"] else st.warning
-    banner("推荐补丁" if summary["recommended"] else "保留原实现")
+    banner("推荐 Inductor 执行" if summary.get("deployment") else "推荐补丁" if summary["recommended"] else "保留原实现")
     st.caption(summary["reason"])
+    if data := summary.get("compiler"):
+        st.subheader("执行后端与准备成本")
+        st.write(f"请求 {data['policy']['request']} · 编译方案 {data['plans']}/{data['policy']['limit']} · "
+                 f"确认执行 {data['confirmed']}/{data['prepares']} 次准备 · 准备与检查 {data['prepare_ms']:.1f} ms")
+        st.caption(summary["selection"]["reason"])
+        st.json(data, expanded=False)
+        if summary.get("deployment"):
+            st.download_button("下载执行说明", (source / "deployment.json").read_bytes(), "deployment.json", "application/json")
     if "final_validation" in summary:
         st.subheader("输入与独立验证")
         if record := summary.get("intake"):
@@ -604,7 +620,8 @@ def show_source_results(source, run_id):
             st.code(redact(patch.read_text(encoding="utf-8")), language="diff")
         if summary["recommended"]:
             st.download_button("下载推荐实现", (source / "candidate.py").read_bytes(), file_name="candidate.py", on_click="ignore")
-            st.download_button("下载推荐补丁", patch.read_bytes(), file_name="patch.diff", on_click="ignore")
+            if patch.stat().st_size:
+                st.download_button("下载推荐补丁", patch.read_bytes(), file_name="patch.diff", on_click="ignore")
     st.download_button("下载实验报告", redact((source / "report.md").read_text(encoding="utf-8")),
                        file_name="report.md", on_click="ignore")
     if st.button("准备源码证据包", type="primary"):
@@ -638,9 +655,11 @@ def show_candidate_comparison(source, summary):
     stops = {"measurement_unstable": "运行状态漂移，停止测量", "measurement_insufficient_data": "测量样本不足", "candidate_limit": "达到候选上限", "pair_budget": "剩余预算不足以完成另一候选", "all_candidates_attempted": "候选已全部尝试",
              "keep_original": "模型建议保留原实现", "all_proposals_rejected": "提案预算已用完，未通过静态检查",
              "no_eligible_candidate": "没有合法候选"}
+    outcomes.update(not_amortized="调用次数不足以摊销准备成本", measurement_path_changed="执行路径发生变化")
+    stops["measurement_path_changed"] = "稳态期间发生重编译或分派变化"
     st.subheader("候选对照")
     stop = stops[summary["stop"]]
-    st.caption(f"{stop} · 剩余 {summary['remaining_budget']} 对 · 按各场景加速比的最小值排名")
+    st.caption(f"{stop} · 剩余 {summary['remaining_budget']} 对 · 取最差场景排名，指定调用次数时计入编译准备")
     attempts = {row["candidate_id"]: row for row in summary["attempts"]}
     cases = {case["name"]: ", ".join(f"标量 {arg['scalar']}" if "scalar" in arg else f"{arg['shape']} {arg['dtype']}"
                                         for arg in case["args"]) for case in summary["inputs"]["scenarios"]}
@@ -666,7 +685,7 @@ def show_candidate_comparison(source, summary):
         if freeze and trial and trial["outcome"] == "passed" and "selection" not in trial["correctness"]:
             verdict = "仅 Visible 通过，未筛选"
         if item["id"] == summary["selected"]:
-            verdict = "推荐补丁"
+            verdict = "推荐编译执行" if summary.get("deployment") else "推荐补丁"
         elif item["id"] == summary.get("final_validation",{}).get("candidate_id"):
             verdict = "独立验证失败"
         elif item["id"] == summary["review"]["withheld"]:
@@ -678,7 +697,11 @@ def show_candidate_comparison(source, summary):
             result = trial["measurements"].get(label, {}) if trial else {}
             record = trial["correctness"].get(label, {}) if trial else {}
             check = record.get("passed")
+            execution = record.get("execution", {})
             rows.append({"候选": item["id"], "来源": item.get("origin", item["strategy"]), "策略": item["strategy"],
+                         "执行": execution.get("actual") or ("未确认" if execution else "Eager" if record else "—"),
+                         "首次调用 ms": execution.get("first_ms"),
+                         "平衡次数": trial.get("economics", {}).get(label, {}).get("break_even_calls") if trial else None,
                          "测量质量": result.get("quality", {}).get("status", "—"), "源码行": f"{item['lines'][0]}–{item['lines'][1]}", "场景": label, "输入": cases[label],
                          "热点 µs": round(hotspot, 3) if hotspot is not None else None,
                          "正确性": "通过" if check else "失败" if check is False else "—",
@@ -720,7 +743,11 @@ def show_candidate_comparison(source, summary):
             st.caption("正式推荐" if trial["candidate_id"] == summary["selected"] else "实验候选 · 未获推荐")
             for path in (source / "original.py", source / trial["folder"] / "candidate.py"):
                 st.code(redact(path.read_text(encoding="utf-8")), language="python")
-            st.code(redact((source / trial["folder"] / "patch.diff").read_text(encoding="utf-8")), language="diff")
+            diff = (source / trial["folder"] / "patch.diff").read_text(encoding="utf-8")
+            if diff:
+                st.code(redact(diff), language="diff")
+            else:
+                st.caption("源码保持不变，仅比较执行后端。")
     with st.expander("候选筛选、成本与审查"):
         st.json({"筛选": summary["selection"], "成本": summary["costs"], "审查": summary["review"]}, expanded=False)
 

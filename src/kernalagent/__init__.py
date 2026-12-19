@@ -132,6 +132,12 @@ def main() -> int:
     optimize = commands.add_parser("optimize", help="profile and optimize a trusted PyTorch source file")
     source_commands = optimize.add_subparsers(dest="optimize_command", required=True)
     source_start = source_commands.add_parser("start")
+    source_commands.add_parser("probe", help="run one isolated CUDA Inductor capability check")
+    rebuild = source_commands.add_parser("rebuild", help="execute and check a TRUSTED compiled recommendation")
+    rebuild.add_argument("archive", type=Path)
+    source_start.add_argument("--backend", choices=("eager", "auto", "inductor"), default="eager")
+    source_start.add_argument("--expected-calls", type=int, help="invocations per input specialization")
+    source_start.add_argument("--compile-budget", type=int, default=1, help="maximum compiled plans")
     source_start.add_argument("source", type=Path)
     source_start.add_argument("--entry")
     source_start.add_argument("--constraints", type=json.loads, help="JSON mapping of parameter names to shape, dtype or scalar")
@@ -335,6 +341,15 @@ def main() -> int:
                         print("\n".join(graph_lines(scenes)))
                         return 0
                     payload = {"run_id": proof["run_id"], "scenarios": scenes}
+                elif args.optimize_command in ("probe", "rebuild"):
+                    from . import source_backend
+                    from .pair import execution_lock
+
+                    with execution_lock(Path.home() / ".kernalagent/gpu-benchmark.lock"):
+                        if args.optimize_command == "probe":
+                            payload = source_backend.diagnostics()
+                        else:
+                            payload = source_backend.rebuild(args.archive)
                 elif args.optimize_command == "verify":
                     from .source_task import open_source_evidence, verify_source_evidence
 
@@ -393,6 +408,7 @@ def main() -> int:
                         service.submit_source(run_id, args.source.name, args.source.read_bytes().decode("utf-8-sig"),
                                               args.inputs.read_bytes().decode("utf-8-sig") if args.inputs else None, args.entry, args.goal, args.mode,
                                               constraints=args.constraints, probes=args.probes, assist=args.assist_inputs, seed=args.seed,
+                                              backend=args.backend, expected_calls=args.expected_calls, compile_budget=args.compile_budget,
                                               generation=args.generation, search=args.search, max_candidates=args.max_candidates, pair_budget=args.pair_budget, model_proposal=args.model_proposal,
                                               holdouts=args.holdout, proposal_from=args.proposal_from, proposal_strategy=args.proposal_strategy,
                                               execution_feedback=args.execution_feedback)

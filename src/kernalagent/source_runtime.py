@@ -199,7 +199,14 @@ def input_failure(exc):
     return "execution"
 
 
-def checked_call(function, inputs):
+def snapshot_output(output, inputs):
+    import torch
+
+    pointers = {v.untyped_storage()._cdata: i for i, v in enumerate(inputs) if isinstance(v, torch.Tensor)}
+    return _tensor_output(output, pointers, {})
+
+
+def checked_call(function, inputs, *, retain=False):
     import torch
 
     tensors = [(index, arg) for index, arg in enumerate(inputs) if isinstance(arg, torch.Tensor)]
@@ -215,8 +222,8 @@ def checked_call(function, inputs):
     if not torch.equal(cpu_rng, torch.get_rng_state()) or any(not torch.equal(state, torch.cuda.get_rng_state(device))
                                                             for device, state in gpu_rng.items()):
         raise OutputMismatch("rng", "entry consumed random state")
-    pointers = {tensor.untyped_storage()._cdata: index for index, tensor in tensors}
-    return _tensor_output(output, pointers, {})
+    snapshot = snapshot_output(output, inputs)
+    return (snapshot, output) if retain else snapshot
 
 
 def check_reference(actual, reference, settings):

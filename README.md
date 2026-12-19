@@ -20,10 +20,10 @@ uv run --locked --extra ui kernalagent workbench
 
 ## 只提供源码开始优化
 
-实际测量需要 NVIDIA GPU 和兼容 CUDA 12.8 的驱动。以下命令安装全部可选依赖，随后沿用该环境。仅运行可信代码，独立进程拥有当前用户权限。
+实际测量需要 NVIDIA GPU 和兼容 CUDA 12.8 的驱动。以下命令安装 Eager 实验与界面依赖。仅运行可信代码，独立进程拥有当前用户权限。
 
 ```powershell
-uv sync --locked --python 3.12 --all-extras
+uv sync --locked --python 3.12 --extra cuda --extra graph --extra llm --extra ui
 uv run --no-sync kernalagent optimize start examples/source/fused_softmax.py
 ```
 
@@ -117,6 +117,44 @@ uv run --no-sync python tests/evaluate_generation.py results/generation --replay
 整数与布尔张量必须精确相等，有限浮点与复数张量按输入规格的容差比较。输出须保持容器类型、字典键及插入顺序、形状、设备、类型、步幅、存储偏移和别名关系。候选不得修改输入或消耗随机状态。
 
 恢复时从冻结源码、输入、Profile 与计划重新推导候选目录，核对后才继续选择和执行。契约 3 开始执行上述精确比较和字典顺序检查。恢复契约 2 的搜索时会复查要复用的成功校验。离线 verify 只核对归档内部的一致性，不会重新执行张量计算，旧归档的通过记录无法证明符合新数值契约。
+
+### 可选的 Inductor 执行方案
+
+默认 `--backend eager` 不探测编译器。Windows x64、Python 3.12 和 PyTorch 2.11.0+cu128 可选装第三方 [triton-windows 3.6.0.post26](https://pypi.org/project/triton-windows/3.6.0.post26/)。下面在新 PowerShell 会话中把编译依赖和缓存放在独立短路径，沿用已安装的 Eager 环境。也可以在新的 uv 环境同步上述依赖时加 `--extra compiler`。本机 MinGW 长路径编译失败时可显式选择包内 TinyCC。
+
+```powershell
+$dir = Join-Path $env:TEMP 'ka-compiler'
+uv pip install --target "$dir/lib" --index-url https://pypi.org/simple --only-binary :all: triton-windows==3.6.0.post26
+$env:PYTHONPATH = "$dir/lib"
+$env:CC = "$dir/lib/triton/runtime/tcc/tcc.exe"
+$env:TORCHINDUCTOR_CACHE_DIR = "$dir/ic"
+$env:TRITON_CACHE_DIR = "$dir/tc"
+$env:TORCHINDUCTOR_COMPILE_THREADS = '1'
+uv run --no-sync kernalagent optimize probe
+$job = uv run --no-sync kernalagent optimize start examples/source/competing_softmax.py --backend auto --expected-calls 100000 --compile-budget 1 --max-candidates 2 | ConvertFrom-Json
+$id = $job.job.run_id
+uv run --no-sync kernalagent optimize status $id
+# 等待 finished。可在工作台按同一 ID 查看，或在中断后运行 optimize resume $id
+uv run --no-sync kernalagent optimize status $id --export "$id.zip"
+uv run --no-sync kernalagent optimize verify "$id.zip"
+# 仅当 ZIP 含 deployment.json 且信任其中的源码时执行
+uv run --no-sync kernalagent optimize rebuild "$id.zip"
+```
+
+`auto` 根据可见活动选择完整入口编译与已有源码候选。单次调用或未观察到多 kernel 链时跳过编译候选。`inductor` 只考虑编译方案。两者都用原始 Eager 作参照，默认进入 feedback，也可选 staged。需要自动输入或独立的 visible、selection、final 合成输入。模型授权不变，模型提案只在 auto 中作为 Eager 候选参与。编译预算限制逻辑方案数，默认 1，设 0 禁止探测及编译。每个方案仍占候选名额。能力探测至多一次，各形状验证和恢复重建单列成本，无硬超时。
+
+契约 6 封存环境、编译设置、探测和候选身份。使用 [torch.compile](https://docs.pytorch.org/docs/2.11/generated/torch.compile.html) 的 Inductor 默认模式、完整图和静态形状。每阶段准备一次，检查原输入、不同值的同布局输入及前次输出，核对编译回调、实际分派和独立追踪的 CUDA 活动。正式计时仍用无追踪整段入口的 A/A 与交替 A/B，含调用分派与输出整理。分派改变、漂移、数值不符或独立验证失败均不推荐。
+
+按每个输入特化分别估算。额外准备成本取包装与同步首次调用墙钟之和，假设 Eager 已热，保守地把首次调用全部计入一次性成本。该值受磁盘缓存影响，不等同纯编译时间或空缓存冷启动。仅在可靠加速时计算 `ceil(额外准备毫秒 / 每次节省毫秒)`。指定次数时比较各场景预计总成本，未指定时只给条件式建议。预热、追踪、搜索及断点重建开销单列，不重复摊销。输入布局、形状或软件环境改变需要复测。
+
+后端推荐以 `deployment.json`、`candidate.py` 和 `input-spec.json` 为准。源码未变时 diff 为空。按记录的 config 在 `torch.no_grad()` 下对入口创建一次编译对象。离线 verify 只复算证据一致性。rebuild 会执行源码并重新验证分派及输出，不能复现原机器的计时条件。
+
+固定消融使用上方生成评测的 12 份 graph 归档，预先锁定首份候选，空缺时仅比较原始 Eager 和编译版。真实 RMSNorm 用已有采集输入。每轮独立进程分组，轮换任务和对照顺序。A/B 为原始及改写 Eager，C/D 为相应编译版。原始配对与首次成本在各场景 result.json 中。加 `--replay` 可离线复算。
+
+```powershell
+0..2 | ForEach-Object { uv run --no-sync python tests/evaluate_backend.py results/generation results/arms $_ }
+0..2 | ForEach-Object { uv run --no-sync python tests/evaluate_backend.py results/generation results/arms $_ --replay }
+```
 
 ### 可见反馈搜索
 

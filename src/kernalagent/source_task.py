@@ -155,17 +155,28 @@ def pair_schedule(name, rounds, *, aa_roles=("baseline", "candidate"), compare=T
 
 
 def measure_pairs(directory, name, functions, inputs, settings, context, progress, *, measure=measure_entry, binding=None,
-                  compare=True, quality=False):
+                  compare=True, quality=False, compiled=None):
     rounds, reused = [], 0
     roles = ("baseline", "candidate") if compare else tuple(functions)
     for filename, phase, order in pair_schedule(name, settings["rounds"], aa_roles=roles, compare=compare):
         pair_id = f"{binding['candidate_id']}/{filename}" if binding is not None else filename
 
         def benchmark():
+            obj = compiled() if compiled is not None and "candidate" in order else None
             started = perf_counter()
-            samples = [measure(functions[role], inputs, settings) for role in order]
+            execution = {}
+            if obj is not None:
+                before = obj.calls
+                costs = {"warmup_ms": 0.0}
+                samples = [measure(functions[role] if role == "baseline" else obj.fn, inputs, settings, costs=costs)
+                           for role in order]
+                execution = dict(dispatches=obj.calls-before, graphs=obj.graphs, **costs)
+            else:
+                samples = [measure(functions[role], inputs, settings) for role in order]
             result = {"id": pair_id, "phase": phase, "order": order, "samples_ms": samples,
                       "medians_ms": [median(row) for row in samples]}
+            if execution:
+                result["execution"] = execution
             if binding is not None:
                 result.update(binding=binding, gpu_wall_ms=(perf_counter() - started) * 1000)
             return result
@@ -207,6 +218,8 @@ def review_results(settings, journal, correctness, timings, candidate):
 
 def report_heading(summary):
     recommendation = "推荐补丁" if summary["recommended"] else "保留原实现"
+    if "deployment" in summary:
+        recommendation = "推荐按执行说明使用 Inductor"
     return ["# 源码优化实验", "", f"入口 `{summary['entry']}`。{recommendation}。{summary['reason']}", "",
             "最终计时使用整段入口函数的无追踪 CUDA Events，A/B 每轮执行顺序交替。", ""]
 
@@ -281,16 +294,37 @@ def source_profiles(baseline, path, source, cases, references, settings, graph_v
     return profiles
 
 
-def check_candidate(baseline, candidate, inputs, settings):
+def check_candidate(baseline, candidate, inputs, settings, *, first=None):
     expected = checked_call(baseline, inputs)
     compare_outputs(expected, checked_call(baseline, inputs), 0, 0)
     try:
-        actual = checked_call(candidate, inputs)
+        actual = checked_call(first or candidate, inputs)
         compare_outputs(actual, checked_call(candidate, inputs), 0, 0)
-        return compare_result(expected, actual, settings)
+        result = compare_result(expected, actual, settings)
+        if first:
+            import torch
+            from .source_runtime import snapshot_output
+
+            different = []
+            for arg in inputs:
+                if isinstance(arg, torch.Tensor) and arg.numel() > 1 and all(arg.stride()):
+                    other = torch.empty_strided(arg.shape, arg.stride(), dtype=arg.dtype, device=arg.device)
+                    different.append(other.copy_(arg.flip(tuple(range(arg.ndim)))))
+                else:
+                    different.append(arg)
+            if not any(isinstance(x, torch.Tensor) and not torch.equal(x, y) for x, y in zip(inputs, different)):
+                raise OutputMismatch("cross_call", "no distinct layout-preserving alternate input")
+            snapshot, held = checked_call(candidate, inputs, retain=True)
+            compare_outputs(actual, snapshot, 0, 0)
+            cross = compare_result(checked_call(baseline, different), checked_call(candidate, different), settings)
+            compare_outputs(snapshot, snapshot_output(held, inputs), 0, 0)
+            result["cross_call_error"] = cross["max_abs_error"]
+        return result
     except OutputMismatch as error:
         return {"passed": False, "kind": error.kind, "reason": f"ValueError: {error}"[:400]}
     except (AssertionError, RuntimeError, TypeError, ValueError, AttributeError, NameError, IndexError, ZeroDivisionError) as error:
+        if first:
+            raise
         return {"passed": False, "kind": "execution", "reason": f"{type(error).__name__}: {error}"[:400]}
 
 
@@ -435,6 +469,13 @@ def verify_pair_record(pair, pair_id, phase, order, binding, samples):
     if ((pair["id"], pair["phase"], pair["order"], pair["binding"]) != (pair_id, phase, order, binding)
             or not math.isfinite(pair["gpu_wall_ms"]) or pair["gpu_wall_ms"] < 0):
         raise ValueError(f"source pair binding differs: {pair_id}")
+    if "execution_id" in binding and "candidate" in order:
+        info = pair["execution"]
+        if (type(info["warmup_ms"]) not in (float, int) or not math.isfinite(info["warmup_ms"]) or not 0 <= info["warmup_ms"] <= pair["gpu_wall_ms"]
+                or any(type(info[k]) is not int or info[k] < 0 for k in ("graphs", "dispatches"))):
+            raise ValueError("invalid measured backend counters")
+    elif "execution" in pair:
+        raise ValueError("unexpected compiler counters")
     verify_pair_samples(pair, samples, pair_id)
 
 
@@ -447,8 +488,8 @@ def verify_bound_pair(bundle, name, pair, scheduled, binding, samples):
     verify_pair_record(pair, pair_id, phase, order, binding, samples)
 
 
-def verify_measurements(bundle, result, binding, settings, files, *, folder="", quality=False):
-    label = binding["scenario"]
+def verify_measurements(bundle, result, binding, settings, files, *, folder="", quality=False, label=None):
+    label = label or binding["scenario"]
     schedule = pair_schedule(label, settings["rounds"])
     for pair, scheduled in zip(result["pairs"], schedule, strict=True):
         name = f"{folder}pairs/{scheduled[0]}.json"

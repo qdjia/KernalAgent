@@ -130,7 +130,8 @@ class Workbench:
 
     def submit_source(self, run_id, filename, source, inputs, entry, goal, mode=None, *, max_candidates=2, pair_budget=None,
                       model_proposal=False, holdouts=(), proposal_from=None, proposal_strategy="contextual", execution_feedback=False,
-                      constraints=None, probes=3, assist=False, seed=71, generation="graph", search="static"):
+                      constraints=None, probes=3, assist=False, seed=71, generation="graph", search="static",
+                      backend="eager", expected_calls=None, compile_budget=1):
         import json
 
         from .source_graph import VERSION
@@ -181,6 +182,13 @@ class Workbench:
         proposal = None
         if search not in ("static", "staged", "feedback"):
             raise ValueError("unknown search policy")
+        if backend != "eager":
+            if proposal_from or backend == "inductor" and model_proposal:
+                raise ValueError("use auto for live proposals and eager for frozen proposal replay")
+            if search == "static":
+                search = "feedback"
+        elif expected_calls is not None or compile_budget != 1:
+            raise ValueError("execution budgets require --backend auto or inductor")
         if search != "static" and (proposal_from or not intake and "final" not in parsed):
             raise ValueError("staged search requires automatic inputs or visible, selection and final, without replay")
         if execution_feedback and not (search == "feedback" or search == "static" and model_proposal):
@@ -222,6 +230,10 @@ class Workbench:
         job = {"run_id": run_id, "kind": "source", "filename": filename, "entry": entry, "goal": goal.strip(),
                "mode": mode, "graph_version": VERSION, "search_version": 2, "quality_version": 1, "budget": limits["pair_budget"], "max_candidates": max_candidates,
                "pairs_per_candidate": limits["pairs_per_candidate"], "source_sha256": source_hash, "inputs_sha256": inputs_hash}
+        if backend != "eager":
+            from .source_backend import policy
+
+            job["compiler"] = policy(backend, expected_calls, compile_budget)
         if search != "static":
             job.update(search=search, trace_feedback=execution_feedback)
         if not proposal_from:
@@ -300,6 +312,8 @@ class Workbench:
         committed = sum(1 for _ in directory.glob(pattern))
         if (directory / "summary.json").is_file():
             summary = load_object(directory / "summary.json")
+            if "compiler" in summary:
+                progress.update(compiler=summary["compiler"], deployment=summary.get("deployment"))
             if "freeze" in summary:
                 from .source_graph_report import timeline
 
@@ -381,12 +395,12 @@ def export_source_zip(source):
     from .source_task import verify_source_evidence
 
     names = {"original.py", "candidate.py", "patch.diff", "input-spec.json", "inputs.json", "summary.json", "report.md",
-             "profile.json", "selection.json", "review.json", "plan.json", "final-review.json", "freeze.json", "execution.json", "seed.zip", "intake.json"}
+             "profile.json", "selection.json", "review.json", "plan.json", "final-review.json", "freeze.json", "probe.json", "deployment.json", "execution.json", "seed.zip", "intake.json"}
     files = [path for path in source.iterdir() if path.name in names or path.match("check-*.json")]
     files.extend((source / "pairs").glob("*.json"))
     for trial in (source / "trials").glob("[0-9][0-9]"):
         files.extend(path for path in trial.iterdir() if path.name in {"candidate.py", "patch.diff", "choice.json", "attempt.json", "feedback.json", "trace.json", "screen.json"}
-                     or path.match("check-*.json"))
+                     or path.match("check-*.json") or path.match("restart-*.json"))
         files.extend((trial / "pairs").glob("*.json"))
     with TemporaryDirectory(prefix="ka-") as temporary:
         bundle = Path(temporary)

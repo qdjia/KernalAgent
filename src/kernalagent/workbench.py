@@ -314,6 +314,10 @@ class Workbench:
             summary = load_object(directory / "summary.json")
             if "compiler" in summary:
                 progress.update(compiler=summary["compiler"], deployment=summary.get("deployment"))
+                if summary["contract"] >= 7:
+                    from .source_backend import cost_notes
+
+                    progress["deployment_notes"] = list(cost_notes(summary))
             if "freeze" in summary:
                 from .source_graph_report import timeline
 
@@ -395,7 +399,7 @@ def export_source_zip(source):
     from .source_task import verify_source_evidence
 
     names = {"original.py", "candidate.py", "patch.diff", "input-spec.json", "inputs.json", "summary.json", "report.md",
-             "profile.json", "selection.json", "review.json", "plan.json", "final-review.json", "freeze.json", "probe.json", "deployment.json", "execution.json", "seed.zip", "intake.json"}
+             "profile.json", "selection.json", "review.json", "plan.json", "final-review.json", "freeze.json", "probe.json", "process.json", "deployment.json", "execution.json", "seed.zip", "intake.json"}
     files = [path for path in source.iterdir() if path.name in names or path.match("check-*.json")]
     files.extend((source / "pairs").glob("*.json"))
     for trial in (source / "trials").glob("[0-9][0-9]"):

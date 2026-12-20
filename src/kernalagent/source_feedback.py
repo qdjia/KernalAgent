@@ -120,7 +120,8 @@ def public_history(history):
         if row.get("backend") == "inductor":
             check = row["check"]
             info = {k: v for k, v in check["execution"].items() if k != "identity"}
-            row = dict(row, check=dict(check, execution=info))
+            public = {k: check[k] for k in ("passed", "kind", "max_abs_error", "rtol", "atol") if k in check}
+            row = dict(row, check=dict(public, execution=info))
             row.pop("id")
             row["id"] = fingerprint(row)
         rows.append(row)

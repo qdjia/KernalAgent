@@ -1,6 +1,8 @@
 """Execution policy counterfactuals. Fixed clocks below are not performance evidence."""
 
 import json
+from importlib.util import find_spec
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -19,15 +21,99 @@ from test_source_intake import frozen_profiler
 
 
 class BackendTests(unittest.TestCase):
+    @unittest.skipUnless(torch.cuda.is_available() and find_spec("triton"), "CUDA compiler required")
+    def test_deployment_child_mismatch(self):
+        settings = dict(rtol=.001, atol=.0001, scenarios=[
+            dict(name="visible", seed=7, args=[dict(dtype="float32", shape=[256])])])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            (path / "original.py").write_text("def op(x): return x + 1")
+            (path / "candidate.py").write_text("def op(x): return x + 2")
+            record = engine.launch(path, "op", settings)
+            self.assertEqual(record.get("failure"), "semantic", record)
+            self.assertEqual((record["kind"], record["scenario"]), ("numeric", "visible"))
+
+    def test_alternate_holdout_collision(self):
+        from kernalagent.source_intake import commitments
+        from kernalagent.source_runtime import alternatives, inputs_for, validation_case, witness_plan
+
+        for seeds, dtype, size in [((7, 11, 334457), "float32", 128), ((2, 3, 4), "bool", 3), ((8, 15, 42), "float32", 256)]:
+            with self.subTest(dtype=dtype):
+                cases = [dict(name=name, seed=seed, args=[dict(dtype=dtype, shape=[size])])
+                         for name, seed in zip(("visible", "selection", "final"), seeds)]
+                settings = dict(scenarios=cases[:2], final=cases[-1])
+                digests = commitments(settings)
+                plan = witness_plan(settings, digests)
+                self.assertEqual(plan, witness_plan(settings, digests))
+                self.assertEqual(plan, witness_plan(settings, digests, sealed=plan))
+                samples = [inputs_for(case, "cpu")[0] for case in cases]
+                reserved = [sample[0] for sample in samples]
+                for case, sample in zip(cases, samples):
+                    planned = validation_case(dict(alternates=plan), case)
+                    _, changed = next(alternatives(sample, planned))
+                    self.assertFalse(any(torch.equal(changed[0], x) for x in reserved))
+                    reserved.append(changed[0])
+                plan["visible"][0]["digest"] = digests["final"][0]
+                with self.assertRaises(ValueError):
+                    witness_plan(settings, digests, sealed=plan)
+
+    def test_small_domain_and_wide_signature(self):
+        from kernalagent.source_runtime import alternatives, inputs_for, validation_case, witness_plan
+        from kernalagent.source_intake import commitments
+
+        cases = [dict(name=name, seed=seed, args=[dict(scalar=2), dict(dtype="int64", high=1, shape=[2]),
+                 dict(dtype="bool", shape=[2], layout="strided")])
+                 for name, seed in zip(("visible", "selection", "final"), (2, 3, 4))]
+        settings = dict(scenarios=cases[:2], final=cases[-1])
+        plan = dict(alternates=witness_plan(settings, commitments(settings)))
+        for case in cases:
+            inputs = inputs_for(case, "cpu")[0]
+            planned = validation_case(plan, case)
+            op = lambda s, i, m: m.clone()
+            check = source_task.check_candidate(op, op, inputs, dict(case=planned, rtol=0, atol=0), first=op)
+            if check["passed"]:
+                index, changed = next(alternatives(inputs, planned))
+                self.assertEqual((index, changed[index].stride()), (2, (2,)))
+                self.assertIs(changed[1], inputs[1])
+            else:
+                self.assertEqual(check["kind"], "insufficient")
+        self.assertEqual(sum(map(len, plan["alternates"].values())), 1)
+        args = tuple(torch.randn(3) for _ in range(9))
+        wrong = lambda *xs: sum(xs[:8]) + args[8]
+        check = source_task.check_candidate(lambda *xs: sum(xs), wrong, args,
+                                            dict(case=dict(args=[{}]*9), atol=0, rtol=0), first=wrong)
+        self.assertEqual(check["kind"], "insufficient")
+        self.assertIn("8/9", check["reason"])
+
+    def test_child_transport(self):
+        from kernalagent.source_deployment import isolated
+
+        for output in (None, b"invalid", b"{}", b"[]"):
+            def run(cmd, **kwargs):
+                if output is not None:
+                    Path(cmd[-1]).write_bytes(output)
+                return subprocess.CompletedProcess(cmd, 0)
+            with patch.object(subprocess, "run", run):
+                self.assertEqual(isolated("measure", {}), dict(failure="invalid_response"))
+        with patch.object(subprocess, "run", side_effect=subprocess.TimeoutExpired("worker", 180)):
+            self.assertEqual(isolated("measure", {}), dict(failure="timeout"))
+        with patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 7)):
+            self.assertEqual(isolated("measure", {}), dict(failure="child_error", exit_code=7))
+
     def test_availability(self):
         env = dict(cuda=True, compile_api=True, backends=["inductor"], triton={"triton": "3.6"})
         for key, reason in (("cuda", "no_cuda"), ("compile_api", "no_compile_api"),
                             ("triton", "triton_missing"), ("backends", "backend_missing")):
             with self.subTest(key=key):
                 self.assertEqual(engine.probe(dict(env, **{key: []}))["kind"], reason)
+        dll = OSError()
+        dll.winerror = 623
+        for error, kind in [(dll, "dll_load"), (ImportError(), "toolchain"), (RuntimeError(), "cuda_runtime")]:
+            with self.subTest(kind=kind), patch.object(engine, "environment", side_effect=error):
+                self.assertEqual(engine.diagnostics()["check"]["kind"], kind)
 
     def test_cost_and_quality(self):
-        def decide(n, latency=.06, cost=2000, quality="stable", passed=True, graphs=1):
+        def decide(n, latency=.06, cost=2000.06, quality="stable", passed=True, graphs=1):
             record = dict(passed=passed, execution=dict(wrapper_ms=0, first_ms=cost))
             pair = dict(order=["candidate", "baseline"], execution=dict(graphs=graphs, dispatches=10),
                         binding=dict(calls_per_arm=10))
@@ -37,7 +123,13 @@ class BackendTests(unittest.TestCase):
                                    dict(compiler=engine.policy("auto", n, 1)), score)
 
         self.assertEqual(decide(None)["economics"]["visible"]["break_even_calls"], 50000)
-        self.assertEqual(decide(100000)["outcome"], "passed")
+        self.assertEqual(decide(None)["economics"]["visible"]["profitable_calls"], 50001)
+        for n in (1, 10, 100, 50000, 50001, 1000000):
+            result = decide(n)
+            self.assertEqual(result["outcome"], "passed" if n > 50000 else "not_amortized")
+            self.assertAlmostEqual(result["economics"]["visible"]["candidate_total_ms"], 2000.06+(n-1)*.06)
+        self.assertEqual(decide(100, cost=None)["outcome"], "insufficient")
+        self.assertIsNone(engine.estimate(1, 1, 1, eager_first=1, compiled_first=1, wrapper=0)["profitable_calls"])
         for change, expected in [({"n":100}, "not_amortized"), ({"cost":5000}, "not_amortized"),
                                  ({"latency":.12}, "regression"), ({"latency":.099}, "within_noise"),
                                  ({"graphs":2}, "measurement_path_changed"), ({"passed":False}, "correctness_failed"),
@@ -61,6 +153,71 @@ class BackendTests(unittest.TestCase):
         plan["probe"] = dict(passed=False, kind="triton_missing")
         expanded["eligible"] = remaining
         self.assertEqual(engine.expand(expanded, plan, profile)["eligible"], remaining)
+
+    def test_study_run_binding(self):
+        from evaluate_backend import SLOTS, assignment, runs
+
+        schedule = [dict(rotation=r, group=g, run_id=uuid4().hex) for r, g in SLOTS]
+        plan = dict(version=2, environment=dict(torch="test"), runtime=dict(device="test"), schedule=schedule)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for r, g in SLOTS:
+                save_result(root / str(r) / str(g) / "run.json", assignment(plan, r, g))
+            self.assertEqual(len(list(runs(root, plan))), len(SLOTS))
+            first = assignment(plan, 0, 0)
+            for change in (first, dict(run_id=first["run_id"]), dict(runtime=dict(device="other")),
+                           dict(environment={}), dict(group=2), dict(rotation=2)):
+                with self.subTest(change=change), self.assertRaises(ValueError):
+                    save_result(root / "1/0/run.json", assignment(plan, 1, 0) | change)
+                    list(runs(root, plan))
+
+    def test_stale_reduction(self):
+        x = torch.arange(1, 10, dtype=torch.float32)
+        saved = x.clone()
+
+        def wrong(value):
+            return saved.amax()
+
+        check = source_task.check_candidate(torch.amax, wrong, (x,), dict(rtol=0, atol=0), first=wrong)
+        self.assertFalse(check["passed"])
+        self.assertEqual(check["kind"], "numeric")
+
+    def test_alternates(self):
+        from kernalagent.source_runtime import alternatives
+
+        def check(op, args, candidate=None, case=None):
+            return source_task.check_candidate(op, candidate or op, args, dict(rtol=0, atol=0, case=case),
+                                               first=candidate or op)
+
+        for x in (torch.tensor([.5]), torch.ones(8), torch.ones(4, 6)[:, ::2], torch.tensor([True, False])):
+            with self.subTest(x=x):
+                self.assertTrue(check(torch.clone, (x,))["passed"])
+                self.assertEqual(next(alternatives((x,), None))[1][0].stride(), x.stride())
+        x, ix = torch.arange(5.), torch.tensor([4, 0])
+        args = (x, ix)
+        case = dict(args=[{}, dict(high=5)])
+        base = lambda a, i: a[i]
+        self.assertEqual(len(check(base, args, case=case)["witnesses"]), 2)
+        self.assertEqual(check(base, args, lambda a, i: a[ix], case)["kind"], "numeric")
+        self.assertEqual(check(torch.clone, (ix*0,), case=dict(args=[dict(high=1)]))["kind"], "insufficient")
+        self.assertEqual(check(torch.zeros_like, (x,))["kind"], "insufficient")
+
+    def test_deployment_cost(self):
+        from kernalagent.source_deployment import assessment, CACHES
+
+        spec = dict(runtime={}, environment={}, scenarios=["a", "b"], expected_calls=100)
+        row = dict(dispatches=100, inputs=["x"], first=dict(eager_ms=2,compiled_ms=50,error=0),
+                   remaining=dict(eager_ms=198,compiled_ms=99,error=0))
+        record = dict(runtime={}, environment={}, graphs=2, cache_hits=[True, False], calls=100,
+                      rows=dict.fromkeys(spec["scenarios"], row), wrapper_ms=102)
+        for state in ("empty", "populated", "unknown"):
+            record["caches"] = dict.fromkeys(CACHES, state)
+            for n in (None, 1, 100, 101):
+                spec["expected_calls"] = n
+                observed = assessment(record, spec, {"a":["x"],"b":["x"]})
+                self.assertEqual((observed["eager_ms"], observed["compiled_ms"]), (400,400))
+                self.assertEqual(observed["estimate"]["profitable_calls"], 101)
+                self.assertEqual(observed["scope"] == "same_cache_estimate", n == 101 and state != "unknown")
 
     def test_alternate_input_and_previous_result(self):
         x = torch.arange(30.).reshape(5, 6)[:, ::2]
@@ -109,7 +266,7 @@ class Simulated:
     def __init__(self, fn):
         self.operation = fn
         self.graphs = 1
-        self.calls = 5
+        self.calls = 0
 
     def fn(self, *args):
         self.calls += 1
@@ -118,26 +275,54 @@ class Simulated:
 
 def simulated(base, candidate, inputs, settings, identity):
     check = source_task.check_candidate(base, candidate, inputs, settings, first=candidate)
-    check["execution"] = dict(identity=identity, graphs=1, calls=5, kernels=1, actual="inductor",
+    check["execution"] = dict(identity=identity, graphs=1, calls=engine.validation_calls(check), kernels=1, actual="inductor",
                               wrapper_ms=1, first_ms=4, elapsed_ms=6, cache_hits=[False])
     return check, Simulated(candidate)
 
 @unittest.skipUnless(torch.cuda.is_available(), "CUDA required for the worker harness")
 class CompilerSearchTests(unittest.TestCase):
+    def test_deployment_veto(self):
+        failures = [dict(failure="child_error", exit_code=1), dict(failure="timeout"),
+                    dict(failure="invalid_response"), dict(failure="execution", kind="dispatch"),
+                    dict(failure="toolchain", kind="OSError")]
+        failures.extend(dict(failure="semantic", kind=kind, scenario="visible", stage="compiled_first")
+                        for kind in ("numeric", "shape", "dtype", "structure", "mutation"))
+        for failure in failures:
+            with self.subTest(failure=failure):
+                self.launch.reset_mock()
+                self.launch.return_value = failure
+                args = self.job(max_candidates=1)
+                source_task.run_source(*args, measure=self.timer)
+                source_task.run_source(*args, measure=Mock(side_effect=AssertionError))
+                self.launch.assert_called_once()
+                summary = load_object(args[0] / "summary.json")
+                self.assertFalse(summary["recommended"])
+                self.assertIsNone(summary["selected"])
+                self.assertEqual(summary["deployment_failure"], failure)
+                for name in ("candidate.py", "patch.diff", "deployment.json"):
+                    self.assertFalse((args[0] / name).exists())
+                self.assertTrue((args[0] / "trials/01/candidate.py").exists())
+                export_source_zip(args[0])
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.service = Workbench(tmp.name)
         self.profile = frozen_profiler()
+        self.live_profile = source_task.profile_entry
         env = dict(cuda=True, compile_api=True, backends=["inductor"], triton={"simulated":"test"})
-        for mock in (patch.object(engine, "environment", return_value=env),
+        self.launch = Mock(return_value=dict(failure="unavailable", kind="no_cuda", stage="setup"))
+        for mock in (patch.object(engine, "launch", self.launch),
+                     patch.object(engine, "environment", return_value=env),
                      patch.object(engine, "prepare", side_effect=simulated),
                      patch.object(source_task, "profile_entry", self.profile)):
             mock.start()
             self.addCleanup(mock.stop)
 
-    def job(self, seed=72, **kwargs):
+    def job(self, seed=72, *, backend="auto", expected_calls=100000, single=False, **kwargs):
         source, spec, _ = workload("gate")
+        if single:
+            source = "import torch\n\ndef compute(x):\n    return x.clone()\n"
         settings = json.loads(spec)
         settings.update(samples=5, rounds=2)
         settings["scenarios"][1]["seed"] = seed
@@ -145,35 +330,47 @@ class CompilerSearchTests(unittest.TestCase):
         uid = uuid4().hex
         with patch("kernalagent.workbench.subprocess.Popen"):
             job = self.service.submit_source(uid, "op.py", source, json.dumps(settings), "compute", "test",
-                                             backend="auto", expected_calls=100000, **kwargs)
+                                             backend=backend, expected_calls=expected_calls, **kwargs)
         folder = self.service.job_dir(uid)
         return self.service.run_dir(uid), job, folder / "source.py", folder / "inputs.json"
 
     @staticmethod
     def timer(fn, args, config, **kwargs):
         if getattr(fn, "__self__", None):
-            fn.__self__.calls += config["warmup"] + config["samples"]*config["block_size"]
+            fn.__self__.calls += engine.calls_per_arm(config)
             return [1.] * 5
         return [2.] * 5
 
     def test_resume_each_committed_boundary(self):
-        for name in ("probe", "plan", "choice", "check-visible", "visible-aa-candidate-1",
-                     "visible-ab-compare-1", "feedback", "freeze", "check-selection", "screen", "check-final"):
+        for name in ("profile", "probe", "plan", "choice", "check-visible", "visible-aa-candidate-1",
+                     "visible-ab-compare-1", "feedback", "freeze", "check-selection", "screen", "check-final",
+                     "before-process", "process", "candidate", "patch", "deployment", "summary"):
             with self.subTest(name=name):
                 args = self.job(max_candidates=1)
+                self.launch.reset_mock()
                 timer = Mock(side_effect=self.timer)
                 save = source_task.save_result
 
                 def interrupt(path, record):
-                    save(path, record)
+                    if name == "before-process" and path.stem == "process":
+                        raise InterruptedError
+                    write = save if path.suffix == ".json" else source_task.freeze_text
+                    write(path, record)
                     if path.stem == name:
                         raise InterruptedError
 
-                with patch.object(source_task, "save_result", interrupt):
-                    with self.assertRaises(InterruptedError):
+                with patch.object(engine, "probe", wraps=engine.probe) as probe:
+                    with (patch.object(source_task, "save_result", interrupt),
+                          patch("kernalagent.source_search.freeze_text", interrupt),
+                          patch("kernalagent.source_search.save_result", interrupt),
+                          self.assertRaises(InterruptedError)):
                         source_task.run_source(*args, measure=timer)
-                source_task.run_source(*args, measure=timer)
+                    if name in {"check-final", "before-process", "process"}:
+                        self.assertFalse((args[0] / "candidate.py").exists())
+                    source_task.run_source(*args, measure=timer)
+                    probe.assert_called_once()
                 result = load_object(args[0] / "summary.json")
+                self.assertEqual(self.launch.call_count, 2 if name == "before-process" else 1)
                 self.assertEqual(result["selected"], "inductor-original")
                 self.assertEqual((result["completed_pairs"], timer.call_count), (12, 24))
                 self.assertEqual(result["compiler"]["plans"], 1)
@@ -181,16 +378,25 @@ class CompilerSearchTests(unittest.TestCase):
                     "check-visible", "visible-aa-candidate-1", "visible-ab-compare-1", "check-selection"}))
                 export_source_zip(args[0])
 
-    def test_zero_budget_and_failed_final(self):
-        for options in (dict(compile_budget=0), dict(pair_budget=1)):
+    def test_probe_authorization(self):
+        for options, reason in [(dict(compile_budget=0), "budget"), (dict(pair_budget=1), "budget"),
+                                (dict(expected_calls=1), "single_invocation"), (dict(single=True), "no_visible_chain")]:
             args = self.job(**options)
-            with patch.object(engine, "probe", side_effect=AssertionError("unfunded probe")):
+            with patch.object(engine, "probe", side_effect=AssertionError("unfunded probe")), \
+                    patch.object(source_task, "profile_entry", self.live_profile):
                 source_task.run_source(*args, measure=self.timer)
             summary = load_object(args[0] / "summary.json")
             self.assertEqual(summary["compiler"]["plans"], 0)
-            self.assertEqual(summary["selection"]["compiler"]["excluded"], "budget")
+            self.assertEqual(summary["selection"]["compiler"]["excluded"], reason)
             export_source_zip(args[0])
 
+        args = self.job(expected_calls=1, backend="inductor")
+        with patch.object(engine, "probe", wraps=engine.probe) as probe:
+            source_task.run_source(*args, measure=self.timer)
+            probe.assert_called_once()
+        self.assertFalse(load_object(args[0] / "summary.json")["recommended"])
+
+    def test_failed_final(self):
         def veto(base, candidate, inputs, settings, identity):
             result, obj = simulated(base, candidate, inputs, settings, identity)
             if inputs[0].size(0) == 63:
@@ -236,6 +442,7 @@ class CompilerSearchTests(unittest.TestCase):
         source_task.run_source(*args, measure=self.timer)
         directory = args[0]
         for relative, keys, value in [
+            ("process.json", "failure", "changed"), ("trials/01/check-visible.json","execution.calls",8),
             ("deployment.json", "config.mode", "other"), ("deployment.json","candidate_id","changed"),
             ("plan.json","compiler.config.fullgraph",False), ("plan.json","compiler.config.dynamic",True),
             ("plan.json","compiler.config.backend","eager"), ("plan.json","inputs_sha256","changed"),

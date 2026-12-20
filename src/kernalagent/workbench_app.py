@@ -518,7 +518,13 @@ def show_source_results(source, run_id):
         st.write(f"请求 {data['policy']['request']} · 编译方案 {data['plans']}/{data['policy']['limit']} · "
                  f"确认执行 {data['confirmed']}/{data['prepares']} 次准备 · 准备与检查 {data['prepare_ms']:.1f} ms")
         st.caption(summary["selection"]["reason"])
-        st.json(data, expanded=False)
+        if summary["contract"] >= 7:
+            from kernalagent.source_backend import cost_notes
+
+            for note in cost_notes(summary):
+                st.write(note)
+        else:
+            st.caption("历史成本口径，仅记录已初始化后的准备成本。")
         if summary.get("deployment"):
             st.download_button("下载执行说明", (source / "deployment.json").read_bytes(), "deployment.json", "application/json")
     if "final_validation" in summary:
@@ -655,7 +661,8 @@ def show_candidate_comparison(source, summary):
     stops = {"measurement_unstable": "运行状态漂移，停止测量", "measurement_insufficient_data": "测量样本不足", "candidate_limit": "达到候选上限", "pair_budget": "剩余预算不足以完成另一候选", "all_candidates_attempted": "候选已全部尝试",
              "keep_original": "模型建议保留原实现", "all_proposals_rejected": "提案预算已用完，未通过静态检查",
              "no_eligible_candidate": "没有合法候选"}
-    outcomes.update(not_amortized="调用次数不足以摊销准备成本", measurement_path_changed="执行路径发生变化")
+    outcomes.update(not_amortized="调用次数不足以摊销准备成本", measurement_path_changed="执行路径发生变化",
+                    insufficient="验证或成本证据不足")
     stops["measurement_path_changed"] = "稳态期间发生重编译或分派变化"
     st.subheader("候选对照")
     stop = stops[summary["stop"]]
@@ -687,7 +694,7 @@ def show_candidate_comparison(source, summary):
         if item["id"] == summary["selected"]:
             verdict = "推荐编译执行" if summary.get("deployment") else "推荐补丁"
         elif item["id"] == summary.get("final_validation",{}).get("candidate_id"):
-            verdict = "独立验证失败"
+            verdict = "部署检查未通过" if summary.get("deployment_failure") else "独立验证失败"
         elif item["id"] == summary["review"]["withheld"]:
             verdict = "审查暂缓推荐"
         elif trial and trial["outcome"] == "passed" and summary["selected"]:
@@ -698,10 +705,12 @@ def show_candidate_comparison(source, summary):
             record = trial["correctness"].get(label, {}) if trial else {}
             check = record.get("passed")
             execution = record.get("execution", {})
+            costs = trial.get("economics", {}).get(label, {}) if trial else {}
             rows.append({"候选": item["id"], "来源": item.get("origin", item["strategy"]), "策略": item["strategy"],
                          "执行": execution.get("actual") or ("未确认" if execution else "Eager" if record else "—"),
                          "首次调用 ms": execution.get("first_ms"),
-                         "平衡次数": trial.get("economics", {}).get(label, {}).get("break_even_calls") if trial else None,
+                         "已初始化持平次数": costs.get("break_even_calls"), "严格获益次数": costs.get("profitable_calls"),
+                         "原因": record.get("reason"),
                          "测量质量": result.get("quality", {}).get("status", "—"), "源码行": f"{item['lines'][0]}–{item['lines'][1]}", "场景": label, "输入": cases[label],
                          "热点 µs": round(hotspot, 3) if hotspot is not None else None,
                          "正确性": "通过" if check else "失败" if check is False else "—",

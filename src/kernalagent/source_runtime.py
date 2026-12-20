@@ -132,6 +132,109 @@ def inputs_for(case, device="cuda"):
     return tuple(values), digests
 
 
+MAX_WITNESSES = 8
+VARIANTS = 8
+
+
+def tensor_case(inputs):
+    import torch
+
+    return dict(args=[{} if isinstance(x, torch.Tensor) else {"scalar": x} for x in inputs])
+
+
+def witness_indices(case):
+    return [i for i, arg in enumerate(case["args"]) if "scalar" not in arg and arg.get("high") != 1]
+
+
+def replacement(x, case, index, variant):
+    """One changed argument. Generate and hash on CPU, including for CUDA replay."""
+    import torch
+
+    spec = case["args"][index]
+    if x.dtype == torch.bool:
+        value = ~x if variant == 0 else x.clone()
+        if variant:
+            value.flatten()[variant % x.numel()].logical_not_()
+    elif "high" in spec:
+        value = (x + 1 + variant) % spec["high"]
+    elif x.is_floating_point() and "seed" in case:
+        seed = case["seed"] ^ (0x51A7E + index + variant * MAX_WITNESSES)
+        (value,), (digest,) = inputs_for(dict(args=[spec], seed=seed), "cpu")
+        return value, digest
+    elif x.is_floating_point():
+        value = torch.where(x == .5, x * .5, x * .75 + .125)
+    else:
+        return None, None
+    return value, hashlib.sha256(tensor_bytes(value)).hexdigest() if x.device.type == "cpu" else None
+
+
+def witness_plan(settings, digests, *, sealed=None):
+    """Reserve whole samples, never individual shared weights, scalars or indices."""
+    reserved = {tuple(values) for values in digests.values()}
+    plan = {}
+    for case in [*settings["scenarios"], settings["final"]]:
+        name = case["name"]
+        rows = plan[name] = []
+        if sealed is None:
+            args, actual = inputs_for(case, "cpu")
+            if actual != digests[name]:
+                raise ValueError("input changed before witness planning")
+        else:
+            indexed = {r["index"]: r for r in sealed[name]}
+        for index in witness_indices(case)[:MAX_WITNESSES]:
+            if sealed is None:
+                choices = ((v, replacement(args[index], case, index, v)[1]) for v in range(VARIANTS))
+            elif index in indexed:
+                row = indexed[index]
+                choices = [(row["variant"], row["digest"])]
+            else:
+                continue
+            for variant, digest in choices:
+                if type(variant) is not int or not 0 <= variant < VARIANTS or not re.fullmatch("[0-9a-f]{64}", digest):
+                    raise ValueError("invalid alternate input commitment")
+                sample = list(digests[name])
+                sample[index] = digest
+                if tuple(sample) not in reserved:
+                    reserved.add(tuple(sample))
+                    rows.append(dict(index=index, variant=variant, digest=digest))
+                    break
+    if sealed is not None and fingerprint(plan) != fingerprint(sealed):
+        raise ValueError("alternate validation plan differs")
+    return plan
+
+
+def validation_case(plan, case):
+    if "alternates" in plan:
+        return dict(case, witnesses=plan["alternates"][case["name"]])
+    return case
+
+
+def alternatives(inputs, case):
+    import torch
+
+    case = case or tensor_case(inputs)
+    rows = case.get("witnesses")
+    if rows is None:
+        rows = [dict(index=i, variant=0) for i in witness_indices(case)[:MAX_WITNESSES]]
+    originals = inputs
+    if "witnesses" in case and any(not inputs[r["index"]].is_floating_point() for r in rows):
+        originals, _ = inputs_for(case, "cpu")
+    for row in rows:
+        i = row["index"]
+        x = inputs[i]
+        if any(n > 1 and s == 0 for n, s in zip(x.shape, x.stride())):
+            continue
+        value, digest = replacement(originals[i], case, i, row["variant"])
+        if "digest" in row and row["digest"] != digest:
+            raise ValueError("alternate input fingerprint changed")
+        if value is None:
+            continue
+        other = torch.empty_strided(x.shape, x.stride(), device=x.device, dtype=x.dtype)
+        other.copy_(value)
+        if not torch.equal(other, x):
+            yield i, (*inputs[:i], other, *inputs[i+1:])
+
+
 def load_entry(source, filename, entry):
     namespace = {"__name__": "kernalagent_user_source", "__file__": str(filename)}
     exec(compile(source, str(filename), "exec"), namespace)

@@ -342,14 +342,17 @@ def main() -> int:
                         return 0
                     payload = {"run_id": proof["run_id"], "scenarios": scenes}
                 elif args.optimize_command in ("probe", "rebuild"):
-                    from . import source_backend
+                    from .source_deployment import isolated
                     from .pair import execution_lock
 
-                    with execution_lock(Path.home() / ".kernalagent/gpu-benchmark.lock"):
-                        if args.optimize_command == "probe":
-                            payload = source_backend.diagnostics()
-                        else:
-                            payload = source_backend.rebuild(args.archive)
+                    probe = args.optimize_command == "probe"
+                    try:
+                        with execution_lock(Path.home() / ".kernalagent/gpu-benchmark.lock"):
+                            payload = isolated(args.optimize_command, {} if probe else {"archive": str(args.archive.resolve())})
+                    except (RuntimeError, OSError) as error:
+                        payload = {"failure": "gpu_busy" if isinstance(error.__cause__, OSError) else "worker_start"}
+                    if probe and "failure" in payload:
+                        payload = {"check": {"passed": False, "kind": payload["failure"], **payload}}
                 elif args.optimize_command == "verify":
                     from .source_task import open_source_evidence, verify_source_evidence
 
@@ -431,6 +434,10 @@ def main() -> int:
                 if getattr(args, "output", None):
                     save_result(args.output, payload)
                 print(json.dumps(payload, ensure_ascii=True, indent=2, allow_nan=False))
+                if args.optimize_command == "probe" and not payload["check"]["passed"]:
+                    return 1
+                if args.optimize_command == "rebuild" and "failure" in payload:
+                    return 1
         return 0
     except (ImportError, OSError, RuntimeError, ValueError, SyntaxError, MemoryError, sqlite3.Error, subprocess.CalledProcessError) as error:
         print(f"kernalagent: {error}", file=sys.stderr)

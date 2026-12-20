@@ -302,23 +302,35 @@ def check_candidate(baseline, candidate, inputs, settings, *, first=None):
         compare_outputs(actual, checked_call(candidate, inputs), 0, 0)
         result = compare_result(expected, actual, settings)
         if first:
-            import torch
-            from .source_runtime import snapshot_output
+            from .source_runtime import alternatives, snapshot_output, tensor_case, witness_indices
 
-            different = []
-            for arg in inputs:
-                if isinstance(arg, torch.Tensor) and arg.numel() > 1 and all(arg.stride()):
-                    other = torch.empty_strided(arg.shape, arg.stride(), dtype=arg.dtype, device=arg.device)
-                    different.append(other.copy_(arg.flip(tuple(range(arg.ndim)))))
-                else:
-                    different.append(arg)
-            if not any(isinstance(x, torch.Tensor) and not torch.equal(x, y) for x, y in zip(inputs, different)):
-                raise OutputMismatch("cross_call", "no distinct layout-preserving alternate input")
             snapshot, held = checked_call(candidate, inputs, retain=True)
             compare_outputs(actual, snapshot, 0, 0)
-            cross = compare_result(checked_call(baseline, different), checked_call(candidate, different), settings)
-            compare_outputs(snapshot, snapshot_output(held, inputs), 0, 0)
-            result["cross_call_error"] = cross["max_abs_error"]
+            witnesses = []
+            case = settings.get("case") or tensor_case(inputs)
+            for index, alternate in alternatives(inputs, case):
+                try:
+                    reference = checked_call(baseline, alternate)
+                except (IndexError, ValueError, ZeroDivisionError, RuntimeError) as exc:
+                    if input_failure(exc) in ("oom", "execution"):
+                        raise
+                    return dict(passed=False, kind="insufficient", reason=f"invalid alternate for argument {index}: {exc}")
+                try:
+                    compare_outputs(expected, reference, settings["rtol"], settings["atol"])
+                except OutputMismatch:
+                    changed = True
+                else:
+                    changed = False
+                cross = compare_result(reference, checked_call(candidate, alternate), settings)
+                compare_outputs(snapshot, snapshot_output(held, inputs), 0, 0)
+                witnesses.append(dict(index=index, changed=changed, error=cross["max_abs_error"]))
+            tested = [w["index"] for w in witnesses if w["changed"]]
+            required = witness_indices(case)
+            if not tested or tested != required:
+                missing = sorted(set(required) - set(tested))
+                return dict(passed=False, kind="insufficient", witnesses=witnesses,
+                            reason=f"alternate evidence {len(tested)}/{len(required)}; uncovered arguments {missing}")
+            result.update(witnesses=witnesses, cross_call_error=max(w["error"] for w in witnesses))
         return result
     except OutputMismatch as error:
         return {"passed": False, "kind": error.kind, "reason": f"ValueError: {error}"[:400]}

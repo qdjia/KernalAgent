@@ -143,18 +143,24 @@ uv run --no-sync kernalagent optimize rebuild "$id.zip"
 
 `auto` 根据可见活动选择完整入口编译与已有源码候选。单次调用或未观察到多 kernel 链时跳过编译候选。`inductor` 只考虑编译方案。两者都用原始 Eager 作参照，默认进入 feedback，也可选 staged。需要自动输入或独立的 visible、selection、final 合成输入。模型授权不变，模型提案只在 auto 中作为 Eager 候选参与。编译预算限制逻辑方案数，默认 1，设 0 禁止探测及编译。每个方案仍占候选名额。能力探测至多一次，各形状验证和恢复重建单列成本，无硬超时。
 
-契约 6 封存环境、编译设置、探测和候选身份。使用 [torch.compile](https://docs.pytorch.org/docs/2.11/generated/torch.compile.html) 的 Inductor 默认模式、完整图和静态形状。每阶段准备一次，检查原输入、不同值的同布局输入及前次输出，核对编译回调、实际分派和独立追踪的 CUDA 活动。正式计时仍用无追踪整段入口的 A/A 与交替 A/B，含调用分派与输出整理。分派改变、漂移、数值不符或独立验证失败均不推荐。
+契约 8 在 Visible 分析后才进行必要的编译探测。使用 [torch.compile](https://docs.pytorch.org/docs/2.11/generated/torch.compile.html) 的 Inductor 默认模式、完整图和静态形状。正式计时为无追踪整段入口的 A/A 与交替 A/B，含调用分派与输出整理。分派改变、漂移、数值不符或独立验证失败均不推荐。契约 6、7 归档保留原核验口径，未完成的旧编译任务需重新提交。
 
-按每个输入特化分别估算。额外准备成本取包装与同步首次调用墙钟之和，假设 Eager 已热，保守地把首次调用全部计入一次性成本。该值受磁盘缓存影响，不等同纯编译时间或空缓存冷启动。仅在可靠加速时计算 `ceil(额外准备毫秒 / 每次节省毫秒)`。指定次数时比较各场景预计总成本，未指定时只给条件式建议。预热、追踪、搜索及断点重建开销单列，不重复摊销。输入布局、形状或软件环境改变需要复测。
+冻结时按整组参数摘要为 Visible、Selection、Final 预留独立样本。每场景逐个改变最多 8 个可变张量，每个位置最多尝试 8 种确定性取值。标量与固定单值索引不占名额。查看 `plan.json` 的 `alternates` 和各阶段检查中的 `witnesses`。覆盖不全、无法产生独立样本或无法区分输出时，记录证据不足并停止推荐。有限测试不能证明任意输入等价。
 
-后端推荐以 `deployment.json`、`candidate.py` 和 `input-spec.json` 为准。源码未变时 diff 为空。按记录的 config 在 `torch.no_grad()` 下对入口创建一次编译对象。离线 verify 只复算证据一致性。rebuild 会执行源码并重新验证分派及输出，不能复现原机器的计时条件。
+已初始化进程按每个特化估算 `N × Eager 稳态` 与 `包装 + 同步首次调用 + (N−1) × 编译稳态`。稳态取配对中位数，Eager 假设已热。持平次数取总成本首次不高于 Eager 的整数次数，严格获益要求更低。仅在可靠加速时估算，缺少 N 时只给条件式建议。预热、追踪、探测、搜索及断点重建开销单列。
+
+编译胜者通过 Final 后另启新进程，不预探测。模型导入、CUDA 初始化和输入生成在计时外，编译器首次初始化计入包装或首调。每个 Visible 和 Selection 特化分别同步测一次首调和一批 99 次后续调用，Eager 同口径，编译包装只计一次。`process.json` 记录主机墙钟、显式缓存目录初态及实际 FX 命中。按各场景等次数、后续平均耗时不变估算总成本。缓存未知或新进程收益未确认时，建议仅适用于已初始化且已摊销的环境。新进程不保证空缓存。更换输入、环境或缓存应重新测量。
+
+部署子进程直接读取试验候选。输出错误、输入修改、执行路径异常、超时、损坏或缺失的回复均否决推荐，不再改选。只有明确未能使用 CUDA 的环境限制允许保留已初始化条件式建议。失败记录留在 `process.json` 和 `trials/`。推荐成立后才发布根目录的 `deployment.json`、`candidate.py` 和 `patch.diff`。源码未变时 diff 为空。离线 verify 只复算证据一致性；rebuild 会执行可信源码并重新验证。probe 和 rebuild 的标准输出为单份 JSON，失败时退出码非零。
 
 固定消融使用上方生成评测的 12 份 graph 归档，预先锁定首份候选，空缺时仅比较原始 Eager 和编译版。真实 RMSNorm 用已有采集输入。每轮独立进程分组，轮换任务和对照顺序。A/B 为原始及改写 Eager，C/D 为相应编译版。原始配对与首次成本在各场景 result.json 中。加 `--replay` 可离线复算。
 
 ```powershell
 0..2 | ForEach-Object { uv run --no-sync python tests/evaluate_backend.py results/generation results/arms $_ }
-0..2 | ForEach-Object { uv run --no-sync python tests/evaluate_backend.py results/generation results/arms $_ --replay }
+uv run --no-sync python tests/evaluate_backend.py results/generation results/arms --replay
 ```
+
+新实验使用空输出目录。固定消融 v2 预先绑定三轮共 18 个分组的身份和环境，每侧预热 48 次，每块 32 次，21 个样本，3 轮配对。离线复算检查完整覆盖、顺序、分派及原始配对。旧消融缺少事前分组身份和逐侧分派，只能核对已有字段。摘要能发现内部矛盾，无法证明采集来源。
 
 ### 可见反馈搜索
 

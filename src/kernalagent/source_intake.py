@@ -12,7 +12,7 @@ from .model_api import model_settings
 from .pair import execution_lock, fingerprint
 from .portfolio import sha256
 from .source_inference import CAP, ROLES, analyze, check_concrete, infer
-from .source_runtime import checked_call, input_failure, inputs_for, load_entry, validate_inputs
+from .source_runtime import checked_call, input_failure, inputs_for, load_entry, validate_inputs, validation_case
 from .source_task import audit_call, cached, check_candidate, read_checkpoint, sysinfo
 
 
@@ -270,7 +270,8 @@ def final_binding(context, winner, digests):
     return fingerprint([context, winner["candidate_id"], winner["candidate_sha256"], digests])
 
 
-def final_validation(directory, context, winner, baseline, entry, settings, digests, *, recheck=False):
+def final_validation(directory, context, winner, baseline, entry, settings, plan, *, recheck=False):
+    digests = plan["input_digests"]["final"]
     if not winner:
         return {"status": "skipped_no_winner"}
 
@@ -286,7 +287,8 @@ def final_validation(directory, context, winner, baseline, entry, settings, dige
         if "economics" in winner:
             from .source_backend import prepare
 
-            check, _ = prepare(baseline, candidate, args, settings, final_binding(context, winner, digests))
+            check, _ = prepare(baseline, candidate, args, dict(settings, case=validation_case(plan, settings["final"])),
+                               final_binding(context, winner, digests))
         else:
             try:
                 check = check_candidate(baseline, candidate, args, settings)
@@ -370,7 +372,7 @@ def verify_intake(bundle, plan, summary, cases, context, winner):
     if "economics" in winner:
         from .source_backend import validate_preparation
 
-        validate_preparation(check, binding)
+        validate_preparation(check, binding, case=validation_case(plan, settings["final"]), legacy=plan["contract"] == 6)
     elif "execution" in check:
         raise ValueError("unexpected compiled final check")
     if final["status"] == "failed" and check["passed"] is False:

@@ -11,18 +11,20 @@ from time import perf_counter
 from types import ModuleType
 
 from .activity import capture_trace, read_trace
-from .source_graph import valid_time
 from .pair import fingerprint
+from .source_graph import valid_time
+from .source_deployment import assessment, cache_state, estimate, launch
+from .source_runtime import MAX_WITNESSES, validation_case, witness_indices, witness_plan
 
 CONFIG = dict(backend="inductor", mode="default", fullgraph=True, dynamic=False)
 
 
-def policy(request, expected_calls, limit):
+def policy(request, expected_calls, limit, *, version=3):
     if request not in ("auto", "inductor") or type(limit) is not int or not 0 <= limit <= 16:
         raise ValueError("expected auto/inductor and a compile budget of 0..16 plans")
     if expected_calls is not None and (type(expected_calls) is not int or expected_calls < 1):
         raise ValueError("expected calls must be a positive integer per scenario")
-    return dict(version=1, request=request, expected_calls=expected_calls, limit=limit, config=CONFIG)
+    return dict(version=version, request=request, expected_calls=expected_calls, limit=limit, config=CONFIG)
 
 
 def environment():
@@ -74,6 +76,15 @@ class Compiled:
         return counted
 
 
+def calls_per_arm(settings):
+    return settings["warmup"] + settings["samples"] * settings["block_size"]
+
+
+def validation_calls(check):
+    # First execution, repeat, retained output, alternate inputs, traced execution.
+    return 4 + len(check["witnesses"])
+
+
 def prepare(base, candidate, args, settings, identity):
     import torch
     from torch._dynamo.exc import FailOnRecompileLimitHit, Unsupported
@@ -113,9 +124,9 @@ def prepare(base, candidate, args, settings, identity):
                 torch.cuda.synchronize()
             events = read_trace(trace, set())["activities"]
             record["kernels"] = sum(e["kind"] == "kernel" for e in events) if not failure else None
-            if compiled.graphs != 1 or compiled.calls != 5 or not record["kernels"]:
+            if compiled.graphs != 1 or compiled.calls != validation_calls(check) or not record["kernels"]:
                 kind = "recompiled" if compiled.graphs > 1 else "unconfirmed"
-                check = dict(passed=False, kind=kind, reason="expected one full graph and five confirmed dispatches with GPU work")
+                check = dict(passed=False, kind=kind, reason="expected one full graph and all planned dispatches with GPU work")
             else:
                 record["actual"] = "inductor"
     except (torch.cuda.OutOfMemoryError, torch.cuda.CudaError, torch.cuda.AcceleratorError):
@@ -125,13 +136,18 @@ def prepare(base, candidate, args, settings, identity):
             kind = "recompiled"
         elif isinstance(exc, Unsupported):
             kind = "graph_break"
+        elif getattr(exc, "winerror", None) in (126, 127, 193, 623, 1114):
+            kind = "dll_load"
         elif isinstance(exc, TimeoutError):
             kind = "timeout"
+        elif isinstance(exc, (OSError, ImportError)) or isinstance(exc.__cause__, (OSError, ImportError)):
+            kind = "toolchain"
         elif "CUDA error:" in str(exc) or "CUDA out of memory" in str(exc):
             raise
         else:
             kind = phase
-        check = dict(passed=False, kind=kind, reason=f"{type(exc).__name__}: {str(exc).splitlines()[0][:240]}")
+        message = f"{kind} (WinError {exc.winerror})" if getattr(exc, "winerror", None) else kind
+        check = dict(passed=False, kind=kind, reason=f"{type(exc).__name__}: {message}")
     finally:
         if transient:
             del sys.modules[module]
@@ -146,14 +162,21 @@ def diagnostics():
     import torch
     from .benchmark import driver_version
 
-    env = environment()
+    try:
+        initial = cache_state()
+        env = environment()
+        check = probe(env)
+    except (OSError, ImportError, RuntimeError) as exc:
+        code = getattr(exc, "winerror", None)
+        kind = "dll_load" if code else "toolchain" if isinstance(exc, (OSError, ImportError)) else "cuda_runtime"
+        return dict(check=dict(passed=False, kind=kind, reason=type(exc).__name__, winerror=code))
     paths = {}
     for key in ("TORCHINDUCTOR_CACHE_DIR", "TRITON_CACHE_DIR"):
         if key in os.environ:
             path = Path(os.environ[key])
             paths[key] = dict(exists=path.is_dir(), writable=os.access(path, os.W_OK))
     return dict(environment=env, device=torch.cuda.get_device_name() if env["cuda"] else None,
-                driver=driver_version(), caches=paths, check=probe(env))
+                driver=driver_version(), initial_cache=initial, caches=paths, check=check)
 
 
 def probe(env):
@@ -172,7 +195,7 @@ def probe(env):
         return {**result, "free_bytes": torch.cuda.mem_get_info()[0]}
 
 
-def validate_preparation(check, identity):
+def validate_preparation(check, identity, *, case=None, legacy=False):
     record = check["execution"]
     if (record["identity"] != identity or not valid_time(record["elapsed_ms"])
             or any(not valid_time(record[k]) for k in ("first_ms", "wrapper_ms") if k in record)
@@ -181,7 +204,23 @@ def validate_preparation(check, identity):
             or any(type(hit) is not bool for hit in record["cache_hits"])):
         raise ValueError("backend preparation identity or counters differ")
     if check["passed"]:
-        if (check.get("kind") or not valid_time(check["cross_call_error"]) or record["actual"] != "inductor" or record["calls"] != 5 or record["graphs"] != 1
+        if not legacy:
+            rows = check.get("witnesses", [])
+            indices = [w["index"] for w in rows]
+            if case:
+                required = witness_indices(case)
+                if "witnesses" in case:
+                    if indices != required or indices != [w["index"] for w in case["witnesses"]]:
+                        raise ValueError("incomplete alternate-input coverage")
+                elif indices != required[:MAX_WITNESSES]:
+                    raise ValueError("alternate arguments differ")
+            if (not rows or any(type(w["index"]) is not int or w["changed"] is not True
+                                or not valid_time(w["error"]) for w in rows)
+                    or check["cross_call_error"] != max(w["error"] for w in rows)):
+                raise ValueError("missing or inconsistent alternate-input evidence")
+        expected = 5 if legacy else validation_calls(check)
+        if (check.get("kind") or not valid_time(check["cross_call_error"]) or record["actual"] != "inductor"
+                or record["calls"] != expected or record["graphs"] != 1
                 or len(record["cache_hits"]) != 1 or type(record["kernels"]) is not int or record["kernels"] <= 0
                 or not {"wrapper_ms", "first_ms"} <= record.keys()
                 or record["wrapper_ms"] + record["first_ms"] > record["elapsed_ms"]):
@@ -190,24 +229,42 @@ def validate_preparation(check, identity):
         raise ValueError("inconsistent failed compilation")
 
 
-def exclusion(plan):
+def visible_kernels(catalog):
+    return max((scene["coverage"]["kernel"]["count"] / scene["repeats"]
+                for scene in catalog["analysis"].values() if scene["complete"]), default=0)
+
+
+def exclusion(plan, catalog, visible):
     limits = plan["limits"]
     if not plan["compiler"]["limit"] or limits["pair_budget"] < limits["pairs_per_candidate"]:
         return "budget"
-    return unavailable(plan["environment"])
+    if plan["contract"] >= 7:
+        if plan["compiler"]["request"] == "auto":
+            if plan["compiler"]["expected_calls"] == 1:
+                return "single_invocation"
+            if visible_kernels(catalog) < 2:
+                return "no_visible_chain"
+        if not any(r["cuda_us"] for p in visible for r in p["rows"]):
+            return "no_visible_gpu_activity"
+    return None
 
 
-def check_policy(plan):
+def check_policy(plan, catalog, visible):
     config = plan["compiler"]
-    if fingerprint(config) != fingerprint(policy(config["request"], config["expected_calls"], config["limit"])):
+    expected = policy(config["request"], config["expected_calls"], config["limit"],
+                      version=plan["contract"] - 5)
+    if fingerprint(config) != fingerprint(expected):
         raise ValueError("unknown execution policy")
     capability = plan["probe"]
-    reason = exclusion(plan)
+    reason = exclusion(plan, catalog, visible)
+    if plan["contract"] >= 7 and bool(plan["environment"]) != (reason is None):
+        raise ValueError("unexpected compiler environment for probe decision")
+    reason = reason or unavailable(plan["environment"])
     if reason:
         if capability != dict(passed=False, kind=reason, reason=reason):
             raise ValueError("invalid backend availability")
     else:
-        validate_preparation(capability, "probe")
+        validate_preparation(capability, "probe", case=dict(args=[{}, {}]), legacy=plan["contract"] == 6)
 
 
 def expand(catalog, plan, visible):
@@ -217,12 +274,11 @@ def expand(catalog, plan, visible):
     eager = catalog["eligible"]
     compiled = []
     hot = [row for profile in visible for row in profile["rows"] if row["cuda_us"]]
-    kernels = max((scene["coverage"]["kernel"]["count"] / scene["repeats"]
-                   for scene in catalog["analysis"].values() if scene["complete"]), default=0)
+    kernels = visible_kernels(catalog)
     reason = plan["probe"].get("kind")
-    if not reason and not hot:
+    if config["version"] == 1 and not reason and not hot:
         reason = "no visible GPU evidence"
-    if not reason and not forced and (kernels < 2 or config["expected_calls"] == 1):
+    if config["version"] == 1 and not reason and not forced and (kernels < 2 or config["expected_calls"] == 1):
         reason = "single invocation or no observed multi-kernel chain"
     if not reason:
         original = dict(id="original", source_sha256=plan["source_sha256"], origin="original",
@@ -247,12 +303,16 @@ def expand(catalog, plan, visible):
     return catalog
 
 
-def economics(checks, measurements, expected):
+def economics(checks, measurements, expected, *, legacy=False):
     costs = {}
     for name, result in measurements.items():
         info = checks[name]["execution"]
-        extra = info["wrapper_ms"] + info["first_ms"]
         base, candidate = result["baseline_ms"], result["candidate_ms"]
+        if not legacy:
+            costs[name] = estimate(base, candidate, expected, eager_first=base, compiled_first=info.get("first_ms"),
+                                   wrapper=info.get("wrapper_ms"))
+            continue
+        extra = info["wrapper_ms"] + info["first_ms"]
         saving = base - candidate
         costs[name] = dict(extra_ms=extra, break_even_calls=math.ceil(extra / saving) if saving > 0 else None,
                            baseline_total_ms=expected * base if expected else None,
@@ -271,7 +331,9 @@ def evaluate(checks, measurements, plan, score):
            for row in measurements.values() for p in row["pairs"] if "candidate" in p["order"]):
         return dict(score=None, outcome="measurement_path_changed", economics={})
     calls = plan["compiler"]["expected_calls"]
-    costs = economics(checks, measurements, calls) if value is not None else {}
+    costs = economics(checks, measurements, calls, legacy=plan.get("contract") == 6) if value is not None else {}
+    if None in costs.values() or any(c.get("kind") == "insufficient" for c in checks.values()):
+        return dict(score=None, outcome="insufficient", economics={})
     if costs and any(c["break_even_calls"] is None or calls and c["candidate_total_ms"] >= c["baseline_total_ms"]
                      for c in costs.values()):
         value, outcome = None, "not_amortized"
@@ -280,17 +342,55 @@ def evaluate(checks, measurements, plan, score):
     return dict(score=value, outcome=outcome, economics=costs)
 
 
-def descriptor(plan, winner):
-    return dict(candidate_id=winner["candidate_id"], source_sha256=winner["candidate_sha256"],
+def deployment_decision(plan, winner, process):
+    """Only a post-Final compiled winner needs a deployment disposition."""
+    if not winner or "economics" not in winner:
+        return winner, {}
+
+    result = dict(candidate_id=winner["candidate_id"], source_sha256=winner["candidate_sha256"],
                 entry=plan["entry"], config=CONFIG, runtime=plan["runtime"], environment=plan["environment"],
                 expected_calls=plan["compiler"]["expected_calls"], source="candidate.py", inputs="input-spec.json",
                 invocation="torch.compile(entry, **config) under torch.no_grad()", scenarios=list(winner["correctness"]),
                 inputs_sha256=plan["inputs_sha256"], economics=winner["economics"])
+    if plan["contract"] >= 7:
+        fresh = assessment(process, result, plan["input_digests"], legacy=plan["contract"] == 7)
+        if fresh["scope"] == "rejected":
+            return None, {"deployment_failure": process}
+        result["fresh_process"] = fresh
+    return winner, {"deployment": result}
 
-def record_restart(folder, label, check, identity):
+
+def cost_notes(summary):
+    probe = summary["compiler"]["probe"]
+    if not probe["passed"]:
+        yield f"未启用编译 · {probe['reason']}"
+        return
+    yield f"能力探测 {probe['execution']['elapsed_ms']:.2f} ms，单列为搜索开销。"
+    if not summary.get("deployment"):
+        return
+    spec = summary["deployment"]
+    fresh = spec["fresh_process"]
+    raw = fresh["observed"]
+    if "failure" in raw:
+        yield f"新进程未确认（{raw['failure']}）。仅适用于已初始化进程。"
+        return
+    yield (f"新进程实测，每场景 {raw['calls']} 次合计，Eager {fresh['eager_ms']:.2f} ms，"
+           f"Inductor {fresh['compiled_ms']:.2f} ms，含一次包装 {raw['wrapper_ms']:.2f} ms。"
+           f"编译缓存 / Triton 缓存 {raw['caches']['TORCHINDUCTOR_CACHE_DIR']} / {raw['caches']['TRITON_CACHE_DIR']}，"
+           f"FX 命中 {sum(raw['cache_hits'])}/{raw['graphs']}。")
+    model = fresh["estimate"]
+    yield (f"相同缓存及负载下估计，每场景持平所需次数 {model['break_even_calls'] or '无'}，"
+           f"严格获益所需次数 {model['profitable_calls'] or '无'}。")
+    if n := spec["expected_calls"]:
+        yield (f"每场景 {n} 次，新进程估算 Eager {model['baseline_total_ms']:.2f} ms，"
+               f"Inductor {model['candidate_total_ms']:.2f} ms。")
+
+
+def record_restart(folder, case, check, identity):
     from .source_task import cached
 
-    validate_preparation(check, identity)
+    validate_preparation(check, identity, case=case)
+    label = case["name"]
     index = len(list(folder.glob(f"restart-{label}-*.json")))
     cached(folder / f"restart-{label}-{index}.json", fingerprint([identity, index]), lambda: check)
 
@@ -304,6 +404,7 @@ def accounting(folder, plan, summary):
     if "execution" in final:
         checks.append(final)
     restarts = set()
+    cases = {c["name"]: validation_case(plan, c) for c in summary["inputs"]["scenarios"]}
     for trial in attempts:
         for name, check in trial["correctness"].items():
             path = folder / trial["folder"]
@@ -311,7 +412,7 @@ def accounting(folder, plan, summary):
             for index in range(len(list(path.glob(f"restart-{name}-*.json")))):
                 file = path / f"restart-{name}-{index}.json"
                 restart = read_checkpoint(file, fingerprint([identity, index]))
-                validate_preparation(restart, identity)
+                validate_preparation(restart, identity, case=cases[name], legacy=plan["contract"] == 6)
                 checks.append(restart)
                 restarts.add(file)
     if restarts != set(folder.glob("trials/*/restart-*.json")):
@@ -344,11 +445,18 @@ def rebuild(archive):
         base, candidate = [load_entry(p.read_bytes().decode(), p, spec["entry"])
                            for p in (folder / "original.py", folder / spec["source"])]
         settings = summary["inputs"]
+        plan = load_object(folder / "plan.json")["result"]
+        if "alternates" not in plan:
+            plan["alternates"] = witness_plan(settings, plan["input_digests"])
         results = {}
         for case in [*settings["scenarios"], settings["final"]]:
             args, digests = inputs_for(case)
-            check, _ = prepare(base, candidate, args, settings, fingerprint([spec, digests]))
+            check, _ = prepare(base, candidate, args, dict(settings, case=validation_case(plan, case)), fingerprint([spec, digests]))
             if not check["passed"]:
                 raise ValueError(f"rebuild failed for {case['name']}: {check['reason']}")
             results[case["name"]] = check
-        return dict(run_id=proof["run_id"], deployment=spec["candidate_id"], checks=results)
+        process = launch(folder, spec["entry"], settings)
+        fresh = assessment(process, spec, plan["input_digests"])
+        if fresh["scope"] == "rejected":
+            return dict(run_id=proof["run_id"], checks=results, failure=process)
+        return dict(run_id=proof["run_id"], deployment=spec["candidate_id"], checks=results, fresh_process=fresh)

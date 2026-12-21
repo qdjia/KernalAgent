@@ -154,6 +154,10 @@ def pair_schedule(name, rounds, *, aa_roles=("baseline", "candidate"), compare=T
                 yield f"{name}-{phase}-{label}-{number}", phase, order
 
 
+def trial_pairs(trial):
+    return [pair for result in trial["measurements"].values() for pair in result["pairs"]] + trial.get("discarded_pairs", [])
+
+
 def measure_pairs(directory, name, functions, inputs, settings, context, progress, *, measure=measure_entry, binding=None,
                   compare=True, quality=False, compiled=None):
     rounds, reused = [], 0
@@ -162,7 +166,7 @@ def measure_pairs(directory, name, functions, inputs, settings, context, progres
         pair_id = f"{binding['candidate_id']}/{filename}" if binding is not None else filename
 
         def benchmark():
-            obj = compiled() if compiled is not None and "candidate" in order else None
+            obj = compiled if "candidate" in order else None
             started = perf_counter()
             execution = {}
             if obj is not None:

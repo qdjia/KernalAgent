@@ -15,6 +15,7 @@ from .source_graph import valid_time
 from .source_runtime import OutputMismatch, checked_call, compare_result, inputs_for, load_entry
 
 CALLS = 100
+SAMPLED = (1, 2, CALLS // 2, CALLS)
 CACHES = ("TORCHINDUCTOR_CACHE_DIR", "TRITON_CACHE_DIR")
 
 
@@ -29,7 +30,14 @@ def cache_state():
     return states
 
 
-def isolated(action, request):
+def finite_number(token):
+    value = float(token)
+    if not math.isfinite(value):
+        raise ValueError("non-finite worker reply")
+    return value
+
+
+def isolated(action, request, *, plan=None):
     """Only the atomic reply file is a protocol channel, including for native compilers."""
     with TemporaryDirectory(prefix="ka-") as temp:
         reply = Path(temp) / "reply.json"
@@ -42,38 +50,92 @@ def isolated(action, request):
         if child.returncode:
             return dict(failure="child_error", exit_code=child.returncode)
         try:
-            result = json.loads(reply.read_bytes())
-        except (FileNotFoundError, UnicodeError, json.JSONDecodeError):
+            result = json.loads(reply.read_bytes(), parse_float=finite_number, parse_constant=finite_number)
+            validate_reply(action, request, result, plan)
+        except (OSError, ValueError, TypeError, KeyError, IndexError, OverflowError, RecursionError):
             return dict(failure="invalid_response")
-        if not isinstance(result, dict):
-            return dict(failure="invalid_response")
-        if "failure" in result:
-            return result
-        if action == "probe" and (not isinstance(result.get("check"), dict)
-                                  or type(result["check"].get("passed")) is not bool):
-            return dict(failure="invalid_response")
-        if action == "rebuild" and not result.get("checks"):
-            return dict(failure="invalid_response")
-        if action == "measure":
-            required = {"runtime", "environment", "calls", "caches", "graphs", "cache_hits", "wrapper_ms", "rows"}
-            if not required <= result.keys() or not isinstance(result["rows"], dict):
-                return dict(failure="invalid_response")
-            if list(result["rows"]) != [case["name"] for case in request["settings"]["scenarios"]]:
-                return dict(failure="insufficient", kind="scenario_coverage")
-            for row in result["rows"].values():
-                if (not isinstance(row, dict) or not {"inputs", "dispatches"} <= row.keys()
-                        or any(not isinstance(row.get(k), dict) or
-                               not {"eager_ms", "compiled_ms", "error"} <= row[k].keys()
-                               for k in ("first", "remaining"))):
-                    return dict(failure="invalid_response")
         return result
 
 
-def launch(folder, entry, settings, *, candidate=None):
-    # Never pass Final to the deployment workload.
+def validate_reply(action, request, result, plan):
+    from .source_backend import unavailable, validate_preparation
+    from .source_search import verify_check
+
+    if not isinstance(result, dict):
+        raise ValueError("invalid worker envelope")
+    if "failure" in result:
+        if (result["failure"] not in {"child_error", "timeout", "invalid_response", "unavailable", "toolchain",
+                                      "semantic", "execution", "input_mismatch", "environment_mismatch",
+                                      "validation", "no_recommendation", "insufficient"}
+                or result.keys() - {"failure", "exit_code", "scenario", "kind", "detail", "position", "stage",
+                                    "graphs", "dispatches", "winerror"}):
+            raise ValueError("conflicting worker status")
+        return
+    if action == "probe":
+        if result.keys() - {"environment", "device", "driver", "initial_cache", "caches", "check"}:
+            raise ValueError("unexpected probe fields")
+        check = result["check"]
+        if not isinstance(check, dict) or type(check["passed"]) is not bool or "failure" in check:
+            raise ValueError("invalid probe status")
+        if not check["passed"]:
+            execution = check.get("execution", {})
+            if (not isinstance(check.get("kind"), str) or not check["kind"] or not check.get("reason")
+                    or not isinstance(execution, dict) or execution.get("actual")):
+                raise ValueError("invalid failed probe")
+            return
+        env = result["environment"]
+        if (env["cuda"] is not True or env["compile_api"] is not True or not isinstance(env["backends"], list)
+                or not isinstance(env["triton"], dict) or unavailable(env) or not isinstance(result["device"], str)
+                or not result["device"]):
+            raise ValueError("missing probe capabilities")
+        validate_preparation(check, "probe", case=dict(args=[{}, {}]))
+        verify_check({}, check, dict(rtol=1e-5, atol=1e-6))
+    elif action == "measure":
+        cases = request["settings"]["scenarios"]
+        names = [c["name"] for c in cases]
+        if plan is None:
+            if not isinstance(result["environment"], dict) or not isinstance(result["runtime"], dict):
+                raise ValueError("missing deployment capabilities")
+            digests = {c["name"]: inputs_for(c, "cpu")[1] for c in cases}
+            plan = result
+        else:
+            digests = plan["input_digests"]
+        spec = dict(scenarios=names, runtime=plan["runtime"], environment=plan["environment"], expected_calls=None)
+        assessment(result, spec, digests)
+    elif action == "rebuild":
+        from .pair import fingerprint
+        from .source_runtime import validation_case
+        from .source_task import load_object, open_source_evidence
+
+        if set(result) != {"run_id", "deployment", "checks", "fresh_process"}:
+            raise ValueError("unexpected rebuild fields")
+        with open_source_evidence(Path(request["archive"])) as (folder, proof):
+            summary = load_object(folder / "summary.json")
+            plan = load_object(folder / "plan.json")["result"]
+        spec = summary["deployment"]
+        settings = summary["inputs"]
+        cases = [*settings["scenarios"], settings["final"]]
+        if (result["run_id"] != proof["run_id"] or result["deployment"] != spec["candidate_id"]
+                or not isinstance(result["checks"], dict)
+                or set(result["checks"]) != {c["name"] for c in cases}):
+            raise ValueError("rebuild identity differs")
+        for case in cases:
+            name = case["name"]
+            check = result["checks"][name]
+            if check["passed"] is not True:
+                raise ValueError("failed rebuild")
+            validate_preparation(check, fingerprint([spec, plan["input_digests"][name]]), case=validation_case(plan, case))
+            verify_check(case, check, settings)
+        fresh = result["fresh_process"]
+        if "failure" in fresh["observed"] or fresh != assessment(fresh["observed"], spec, plan["input_digests"]):
+            raise ValueError("invalid rebuild deployment")
+
+
+def launch(folder, entry, settings, *, candidate=None, plan=None):
+    # The parent alone uses the frozen plan. Never pass Final to the deployment workload.
     return isolated("measure", dict(original=str((folder / "original.py").resolve()),
                     candidate=str((candidate or folder / "candidate.py").resolve()), entry=entry,
-                    settings={k: settings[k] for k in ("scenarios", "rtol", "atol")}))
+                    settings={k: settings[k] for k in ("scenarios", "rtol", "atol")}), plan=plan)
 
 
 def measure(original, candidate, entry, settings):
@@ -90,23 +152,27 @@ def measure(original, candidate, entry, settings):
     module = sys.modules[candidate.__module__] = ModuleType(candidate.__module__)
     module.__dict__.update(candidate.__globals__)
 
-    def timed(fn, args, count):
+    def timed(fn, args, positions):
         def batch(*values):
             nonlocal elapsed
+            sampled = []
             torch.cuda.synchronize()
             start = perf_counter()
-            for _ in range(count):
+            for i in range(positions[0], positions[-1] + 1):
                 output = fn(*values)
+                if i in positions:
+                    sampled.append(output)
             torch.cuda.synchronize()
             elapsed = (perf_counter() - start) * 1000
-            return output
+            return sampled
 
         elapsed = 0
+        # A joint snapshot also checks storage reuse across retained outputs.
         result = checked_call(batch, args)
-        return elapsed, result
+        return elapsed, result[1]
 
     rows = {}
-    stage, label = "wrapper", None
+    stage, label, position = "wrapper", None, None
     try:
         with torch.no_grad():
             torch.cuda.synchronize()
@@ -114,23 +180,55 @@ def measure(original, candidate, entry, settings):
             compiled = Compiled(candidate)
             wrapper = (perf_counter() - start) * 1000
             for case in settings["scenarios"]:
-                label, stage = case["name"], "inputs"
+                label, stage, position = case["name"], "inputs", None
                 args, digests = inputs_for(case)
                 row = rows[label] = dict(inputs=digests)
                 before = compiled.calls
-                for name, count in (("first", 1), ("remaining", CALLS-1)):
+                graphs = compiled.graphs
+                for name, positions in (("first", SAMPLED[:1]), ("remaining", SAMPLED[1:])):
+                    position = None
                     stage = "eager_" + name
-                    eager, reference = timed(base, args, count)
+                    eager, references = timed(base, args, positions)
                     stage = "compiled_" + name
-                    actual, result = timed(compiled.fn, args, count)
-                    check = compare_result(reference, result, settings)
-                    row[name] = dict(eager_ms=eager, compiled_ms=actual, error=check["max_abs_error"])
+                    actual, outputs = timed(compiled.fn, args, positions)
+                    errors = []
+                    for position, reference, output in zip(positions, references, outputs, strict=True):
+                        errors.append(compare_result(reference, output, settings)["max_abs_error"])
+                    row[name] = dict(eager_ms=eager, compiled_ms=actual, error=max(errors))
+                    del references, outputs, reference, output
+                    if name == "first":
+                        if compiled.graphs - graphs not in (0, 1):
+                            return dict(failure="execution", kind="recompiled", stage=stage, scenario=label)
+                        graphs = compiled.graphs
                 row["dispatches"] = compiled.calls - before
-                if row["dispatches"] != CALLS or not 1 <= compiled.graphs <= len(rows):
+                if row["dispatches"] != CALLS or compiled.graphs != graphs or not 1 <= graphs <= len(rows):
                     return dict(failure="execution", kind="dispatch", stage=stage, scenario=label,
                                 graphs=compiled.graphs, dispatches=row["dispatches"])
+            del args
+
+            # Separate sequence after ALL measured specializations. No validation
+            # calls or synchronizations enter the deployment cost estimate.
+            stage = "continuous"
+            for case in settings["scenarios"]:
+                label = case["name"]
+                start = perf_counter()
+                args, digests = inputs_for(case)
+                if digests != rows[label]["inputs"]:
+                    return dict(failure="execution", kind="input_mismatch", stage=stage, scenario=label)
+                reference = checked_call(base, args)
+                before = compiled.calls
+                maximum = 0.0
+                for position in range(1, CALLS + 1):
+                    output = checked_call(compiled.fn, args)
+                    maximum = max(maximum, compare_result(reference, output, settings)["max_abs_error"])
+                count = compiled.calls - before
+                if count != CALLS or compiled.graphs != graphs:
+                    return dict(failure="execution", kind="dispatch", stage=stage, scenario=label,
+                                graphs=compiled.graphs, dispatches=count)
+                rows[label]["validation"] = dict(calls=count, max_abs_error=maximum,
+                                                  elapsed_ms=(perf_counter() - start) * 1000)
     except OutputMismatch as exc:
-        result = dict(failure="semantic", kind=exc.kind, stage=stage, scenario=label)
+        result = dict(failure="semantic", kind=exc.kind, stage=stage, scenario=label, position=position)
         if exc.kind == "numeric":
             result["detail"] = str(exc)[:300]
         return result
@@ -139,7 +237,7 @@ def measure(original, candidate, entry, settings):
                     stage=stage, scenario=label)
     except RuntimeError as exc:
         return dict(failure="execution", kind=type(exc).__name__, stage=stage, scenario=label)
-    return dict(runtime=runtime, environment=environment(), caches=caches, calls=CALLS,
+    return dict(runtime=runtime, environment=environment(), caches=caches, calls=CALLS, sampled=list(SAMPLED),
                 wrapper_ms=wrapper, cache_hits=compiled.cached, graphs=compiled.graphs, rows=rows)
 
 
@@ -159,7 +257,7 @@ def estimate(base, candidate, expected, *, eager_first, compiled_first, wrapper)
                 candidate_total_ms=float(setup + first_c + (expected-1)*c) if expected else None)
 
 
-def assessment(record, spec, digests, *, legacy=False):
+def assessment(record, spec, digests, *, contract=9):
     if not isinstance(record, dict):
         raise ValueError("missing deployment evidence")
     if "failure" in record:
@@ -170,23 +268,37 @@ def assessment(record, spec, digests, *, legacy=False):
                 raise ValueError("invalid deployment exit code")
         elif failure not in ("timeout", "invalid_response", "semantic", "execution", "toolchain", "unavailable", "insufficient"):
             raise ValueError("unknown deployment failure")
-        if legacy and record not in (dict(failure="timeout"), dict(failure="child_error", exit_code=record.get("exit_code"))):
+        if contract == 7 and record not in (dict(failure="timeout"), dict(failure="child_error", exit_code=record.get("exit_code"))):
             raise ValueError("unknown legacy failure")
         unavailable = record == dict(failure="unavailable", kind="no_cuda", stage="setup")
-        return dict(observed=record, scope="initialized_only" if legacy or unavailable else "rejected")
+        return dict(observed=record, scope="initialized_only" if contract == 7 or unavailable else "rejected")
     rows = record["rows"]
     caches = record["caches"]
     wrapper = record["wrapper_ms"]
     hits = record["cache_hits"]
-    if (record["runtime"] != spec["runtime"] or record["environment"] != spec["environment"]
-            or list(rows) != spec["scenarios"] or record["calls"] != CALLS
+    if (not isinstance(rows, dict) or not isinstance(caches, dict) or not isinstance(hits, list)
+            or record["runtime"] != spec["runtime"] or record["environment"] != spec["environment"]
+            or list(rows) != spec["scenarios"] or type(record["calls"]) is not int or record["calls"] != CALLS
             or not valid_time(wrapper) or set(caches) != set(CACHES)
             or not set(caches.values()) <= {"unknown", "populated", "empty"}
             or type(record["graphs"]) is not int or not 1 <= record["graphs"] == len(hits) <= len(rows)
             or any(type(hit) is not bool for hit in hits)):
         raise ValueError("deployment environment or graph count differs")
+    validated = contract >= 9 or "sampled" in record
+    if validated and set(record) != {"runtime", "environment", "caches", "calls", "sampled", "wrapper_ms",
+                                     "cache_hits", "graphs", "rows"}:
+        raise ValueError("unexpected deployment fields")
     for name, row in rows.items():
-        if (row["dispatches"] != CALLS or row["inputs"] != digests[name]
+        if validated:
+            validation = row["validation"]
+            if (set(row) != {"inputs", "first", "remaining", "dispatches", "validation"}
+                    or set(validation) != {"calls", "max_abs_error", "elapsed_ms"}
+                    or any(set(row[k]) != {"eager_ms", "compiled_ms", "error"} for k in ("first", "remaining"))
+                    or record["sampled"] != list(SAMPLED) or any(type(i) is not int for i in record["sampled"])
+                    or type(validation["calls"]) is not int or validation["calls"] != CALLS
+                    or not valid_time(validation["max_abs_error"]) or not valid_time(validation["elapsed_ms"])):
+                raise ValueError("incomplete deployment output validation")
+        if (type(row["dispatches"]) is not int or row["dispatches"] != CALLS or row["inputs"] != digests[name]
                 or not all(valid_time(row[batch][key]) for batch in ("first", "remaining")
                            for key in ("eager_ms", "compiled_ms", "error"))):
             raise ValueError("deployment inputs, dispatches or measurements differ")

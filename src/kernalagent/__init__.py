@@ -352,7 +352,7 @@ def main() -> int:
                     except (RuntimeError, OSError) as error:
                         payload = {"failure": "gpu_busy" if isinstance(error.__cause__, OSError) else "worker_start"}
                     if probe and "failure" in payload:
-                        payload = {"check": {"passed": False, "kind": payload["failure"], **payload}}
+                        payload = {"check": {"passed": False, "kind": payload["failure"]}}
                 elif args.optimize_command == "verify":
                     from .source_task import open_source_evidence, verify_source_evidence
 

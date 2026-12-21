@@ -132,6 +132,28 @@ def inputs_for(case, device="cuda"):
     return tuple(values), digests
 
 
+def verify_materialized(case, args, actual, expected):
+    """Bind the tensors actually passed to the entry, independent of generator metadata."""
+    import torch
+
+    if actual != expected:
+        raise ValueError(f"{case['name']} input digest differs")
+    for arg, spec, digest in zip(args, case["args"], expected, strict=True):
+        if "scalar" in spec:
+            matches = not isinstance(arg, torch.Tensor) and fingerprint(arg) == digest
+        else:
+            shape = spec["shape"]
+            stride = torch.empty(shape, device="meta").stride()
+            if spec.get("layout") == "strided":
+                stride = tuple(s * 2 for s in stride)
+            matches = (isinstance(arg, torch.Tensor) and arg.device.type == spec["device"]
+                       and arg.dtype == getattr(torch, spec["dtype"]) and list(arg.shape) == shape
+                       and arg.stride() == stride and arg.storage_offset() == 0
+                       and hashlib.sha256(tensor_bytes(arg)).hexdigest() == digest)
+        if not matches:
+            raise ValueError(f"{case['name']} input differs from frozen content or layout")
+
+
 MAX_WITNESSES = 8
 VARIANTS = 8
 

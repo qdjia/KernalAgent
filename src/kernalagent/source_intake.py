@@ -12,7 +12,7 @@ from .model_api import model_settings
 from .pair import execution_lock, fingerprint
 from .portfolio import sha256
 from .source_inference import CAP, ROLES, analyze, check_concrete, infer
-from .source_runtime import checked_call, input_failure, inputs_for, load_entry, validate_inputs, validation_case
+from .source_runtime import checked_call, input_failure, inputs_for, load_entry, validate_inputs, validation_case, verify_materialized
 from .source_task import audit_call, cached, check_candidate, read_checkpoint, sysinfo
 
 
@@ -278,8 +278,7 @@ def final_validation(directory, context, winner, baseline, entry, settings, plan
     def evaluate():
         start = perf_counter()
         args, actual = inputs_for(settings["final"])
-        if actual != digests:
-            raise ValueError("final input differs from frozen content")
+        verify_materialized(settings["final"], args, actual, digests)
         path = directory / winner["folder"] / "candidate.py"
         if sha256(path) != winner["candidate_sha256"]:
             raise ValueError("final candidate fingerprint differs")
@@ -356,7 +355,11 @@ def verify_intake(bundle, plan, summary, cases, context, winner):
         or (plan.get("proposal") and plan["proposal"]["holdouts"] != ["selection"])
     ):
         raise ValueError("role or input fingerprints differ")
-    final = summary["final_validation"]
+    return verified_final(bundle, plan, settings, context, winner, summary["final_validation"])
+
+
+def verified_final(bundle, plan, settings, context, winner, final):
+    digests = plan["input_digests"]
     if not winner:
         if final != {"status": "skipped_no_winner"} or (bundle / "check-final.json").exists():
             raise ValueError("final validation without a selected patch")

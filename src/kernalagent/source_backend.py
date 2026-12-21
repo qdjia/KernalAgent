@@ -19,7 +19,7 @@ from .source_runtime import MAX_WITNESSES, validation_case, witness_indices, wit
 CONFIG = dict(backend="inductor", mode="default", fullgraph=True, dynamic=False)
 
 
-def policy(request, expected_calls, limit, *, version=3):
+def policy(request, expected_calls, limit, *, version=4):
     if request not in ("auto", "inductor") or type(limit) is not int or not 0 <= limit <= 16:
         raise ValueError("expected auto/inductor and a compile budget of 0..16 plans")
     if expected_calls is not None and (type(expected_calls) is not int or expected_calls < 1):
@@ -219,7 +219,8 @@ def validate_preparation(check, identity, *, case=None, legacy=False):
                     or check["cross_call_error"] != max(w["error"] for w in rows)):
                 raise ValueError("missing or inconsistent alternate-input evidence")
         expected = 5 if legacy else validation_calls(check)
-        if (check.get("kind") or not valid_time(check["cross_call_error"]) or record["actual"] != "inductor"
+        if (check.get("kind") or "reason" in check or "failure" in check
+                or not valid_time(check["cross_call_error"]) or record["actual"] != "inductor"
                 or record["calls"] != expected or record["graphs"] != 1
                 or len(record["cache_hits"]) != 1 or type(record["kernels"]) is not int or record["kernels"] <= 0
                 or not {"wrapper_ms", "first_ms"} <= record.keys()
@@ -320,7 +321,9 @@ def economics(checks, measurements, expected, *, legacy=False):
     return costs
 
 
-def evaluate(checks, measurements, plan, score):
+def evaluate(checks, measurements, plan, score, restart_failure=None):
+    if restart_failure:
+        return dict(score=None, outcome="restart_failed", economics={}, restart_failure=restart_failure)
     value, outcome = score(checks, measurements)
     if not any("execution" in c for c in checks.values()):
         if value is not None and plan.get("compiler", {}).get("expected_calls"):
@@ -353,7 +356,7 @@ def deployment_decision(plan, winner, process):
                 invocation="torch.compile(entry, **config) under torch.no_grad()", scenarios=list(winner["correctness"]),
                 inputs_sha256=plan["inputs_sha256"], economics=winner["economics"])
     if plan["contract"] >= 7:
-        fresh = assessment(process, result, plan["input_digests"], legacy=plan["contract"] == 7)
+        fresh = assessment(process, result, plan["input_digests"], contract=plan["contract"])
         if fresh["scope"] == "rejected":
             return None, {"deployment_failure": process}
         result["fresh_process"] = fresh
@@ -374,6 +377,12 @@ def cost_notes(summary):
     if "failure" in raw:
         yield f"新进程未确认（{raw['failure']}）。仅适用于已初始化进程。"
         return
+    if "sampled" in raw:
+        yield f"计时序列抽查第 {raw['sampled']} 次输出，未覆盖其他瞬态错误。以下连续验证在计时后独立执行，不计入摊销。"
+        for label, row in raw["rows"].items():
+            check = row["validation"]
+            yield (f"{label} 连续验证 {check['calls']} 次，最大绝对误差 {check['max_abs_error']:.6g}，"
+                   f"验证墙钟 {check['elapsed_ms']:.2f} ms。")
     yield (f"新进程实测，每场景 {raw['calls']} 次合计，Eager {fresh['eager_ms']:.2f} ms，"
            f"Inductor {fresh['compiled_ms']:.2f} ms，含一次包装 {raw['wrapper_ms']:.2f} ms。"
            f"编译缓存 / Triton 缓存 {raw['caches']['TORCHINDUCTOR_CACHE_DIR']} / {raw['caches']['TRITON_CACHE_DIR']}，"
@@ -386,39 +395,49 @@ def cost_notes(summary):
                f"Inductor {model['candidate_total_ms']:.2f} ms。")
 
 
+def restart_records(folder, case, identity, *, legacy=False):
+    from .source_task import read_checkpoint
+
+    prefix = f"restart-{case['name']}-"
+    paths = set(folder.glob(prefix + "*.json"))
+    for index in range(len(paths)):
+        path = folder / f"{prefix}{index}.json"
+        if path not in paths:
+            raise ValueError("non-contiguous runtime rebuilds")
+        check = read_checkpoint(path, fingerprint([identity, index]))
+        validate_preparation(check, identity, case=case, legacy=legacy)
+        yield path, check
+
+
+def restart_failure(records):
+    # Only an explicit transient environment failure may be retried.
+    for path, check in records:
+        if not check["passed"] and check["kind"] not in {"toolchain", "dll_load", "timeout", "oom"}:
+            return dict(evidence=path.name, kind=check["kind"])
+
+
 def record_restart(folder, case, check, identity):
     from .source_task import cached
 
     validate_preparation(check, identity, case=case)
-    label = case["name"]
-    index = len(list(folder.glob(f"restart-{label}-*.json")))
-    cached(folder / f"restart-{label}-{index}.json", fingerprint([identity, index]), lambda: check)
+    prefix = f"restart-{case['name']}-"
+    index = len(list(folder.glob(prefix + "*.json")))
+    path = folder / f"{prefix}{index}.json"
+    cached(path, fingerprint([identity, index]), lambda: check)
+    return path, check
 
 
-def accounting(folder, plan, summary):
-    from .source_task import read_checkpoint
+def accounting(plan, summary, restarts):
+    from .source_task import trial_pairs
 
     attempts = [t for t in summary["attempts"] if "economics" in t]
     checks = [c for t in attempts for c in t["correctness"].values()]
     final = summary["final_validation"].get("check", {})
     if "execution" in final:
         checks.append(final)
-    restarts = set()
-    cases = {c["name"]: validation_case(plan, c) for c in summary["inputs"]["scenarios"]}
-    for trial in attempts:
-        for name, check in trial["correctness"].items():
-            path = folder / trial["folder"]
-            identity = check["execution"]["identity"]
-            for index in range(len(list(path.glob(f"restart-{name}-*.json")))):
-                file = path / f"restart-{name}-{index}.json"
-                restart = read_checkpoint(file, fingerprint([identity, index]))
-                validate_preparation(restart, identity, case=cases[name], legacy=plan["contract"] == 6)
-                checks.append(restart)
-                restarts.add(file)
-    if restarts != set(folder.glob("trials/*/restart-*.json")):
-        raise ValueError("unexpected runtime rebuild")
+    checks.extend(restarts)
     records = [c["execution"] for c in checks]
-    pairs = [pair for t in attempts for m in t["measurements"].values() for pair in m["pairs"]]
+    pairs = [pair for trial in attempts for pair in trial_pairs(trial)]
     return dict(policy=plan["compiler"], probe=plan["probe"], plans=len(attempts), prepares=len(checks),
                 confirmed=sum(c["passed"] for c in checks), restarts=len(restarts),
                 fx_cache_hits=sum(sum(r["cache_hits"]) for r in records),
@@ -432,16 +451,16 @@ def rebuild(archive):
     """Explicit trusted execution only. Offline verification does not load any entry."""
     import torch
     from .experiment import load_object
-    from .source_runtime import inputs_for, load_entry
+    from .source_runtime import inputs_for, load_entry, verify_materialized
     from .source_task import open_source_evidence, sysinfo
 
     with open_source_evidence(archive) as (folder, proof), torch.no_grad():
         summary = load_object(folder / "summary.json")
         if "deployment" not in summary:
-            raise ValueError("no compiled recommendation in this archive")
+            return dict(failure="no_recommendation")
         spec = summary["deployment"]
         if spec["runtime"] != sysinfo() or spec["environment"] != environment():
-            raise ValueError("different compiler runtime; submit a new experiment")
+            return dict(failure="environment_mismatch")
         base, candidate = [load_entry(p.read_bytes().decode(), p, spec["entry"])
                            for p in (folder / "original.py", folder / spec["source"])]
         settings = summary["inputs"]
@@ -450,13 +469,19 @@ def rebuild(archive):
             plan["alternates"] = witness_plan(settings, plan["input_digests"])
         results = {}
         for case in [*settings["scenarios"], settings["final"]]:
-            args, digests = inputs_for(case)
+            name = case["name"]
+            digests = plan["input_digests"][name]
+            args, actual = inputs_for(case)
+            try:
+                verify_materialized(case, args, actual, digests)
+            except ValueError:
+                return dict(failure="input_mismatch", scenario=name)
             check, _ = prepare(base, candidate, args, dict(settings, case=validation_case(plan, case)), fingerprint([spec, digests]))
             if not check["passed"]:
-                raise ValueError(f"rebuild failed for {case['name']}: {check['reason']}")
-            results[case["name"]] = check
-        process = launch(folder, spec["entry"], settings)
+                return dict(failure="validation", scenario=name, kind=check["kind"])
+            results[name] = check
+        process = launch(folder, spec["entry"], settings, plan=plan)
+        if "failure" in process:
+            return process
         fresh = assessment(process, spec, plan["input_digests"])
-        if fresh["scope"] == "rejected":
-            return dict(run_id=proof["run_id"], checks=results, failure=process)
         return dict(run_id=proof["run_id"], deployment=spec["candidate_id"], checks=results, fresh_process=fresh)

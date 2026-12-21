@@ -143,7 +143,7 @@ uv run --no-sync kernalagent optimize rebuild "$id.zip"
 
 `auto` 根据可见活动选择完整入口编译与已有源码候选。单次调用或未观察到多 kernel 链时跳过编译候选。`inductor` 只考虑编译方案。两者都用原始 Eager 作参照，默认进入 feedback，也可选 staged。需要自动输入或独立的 visible、selection、final 合成输入。模型授权不变，模型提案只在 auto 中作为 Eager 候选参与。编译预算限制逻辑方案数，默认 1，设 0 禁止探测及编译。每个方案仍占候选名额。能力探测至多一次，各形状验证和恢复重建单列成本，无硬超时。
 
-契约 8 在 Visible 分析后才进行必要的编译探测。使用 [torch.compile](https://docs.pytorch.org/docs/2.11/generated/torch.compile.html) 的 Inductor 默认模式、完整图和静态形状。正式计时为无追踪整段入口的 A/A 与交替 A/B，含调用分派与输出整理。分派改变、漂移、数值不符或独立验证失败均不推荐。契约 6、7 归档保留原核验口径，未完成的旧编译任务需重新提交。
+契约 9 在 Visible 分析后才进行必要的编译探测。使用 [torch.compile](https://docs.pytorch.org/docs/2.11/generated/torch.compile.html) 的 Inductor 默认模式、完整图和静态形状。正式计时为无追踪整段入口的 A/A 与交替 A/B，含调用分派与输出整理。分派改变、漂移、数值不符或独立验证失败均不推荐。契约 6–8 归档按原覆盖范围核验，契约 8 仍可续跑。已封存的重建语义错误持续否决该候选，之前提交的配对计入预算，不能用于推荐。
 
 冻结时按整组参数摘要为 Visible、Selection、Final 预留独立样本。每场景逐个改变最多 8 个可变张量，每个位置最多尝试 8 种确定性取值。标量与固定单值索引不占名额。查看 `plan.json` 的 `alternates` 和各阶段检查中的 `witnesses`。覆盖不全、无法产生独立样本或无法区分输出时，记录证据不足并停止推荐。有限测试不能证明任意输入等价。
 
@@ -151,7 +151,9 @@ uv run --no-sync kernalagent optimize rebuild "$id.zip"
 
 编译胜者通过 Final 后另启新进程，不预探测。模型导入、CUDA 初始化和输入生成在计时外，编译器首次初始化计入包装或首调。每个 Visible 和 Selection 特化分别同步测一次首调和一批 99 次后续调用，Eager 同口径，编译包装只计一次。`process.json` 记录主机墙钟、显式缓存目录初态及实际 FX 命中。按各场景等次数、后续平均耗时不变估算总成本。缓存未知或新进程收益未确认时，建议仅适用于已初始化且已摊销的环境。新进程不保证空缓存。更换输入、环境或缓存应重新测量。
 
-部署子进程直接读取试验候选。输出错误、输入修改、执行路径异常、超时、损坏或缺失的回复均否决推荐，不再改选。只有明确未能使用 CUDA 的环境限制允许保留已初始化条件式建议。失败记录留在 `process.json` 和 `trials/`。推荐成立后才发布根目录的 `deployment.json`、`candidate.py` 和 `patch.diff`。源码未变时 diff 为空。离线 verify 只复算证据一致性；rebuild 会执行可信源码并重新验证。probe 和 rebuild 的标准输出为单份 JSON，失败时退出码非零。
+新部署测量抽查计时序列第 1、2、50、100 次输出，后续批次每侧最多保留 3 个抽样输出。全部场景计时结束后，每个场景再连续验证 100 次，单列最大误差与耗时，不计入摊销。抽样之外只发生一次的瞬态错误可能漏检。
+
+部署子进程直接读取试验候选。输出错误、输入修改、执行路径异常、超时、损坏或缺失的回复均否决推荐，不再改选。只有明确未能使用 CUDA 的环境限制允许保留已初始化条件式建议。失败记录留在 `process.json` 和 `trials/`。核验通过后逐文件发布根目录的 `deployment.json`、`candidate.py` 和 `patch.diff`，源码未变时 diff 为空。以最后写入的 `summary.json` 且 `recommended=true` 为准。中断后续跑会清理未提交的推荐文件。离线 verify 只复算证据一致性。rebuild 会执行可信源码并逐场景核对实际输入内容与布局。probe 和 rebuild 的标准输出为单份 JSON，失败时退出码非零。
 
 固定消融使用上方生成评测的 12 份 graph 归档，预先锁定首份候选，空缺时仅比较原始 Eager 和编译版。真实 RMSNorm 用已有采集输入。每轮独立进程分组，轮换任务和对照顺序。A/B 为原始及改写 Eager，C/D 为相应编译版。原始配对与首次成本在各场景 result.json 中。加 `--replay` 可离线复算。
 

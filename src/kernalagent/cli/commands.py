@@ -25,14 +25,17 @@ def main() -> int:
     try:
         match args.command:
             case "artifacts":
-                from kernalagent.evidence.artifacts import inventory, linked, prune
+                from kernalagent.evidence.artifacts import inventory, linked, prune, recover_archive
 
                 root = args.root.absolute()
                 if not root.is_dir() or any(linked(p) for p in (root, *root.parents)):
                     raise ValueError("expected a local directory without links or junctions")
-                if args.action == "prune" and not root.resolve().is_relative_to(Path("results").resolve()):
-                    raise ValueError("prune requires a workbench inside results")
-                result = inventory(root) if args.action == "inspect" else prune(root, apply=args.apply)
+                if args.action != "inspect" and not root.resolve().is_relative_to(Path("results").resolve()):
+                    raise ValueError("artifact changes require a workbench inside results")
+                if args.action == "recover":
+                    result = recover_archive(root, args.run_id)
+                else:
+                    result = inventory(root) if args.action == "inspect" else prune(root, apply=args.apply)
                 print(json.dumps(result, indent=2))
             case "bench":
                 bench(args.config, args.implementation, args.output, block_size=args.block_size)
@@ -245,6 +248,8 @@ def main() -> int:
                 if getattr(args, "output", None):
                     save_result(args.output, payload)
                 print(json.dumps(payload, ensure_ascii=True, indent=2, allow_nan=False))
+                if payload.get("job", {}).get("worker") == "invalid_evidence":
+                    return 1
                 if args.optimize_command == "probe" and not payload["check"]["passed"]:
                     return 1
                 if args.optimize_command == "rebuild" and "failure" in payload:

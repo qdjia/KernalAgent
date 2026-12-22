@@ -56,16 +56,18 @@ def assessment(record, spec, digests, *, contract=9):
     caches = record["caches"]
     wrapper = record["wrapper_ms"]
     hits = record["cache_hits"]
+    kernel = spec.get("symbol")
     if (not isinstance(rows, dict) or not isinstance(caches, dict) or not isinstance(hits, list)
             or record["runtime"] != spec["runtime"] or record["environment"] != spec["environment"]
             or list(rows) != spec["scenarios"] or type(record["calls"]) is not int or record["calls"] != CALLS
             or not valid_time(wrapper) or set(caches) != set(CACHES)
             or not set(caches.values()) <= {"unknown", "populated", "empty"}
-            or type(record["graphs"]) is not int or not 1 <= record["graphs"] == len(hits) <= len(rows)
+            or type(record["graphs"]) is not int or not 1 <= record["graphs"] <= len(rows)
+            or record.get("symbol") != kernel or len(hits) != (0 if kernel else record["graphs"])
             or any(type(hit) is not bool for hit in hits)):
         raise ValueError("deployment environment or graph count differs")
     validated = contract >= 9 or "sampled" in record
-    if validated and set(record) != {"runtime", "environment", "caches", "calls", "sampled", "wrapper_ms",
+    if validated and set(record) - ({"symbol"} if kernel else set()) != {"runtime", "environment", "caches", "calls", "sampled", "wrapper_ms",
                                      "cache_hits", "graphs", "rows"}:
         raise ValueError("unexpected deployment fields")
     for name, row in rows.items():

@@ -1,0 +1,52 @@
+"""Direct JIT execution. Triton is optional even when reading a dispatch record."""
+from time import perf_counter
+
+from kernalagent.optimization.fusion import CONFIG
+
+
+def symbol(candidate_id):
+    if candidate_id.startswith("triton-"):
+        return "_ka_" + candidate_id.removeprefix("triton-")
+
+
+class Direct:
+    """Observe the generated wrapper's real non-warmup launches, including timed calls."""
+
+    def __init__(self, fn, name):
+        self.fn = fn
+        self.calls = 0
+        self.cached = []  # no FX graphs
+        self.hashes = set()
+        self.kernel = fn.__globals__[name]
+        run = type(self.kernel).run
+
+        def observe(*args, **kwargs):
+            binary = run(self.kernel, *args, **kwargs)
+            if not kwargs["warmup"] and binary.name == name:
+                self.calls += 1
+                self.hashes.add(binary.hash)
+            return binary
+
+        self.kernel.run = observe
+
+    @property
+    def graphs(self):
+        return len(self.hashes)
+
+    def warmup(self, args):
+        from triton import knobs
+        from triton.compiler.errors import CompilationError
+
+        out, n, grid = self.fn.__globals__["_prepare"](*args)
+        hits = []
+        previous = knobs.compilation.listener
+        start = perf_counter()
+        try:
+            knobs.compilation.listener = lambda **kw: hits.append(kw["cache_hit"])
+            binary = self.kernel.warmup(*args, out, n, CONFIG["block"], grid=grid, enable_fp_fusion=False)
+        except CompilationError as exc:
+            raise RuntimeError("Triton compilation failed") from exc
+        finally:
+            knobs.compilation.listener = previous
+        return dict(jit_ms=(perf_counter() - start) * 1000, binary=binary.hash,
+                    cache="memory" if not hits else "disk" if all(hits) else "compiled")

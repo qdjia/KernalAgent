@@ -7,7 +7,7 @@ from shutil import unpack_archive
 from kernalagent.benchmarking.experiment import load_object, save_result, save_text
 from kernalagent.evidence.portfolio import sha256
 from kernalagent.evidence.archive import export_source_zip
-from kernalagent.evidence.artifacts import prune
+from kernalagent.evidence.artifacts import prune, recover_archive
 from kernalagent.benchmarking.pair import execution_lock
 from kernalagent.studies.calibration import summarize_runs
 from kernalagent.evidence.verify import open_source_evidence, verify_source_evidence
@@ -23,6 +23,52 @@ def reseal(folder):
 
 
 class SourceEvidenceTests(unittest.TestCase):
+    def test_corrupt_archive_never_finishes_or_reexecutes(self):
+        from unittest.mock import patch
+        from zipfile import ZipFile
+        from kernalagent.workbench.worker import run
+
+        with tempfile.TemporaryDirectory() as tmp:
+            service = Workbench(Path(tmp))
+            uid = "1" * 32
+            folder = service.job_dir(uid)
+            directory = service.run_dir(uid)
+            directory.mkdir()
+            packed = directory / "evidence.zip"
+            with ZipFile(packed, "w"):
+                pass
+            empty = packed.read_bytes()
+            with ZipFile(packed, "w") as package:
+                package.writestr("SHA256SUMS", "abc  original.py\n")
+                package.writestr("original.py", "corrupt")
+            for data in (empty, packed.read_bytes(), b"not zip", (PORTFOLIO / "compiled-chain/evidence.zip").read_bytes()):
+                with self.subTest(size=len(data)), patch("kernalagent.agent.runner.run_source", side_effect=AssertionError) as run_gpu:
+                    packed.write_bytes(data)
+                    save_result(folder / "job.json", dict(worker="finished", run_id=uid, kind="source", attempt="a"))
+                    run(service.root, uid, "a", archive=True)
+                    run_gpu.assert_not_called()
+                    self.assertEqual(service.read_job(uid)["worker"], "invalid_evidence")
+                    self.assertEqual(service.status(uid)["status"], "failed")
+                    self.assertEqual(packed.read_bytes(), data)
+
+    def test_explicit_archive_repair_requires_complete_loose_evidence(self):
+        with tempfile.TemporaryDirectory() as tmp, open_source_evidence(PORTFOLIO / "compiled-chain/evidence.zip") as (bundle, proof):
+            service = Workbench(tmp)
+            uid = proof["run_id"]
+            folder = service.run_dir(uid)
+            folder.mkdir()
+            save_result(service.job_dir(uid) / "job.json", dict(kind="source", run_id=uid, worker="invalid_evidence"))
+            archive = folder / "evidence.zip"
+            archive.write_bytes(b"damaged")
+            with self.assertRaises(ValueError):
+                recover_archive(service.root, uid)
+            self.assertEqual(archive.read_bytes(), b"damaged")
+            shutil.copytree(bundle, folder, dirs_exist_ok=True, ignore=shutil.ignore_patterns("SHA256SUMS"))
+            result = recover_archive(service.root, uid)
+            self.assertEqual((folder / result["backup"]).read_bytes(), b"damaged")
+            self.assertEqual(service.status(uid)["status"], "finished")
+            self.assertEqual(prune(service.root, apply=True)["net_files"], 0)
+
     def test_compact_only_verified_finished_runs_and_resume_unlink(self):
         archive = PORTFOLIO / "compiled-chain/evidence.zip"
         with tempfile.TemporaryDirectory() as tmp, open_source_evidence(archive) as (source, proof):

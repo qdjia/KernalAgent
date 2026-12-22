@@ -80,7 +80,9 @@ uv run --no-sync kernalagent artifacts prune --root results/w --dry-run
 
 默认仅预览。确认没有外部脚本直接读取展开文件后，才将 `--dry-run` 改为 `--apply`。清理限于指定工作台中已登记、完成、可加锁并通过核验的源码任务。跳过联接和符号链接。历史研究与模型资产请保留原目录。
 
-新建的接入、图分析、候选生成和反馈评测使用同一文件系统上的硬链接，为同一个归档保留任务 ID 与评测名。请在 NTFS 上运行，并把这两个路径当作只读证据。复制到其他磁盘时仅需保留评测名对应的 ZIP 和该评测的计划、统计文件。
+接入、图分析、候选生成和反馈评测先保存任务 ID、原始墙钟和峰值显存，再发布具名 ZIP。优先用硬链接，权限或文件系统受限时改用目标目录内的临时副本，核对 SHA-256 后改名。两个路径都应视为只读。发布中断可按相同命令和目录重试，已有成本记录的实验不会重测，异名内容冲突会报错。
+
+归档损坏时状态为 `invalid_evidence`。只有仍保有完整散落证据时，才可用 `uv run --no-sync kernalagent artifacts recover $id --root results/w`。核验完整替代包与运行身份后，原件保存在同目录的 `evidence.damaged`。只有损坏 ZIP 时需要从备份恢复。
 
 ## 复核计算图和优化机会
 
@@ -156,7 +158,7 @@ uv run --no-sync kernalagent optimize verify "$id.zip"
 uv run --no-sync kernalagent optimize rebuild "$id.zip"
 ```
 
-`auto` 根据可见活动选择完整入口编译与已有源码候选。单次调用或未观察到多 kernel 链时跳过编译候选。`inductor` 只考虑编译方案。两者都用原始 Eager 作参照，默认进入 feedback，也可选 staged。需要自动输入或独立的 visible、selection、final 合成输入。模型授权不变，模型提案只在 auto 中作为 Eager 候选参与。编译预算限制逻辑方案数，默认 1，设 0 禁止探测及编译。每个方案仍占候选名额。能力探测至多一次，各形状验证和恢复重建单列成本，无硬超时。
+`auto` 根据可见活动选择图生成、完整入口编译与已有源码候选。单次调用或未观察到多 kernel 链时跳过编译候选。`inductor` 只考虑 Inductor，`triton` 只尝试图生成。参照均为原始 Eager，默认进入 feedback，也可选 staged。需要自动输入或独立的 visible、selection、final 合成输入。模型授权不变，编译搜索中的模型提案只在 auto 中作为 Eager 候选参与。编译预算限制逻辑方案数，默认 1，设 0 禁止探测及编译。每个方案仍占候选名额。能力探测至多一次，各形状验证和恢复重建单列成本，无硬超时。
 
 契约 9 在 Visible 分析后才进行必要的编译探测。使用 [torch.compile](https://docs.pytorch.org/docs/2.11/generated/torch.compile.html) 的 Inductor 默认模式、完整图和静态形状。正式计时为无追踪整段入口的 A/A 与交替 A/B，含调用分派与输出整理。分派改变、漂移、数值不符或独立验证失败均不推荐。契约 6–8 归档按原覆盖范围核验，契约 8 仍可续跑。已封存的重建语义错误持续否决该候选，之前提交的配对计入预算，不能用于推荐。
 
@@ -214,6 +216,36 @@ uv run --no-sync kernalagent optimize verify "results/$id.zip"
 独立计时研究使用 `optimize timing-study <spec.json> --output-dir <新目录>`。在原研究配置中指定 `"quality_version": 1`，各原协议沿用其归档块大小，两组均启用正式质量门槛。可用 `additional` 列出额外案例名，并像 `main`、`positive` 一样提供 `bundle` 和 `candidate`。只按主案例可见基线的 A/A 阈值从预设块大小中选择，随后冻结，轮换执行。相同实现负对照沿用主案例输入。研究结果不会改写生产计时配置。
 
 评测保存三种本地策略的独立运行，原实现是每对 A/B 的同步对照。每任务至多两次尝试，测量不稳定时停止。20 个任务包含 18 个自动接入、1 个显式非连续输入和 1 个 [Transformers 4.57.6 官方 LlamaRMSNorm 回放](portfolio/source-rmsnorm/evidence.zip)。后者将 self 展开为权重和 epsilon，原函数与适配版的误差、上游路径及哈希见捕获记录。它使用已有规则和两个真实场景，没有独立 Final。查看 metrics.json、每项 ZIP 与独立的可见追踪。时间、显存旁路统计来自评测进程，ZIP 复算检查试验记录的一致性。不同策略的单次运行可能受噪声影响。
+
+### 从可见计算图生成 Triton
+
+沿用上面的可选编译环境。在仓库根目录执行以下命令。任务在后台运行，用 `status` 或工作台的运行记录查看。
+
+```powershell
+@'
+import torch
+def boost(x):
+    return (x.sigmoid() * x + x) * 0.5
+'@ | Set-Content -Encoding ascii "$env:TEMP/boost.py"
+$job = uv run --no-sync kernalagent optimize start "$env:TEMP/boost.py" --backend triton --max-candidates 1 --expected-calls 100000 | ConvertFrom-Json
+$id = $job.job.run_id
+uv run --no-sync kernalagent optimize status $id
+# finished 后导出
+uv run --no-sync kernalagent optimize status $id --export "results/$id.zip"
+uv run --no-sync kernalagent optimize verify "results/$id.zip"
+```
+
+契约 10 使用完整的 Visible Graph V2 和实测 GPU 活动。对单一入口、同形状连续 CUDA FP16/FP32 张量、单一新张量返回值，按依赖顺序生成加减乘除、取负、绝对值、ReLU、sigmoid、SiLU、exp 和显式精度转换的组合。用 FP32 算术，每个半精度节点结果舍入回 FP16，禁止乘加收缩。固定 256 元素一块，尾块掩码，按调用时形状分配输出。动态分支、随机或原地操作、广播、非连续输入、归约和矩阵运算不在生成范围内。自动推断若产生广播输入，可用等形约束或独立三组输入指定实际工作负载。
+
+代码由确定性生成器产生，无需模型。准备检查记录 JIT 缓存、编译产物哈希和独立追踪的同名 GPU 活动。正式测量检查分派次数与二进制身份。成本中的包装时间已包含 JIT。只有通过独立验收的实现才在归档根目录提供 `candidate.py` 和 `deployment.json`。用 `optimize rebuild` 在匹配环境中重建可信的推荐包。离线 `verify` 从冻结图复算生成代码和判定，不运行用户源码。
+
+```powershell
+# 选用尚不存在的目录
+uv run --no-sync python -m benchmarks.evaluate_triton results/triton-study
+uv run --no-sync python -m benchmarks.evaluate_triton results/triton-study --replay
+```
+
+固定 4 个开发正例、5 个泛化正例与 4 个反例。每例独立进程，最多一个候选、18 对测量。每份 ZIP 可独立核验。`control.json` 另存公开 gate 的三组同输入直接对照样本，回放重算 A/A 门槛和配对判定。此诊断不参与候选选择。相对 Eager 的推荐只适用于对应负载及调用成本假设。
 
 ### 手写 Triton 可行性对照
 

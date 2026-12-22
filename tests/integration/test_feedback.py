@@ -1,5 +1,7 @@
 import io
 import json
+import subprocess
+import sys
 import unittest
 from kernalagent.agent import runner
 from contextlib import redirect_stdout
@@ -164,7 +166,8 @@ class FeedbackTests(SourceFixture, unittest.TestCase):
         from benchmarks import evaluate_feedback as study
 
         root = self.service.root
-        with (patch.object(study, "CASES", {"view": study.CASES["view"]}),
+        with (patch.object(Path, "hardlink_to", side_effect=PermissionError(13, "denied")),
+              patch.object(study, "CASES", {"view": study.CASES["view"]}),
               patch.object(study, "POLICIES", ("feedback",)), redirect_stdout(io.StringIO())):
             schedule = {f"{r}-{n}-{p}": uuid4().hex for r, n, p in study.schedule()}
             save_result(root / "schedule.json", schedule)
@@ -174,8 +177,20 @@ class FeedbackTests(SourceFixture, unittest.TestCase):
                 self.assertEqual(sum("run" in row for row in rows.values()), rep + 1)
                 self.assertEqual(sum("error" in row for row in rows.values()), 2 - rep)
             path = root / "1-view-feedback.zip"
+            with patch.object(study, "run", side_effect=AssertionError("repeated measurement")):
+                before = path.with_suffix(".json").read_bytes()
+                path.unlink()
+                with patch.object(Path, "hardlink_to", side_effect=OSError(5, "I/O error")), self.assertRaises(OSError):
+                    study.collect(root, 1)
+                self.assertFalse(path.exists())
+                study.collect(root, 1)
+                study.collect(root, 1)
+                self.assertEqual(before, path.with_suffix(".json").read_bytes())
             original = path.read_bytes()
             path.write_bytes((root / "0-view-feedback.zip").read_bytes())
+            with self.assertRaisesRegex(ValueError, "target differs"):
+                study.collect(root, 1)
+            self.assertEqual(path.read_bytes(), (root / "0-view-feedback.zip").read_bytes())
             with self.assertRaisesRegex(ValueError, "run_id"):
                 study.replay(root)
             path.write_bytes(original)
@@ -403,6 +418,12 @@ class FeedbackTests(SourceFixture, unittest.TestCase):
         export_source_zip(root)
 
     def test_model_feedback_noop_alias_and_duplicate(self):
+        # A long-lived Windows Kineto session can drop all activity for the single-op
+        # workload. Use a fresh worker, as in production, without synthesizing facts.
+        subprocess.run([sys.executable, "-m", "unittest",
+                        "tests.integration.test_feedback.FeedbackTests.check_model_feedback"], check=True)
+
+    def check_model_feedback(self):
         from benchmarks.evaluate_feedback import workload
 
         calls = []

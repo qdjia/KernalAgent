@@ -1,3 +1,4 @@
+import hashlib
 import json
 import math
 import subprocess
@@ -10,6 +11,7 @@ from kernalagent.benchmarking.costs import CALLS, SAMPLED, assessment, cache_sta
 from kernalagent.benchmarking.experiment import load_object
 from kernalagent.benchmarking.pair import fingerprint
 from kernalagent.runtime.inductor import diagnostics
+from kernalagent.runtime.triton import Direct, symbol
 from kernalagent.runtime.inputs import (OutputMismatch, checked_call, compare_result, inputs_for, load_entry,
                                         validation_case, witness_plan)
 
@@ -29,8 +31,9 @@ def rebuild(archive):
         spec = summary["deployment"]
         if spec["runtime"] != sysinfo() or spec["environment"] != environment():
             return dict(failure="environment_mismatch")
-        base, candidate = [load_entry(p.read_bytes().decode(), p, spec["entry"])
-                           for p in (folder / "original.py", folder / spec["source"])]
+        kernel = symbol(spec["candidate_id"])
+        base, candidate = entries(folder / "original.py", folder / spec["source"], spec["entry"],
+                                  kernel, spec["source_sha256"])
         settings = summary["inputs"]
         plan = load_object(folder / "plan.json")["result"]
         if "alternates" not in plan:
@@ -44,11 +47,12 @@ def rebuild(archive):
                 verify_materialized(case, args, actual, digests)
             except ValueError:
                 return dict(failure="input_mismatch", scenario=name)
-            check, _ = prepare(base, candidate, args, dict(settings, case=validation_case(plan, case)), fingerprint([spec, digests]))
+            config = dict(settings, case=validation_case(plan, case), kernel=kernel)
+            check, _ = prepare(base, candidate, args, config, fingerprint([spec, digests]))
             if not check["passed"]:
                 return dict(failure="validation", scenario=name, kind=check["kind"])
             results[name] = check
-        process = launch(folder, spec["entry"], settings, plan=plan)
+        process = launch(folder, spec["entry"], settings, plan=plan, kernel=kernel, digest=spec["source_sha256"])
         if "failure" in process:
             return process
         fresh = assessment(process, spec, plan["input_digests"])
@@ -126,6 +130,8 @@ def validate_reply(action, request, result, plan):
         else:
             digests = plan["input_digests"]
         spec = dict(scenarios=names, runtime=plan["runtime"], environment=plan["environment"], expected_calls=None)
+        if request.get("kernel"):
+            spec.update(symbol=request["kernel"])
         assessment(result, spec, digests)
     elif action == "rebuild":
         from kernalagent.evidence.verify import open_source_evidence
@@ -147,21 +153,30 @@ def validate_reply(action, request, result, plan):
             check = result["checks"][name]
             if check["passed"] is not True:
                 raise ValueError("failed rebuild")
-            validate_preparation(check, fingerprint([spec, plan["input_digests"][name]]), case=validation_case(plan, case))
+            validate_preparation(check, fingerprint([spec, plan["input_digests"][name]]), case=validation_case(plan, case),
+                                 kernel=symbol(spec["candidate_id"]))
             verify_check(case, check, settings)
         fresh = result["fresh_process"]
         if "failure" in fresh["observed"] or fresh != assessment(fresh["observed"], spec, plan["input_digests"]):
             raise ValueError("invalid rebuild deployment")
 
 
-def launch(folder, entry, settings, *, candidate=None, plan=None):
+def launch(folder, entry, settings, *, candidate=None, plan=None, kernel=None, digest=None):
     # The parent alone uses the frozen plan. Never pass Final to the deployment workload.
     return isolated("measure", dict(original=str((folder / "original.py").resolve()),
-                    candidate=str((candidate or folder / "candidate.py").resolve()), entry=entry,
+                    candidate=str((candidate or folder / "candidate.py").resolve()), entry=entry, kernel=kernel, digest=digest,
                     settings={k: settings[k] for k in ("scenarios", "rtol", "atol")}), plan=plan)
 
 
-def measure(original, candidate, entry, settings):
+def entries(original, candidate, entry, kernel, digest):
+    code = candidate.read_bytes()
+    if digest and hashlib.sha256(code).hexdigest() != digest:
+        raise ValueError("deployment source differs from selected trial")
+    return (load_entry(original.read_bytes().decode(), original, entry),
+            load_entry(code.decode(), candidate, entry, kernel=kernel))
+
+
+def measure(original, candidate, entry, settings, kernel=None, digest=None):
     import torch
     from kernalagent.runtime.inductor import Compiled, environment
     from kernalagent.runtime.trials import sysinfo
@@ -170,10 +185,10 @@ def measure(original, candidate, entry, settings):
         return dict(failure="unavailable", kind="no_cuda", stage="setup")
     runtime = sysinfo()
     caches = cache_state()
-    base, candidate = [load_entry(p.read_bytes().decode(), p, entry)
-                       for p in (Path(original), Path(candidate))]
-    module = sys.modules[candidate.__module__] = ModuleType(candidate.__module__)
-    module.__dict__.update(candidate.__globals__)
+    base, candidate = entries(Path(original), Path(candidate), entry, kernel, digest)
+    if not kernel:
+        module = sys.modules[candidate.__module__] = ModuleType(candidate.__module__)
+        module.__dict__.update(candidate.__globals__)
 
     def timed(fn, args, positions):
         def batch(*values):
@@ -200,7 +215,7 @@ def measure(original, candidate, entry, settings):
         with torch.no_grad():
             torch.cuda.synchronize()
             start = perf_counter()
-            compiled = Compiled(candidate)
+            compiled = Direct(candidate, kernel) if kernel else Compiled(candidate)
             wrapper = (perf_counter() - start) * 1000
             for case in settings["scenarios"]:
                 label, stage, position = case["name"], "inputs", None
@@ -261,7 +276,8 @@ def measure(original, candidate, entry, settings):
     except RuntimeError as exc:
         return dict(failure="execution", kind=type(exc).__name__, stage=stage, scenario=label)
     return dict(runtime=runtime, environment=environment(), caches=caches, calls=CALLS, sampled=list(SAMPLED),
-                wrapper_ms=wrapper, cache_hits=compiled.cached, graphs=compiled.graphs, rows=rows)
+                wrapper_ms=wrapper, cache_hits=compiled.cached, graphs=compiled.graphs, rows=rows,
+                **({"symbol": kernel} if kernel else {}))
 
 
 if __name__ == "__main__":

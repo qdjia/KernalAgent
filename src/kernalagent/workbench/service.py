@@ -168,12 +168,12 @@ class Workbench:
         if search not in ("static", "staged", "feedback"):
             raise ValueError("unknown search policy")
         if backend != "eager":
-            if proposal_from or backend == "inductor" and model_proposal:
+            if proposal_from or backend in ("inductor", "triton") and model_proposal:
                 raise ValueError("use auto for live proposals and eager for frozen proposal replay")
             if search == "static":
                 search = "feedback"
         elif expected_calls is not None or compile_budget != 1:
-            raise ValueError("execution budgets require --backend auto or inductor")
+            raise ValueError("execution budgets require --backend auto, inductor or triton")
         if search != "static" and (proposal_from or not intake and "final" not in parsed):
             raise ValueError("staged search requires automatic inputs or visible, selection and final, without replay")
         if execution_feedback and not (search == "feedback" or search == "static" and model_proposal):
@@ -218,7 +218,7 @@ class Workbench:
         if backend != "eager":
             from kernalagent.runtime.inductor import policy
 
-            job["compiler"] = policy(backend, expected_calls, compile_budget)
+            job["compiler"] = policy(backend, expected_calls, compile_budget, version=5 if backend in ("auto", "triton") else 4)
         if search != "static":
             job.update(search=search, trace_feedback=execution_feedback)
         if not proposal_from:
@@ -300,11 +300,15 @@ class Workbench:
             if packed.is_file():
                 from kernalagent.evidence.verify import open_source_evidence
 
-                with open_source_evidence(packed) as (bundle, proof):
-                    if proof["run_id"] != job["run_id"]:
-                        raise ValueError("archive belongs to another run")
-                    summary = load_object(bundle / "summary.json")
-                    committed = proof["pairs"]
+                try:
+                    with open_source_evidence(packed) as (bundle, proof):
+                        if proof["run_id"] != job["run_id"]:
+                            raise ValueError("archive belongs to another run")
+                        summary = load_object(bundle / "summary.json")
+                        committed = proof["pairs"]
+                except ValueError as exc:
+                    job = dict(job, worker="invalid_evidence", error=f"归档核验失败，保留原件并检查备份。{exc}")
+                    return redact(dict(job=job, status="failed", task={}, committed=0))
             else:
                 summary = load_object(directory / "summary.json")
             if "compiler" in summary:

@@ -144,9 +144,9 @@ def show_results(workbench):
 
         try:
             with open_source_evidence(archived) as (source, check):
-                st.success(f"归档核验通过 · {check['pairs']} 个配对")
                 if not case and check["run_id"] != run_id:
                     raise ValueError("archive belongs to another run")
+                st.success(f"归档核验通过 · {check['pairs']} 个配对")
                 show_source_results(source, check["run_id"], archived)
         except (OSError, ValueError, KeyError, BadZipFile) as error:
             st.error(f"源码证据读取失败。{redact(str(error))}")
@@ -224,7 +224,8 @@ def show_source_results(source, run_id, archived=None):
             st.caption("历史归档未采集或尚未执行正式测量")
         st.caption("Profiler 按追踪调用累计设备活动，正式延迟为无追踪 CUDA Events 单次调用。")
     banner = st.success if summary["recommended"] else st.warning
-    banner("推荐 Inductor 执行" if summary.get("deployment") else "推荐补丁" if summary["recommended"] else "保留原实现")
+    banner(f"推荐 {summary['deployment']['config']['backend'].capitalize()} 执行" if summary.get("deployment")
+           else "推荐补丁" if summary["recommended"] else "保留原实现")
     st.caption(summary["reason"])
     if data := summary.get("compiler"):
         st.subheader("执行后端与准备成本")

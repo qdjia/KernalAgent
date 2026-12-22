@@ -1,7 +1,6 @@
-import math
 from kernalagent.agent.feedback import public_history
 from kernalagent.analysis.execution import private_scenarios
-from kernalagent.analysis.graph import VERSION, analyze, ranking
+from kernalagent.analysis.graph import VERSION, analyze, ranking, valid_time
 from kernalagent.benchmarking.pair import fingerprint
 from kernalagent.optimization.generation import apply_edits, ast_id, generation_catalog
 from kernalagent.optimization.proposals import apply_proposal, context_record, proposal_request, validate_edit
@@ -91,7 +90,7 @@ def search_catalog(plan, rewrites, profiles, source, scenarios):
         candidate["opportunities"] = [item["id"] for item in ranked if candidate["id"] in item["strategies"]]
     if "generation" in plan:
         catalog = generation_catalog(catalog, plan, ranked, visible, source, rewrites)
-        return engine.expand(catalog, plan, visible) if "probe" in plan else catalog
+        return engine.expand(catalog, plan, visible, source) if "probe" in plan else catalog
     order = {item["id"]: i for i, item in enumerate(ranked)}
     eligible.sort(key=lambda c: order[c["opportunities"][0]] if c["opportunities"] else len(order))
     if eligible and eligible[0]["opportunities"]:
@@ -112,6 +111,9 @@ def pair_binding(context, candidate, code_hash, label, digests, check, settings)
 
 def implementation(source, entry, item, rewrites):
     key = item.get("implementation", item["id"])
+    if key == "triton":
+        from kernalagent.optimization.fusion import emit
+        return emit(item["program"])
     if key == "original":
         return source
     return apply_edits(source, item["edits"]) if "edits" in item else rewrite_source(source, entry, rewrites[key])
@@ -120,10 +122,14 @@ def implementation(source, entry, item, rewrites):
 def verify_catalog(stored, expected):
     # Only wall time belongs to the original run. All other fields are deterministic.
     if "generation" in expected:
-        elapsed = stored["analysis_ms"]
-        if type(elapsed) not in (int, float) or not math.isfinite(elapsed) or elapsed < 0:
+        expected["analysis_ms"] = stored["analysis_ms"]
+        if not valid_time(expected["analysis_ms"]):
             raise ValueError("invalid generation time")
-        expected["analysis_ms"] = elapsed
+    if "generation_ms" in expected.get("compiler", {}):
+        elapsed = stored["compiler"]["generation_ms"]
+        if not valid_time(elapsed):
+            raise ValueError("invalid kernel generation time")
+        expected["compiler"]["generation_ms"] = elapsed
     if fingerprint(expected) != fingerprint(stored):
         raise ValueError("source search candidates differ from source or measured hotspots")
 

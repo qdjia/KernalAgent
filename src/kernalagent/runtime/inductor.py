@@ -11,18 +11,20 @@ from kernalagent.analysis.activity import capture_trace, read_trace
 from kernalagent.analysis.graph import valid_time
 from kernalagent.benchmarking.costs import assessment, cache_state, estimate
 from kernalagent.benchmarking.pair import fingerprint
+from kernalagent.optimization import fusion
 from kernalagent.runtime.inputs import MAX_WITNESSES, witness_indices
-
+from kernalagent.runtime.triton import Direct, symbol
 
 CONFIG = dict(backend="inductor", mode="default", fullgraph=True, dynamic=False)
 
 
 def policy(request, expected_calls, limit, *, version=4):
-    if request not in ("auto", "inductor") or type(limit) is not int or not 0 <= limit <= 16:
-        raise ValueError("expected auto/inductor and a compile budget of 0..16 plans")
+    backends = ("auto", "inductor", "triton") if version >= 5 else ("auto", "inductor")
+    if request not in backends or type(limit) is not int or not 0 <= limit <= 16:
+        raise ValueError("expected auto/inductor/triton and a compile budget of 0..16 plans")
     if expected_calls is not None and (type(expected_calls) is not int or expected_calls < 1):
         raise ValueError("expected calls must be a positive integer per scenario")
-    return dict(version=version, request=request, expected_calls=expected_calls, limit=limit, config=CONFIG)
+    return dict(version=version, request=request, expected_calls=expected_calls, limit=limit, config=fusion.CONFIG if request == "triton" else CONFIG)
 
 
 def environment():
@@ -102,7 +104,11 @@ def prepare(base, candidate, args, settings, identity):
         namespace.__dict__.update(candidate.__globals__)
         sys.modules[module] = namespace
     try:
-        compiled = Compiled(candidate)
+        kernel = settings.get("kernel")
+        compiled = Direct(candidate, kernel) if kernel else Compiled(candidate)
+        if kernel:
+            phase = "compile"
+            record.update(compiled.warmup(args))
         record["wrapper_ms"] = (perf_counter() - start) * 1000
         phase = "compile"
 
@@ -122,11 +128,15 @@ def prepare(base, candidate, args, settings, identity):
                 torch.cuda.synchronize()
             events = read_trace(trace, set())["activities"]
             record["kernels"] = sum(e["kind"] == "kernel" for e in events) if not failure else None
+            if kernel:
+                record["activity"] = [e["name"] for e in events if e["kind"] == "kernel"]
             if compiled.graphs != 1 or compiled.calls != validation_calls(check) or not record["kernels"]:
                 kind = "recompiled" if compiled.graphs > 1 else "unconfirmed"
                 check = dict(passed=False, kind=kind, reason="expected one full graph and all planned dispatches with GPU work")
+            elif kernel and (record["activity"] != [kernel] or compiled.hashes != {record["binary"]}):
+                check = dict(passed=False, kind="unconfirmed", reason="unexpected Triton binary or GPU activity")
             else:
-                record["actual"] = "inductor"
+                record["actual"] = "triton" if kernel else "inductor"
     except (torch.cuda.OutOfMemoryError, torch.cuda.CudaError, torch.cuda.AcceleratorError):
         raise
     except (RuntimeError, ImportError, OSError, AssertionError, TypeError, ValueError, FailOnRecompileLimitHit) as exc:
@@ -193,7 +203,7 @@ def probe(env):
         return {**result, "free_bytes": torch.cuda.mem_get_info()[0]}
 
 
-def validate_preparation(check, identity, *, case=None, legacy=False):
+def validate_preparation(check, identity, *, case=None, legacy=False, kernel=None):
     record = check["execution"]
     if (record["identity"] != identity or not valid_time(record["elapsed_ms"])
             or any(not valid_time(record[k]) for k in ("first_ms", "wrapper_ms") if k in record)
@@ -216,14 +226,19 @@ def validate_preparation(check, identity, *, case=None, legacy=False):
                                 or not valid_time(w["error"]) for w in rows)
                     or check["cross_call_error"] != max(w["error"] for w in rows)):
                 raise ValueError("missing or inconsistent alternate-input evidence")
+        if kernel and (record["activity"] != [kernel] or record["kernels"] != 1
+                       or record["cache"] not in ("disk", "memory", "compiled")
+                       or not valid_time(record["jit_ms"]) or record["jit_ms"] > record["wrapper_ms"]
+                       or len(bytes.fromhex(record["binary"])) != 32):
+            raise ValueError("unconfirmed Triton compilation or launch")
         expected = 5 if legacy else validation_calls(check)
         if (check.get("kind") or "reason" in check or "failure" in check
-                or not valid_time(check["cross_call_error"]) or record["actual"] != "inductor"
+                or not valid_time(check["cross_call_error"]) or record["actual"] != ("triton" if kernel else "inductor")
                 or record["calls"] != expected or record["graphs"] != 1
-                or len(record["cache_hits"]) != 1 or type(record["kernels"]) is not int or record["kernels"] <= 0
+                or len(record["cache_hits"]) != (0 if kernel else 1) or type(record["kernels"]) is not int or record["kernels"] <= 0
                 or not {"wrapper_ms", "first_ms"} <= record.keys()
                 or record["wrapper_ms"] + record["first_ms"] > record["elapsed_ms"]):
-            raise ValueError("unconfirmed Inductor execution")
+            raise ValueError("unconfirmed compiled execution")
     elif record["actual"] is not None or not check.get("reason") or not check.get("kind"):
         raise ValueError("inconsistent failed compilation")
 
@@ -248,6 +263,15 @@ def exclusion(plan, catalog, visible):
     return None
 
 
+def probe_plan(plan):
+    env = plan["environment"]
+    if plan["compiler"]["request"] != "triton":
+        return probe(env)
+    # Direct JIT is proved by the actual generated launch, never by an Inductor probe.
+    reason = "no_cuda" if not env["cuda"] else None if env["triton"] else "triton_missing"
+    return dict(passed=False, kind=reason, reason=reason) if reason else dict(passed=True, stage="available")
+
+
 def check_policy(plan, catalog, visible):
     config = plan["compiler"]
     expected = policy(config["request"], config["expected_calls"], config["limit"],
@@ -258,6 +282,10 @@ def check_policy(plan, catalog, visible):
     reason = exclusion(plan, catalog, visible)
     if plan["contract"] >= 7 and bool(plan["environment"]) != (reason is None):
         raise ValueError("unexpected compiler environment for probe decision")
+    if not reason and config["request"] == "triton":
+        if capability != probe_plan(plan):
+            raise ValueError("invalid Triton capability record")
+        return
     reason = reason or unavailable(plan["environment"])
     if reason:
         if capability != dict(passed=False, kind=reason, reason=reason):
@@ -266,10 +294,12 @@ def check_policy(plan, catalog, visible):
         validate_preparation(capability, "probe", case=dict(args=[{}, {}]), legacy=plan["contract"] == 6)
 
 
-def expand(catalog, plan, visible):
+def expand(catalog, plan, visible, source=None):
     """Extend the AST-deduplicated catalog with distinct execution identities."""
     config = plan["compiler"]
-    forced = config["request"] == "inductor"
+    direct = config["request"] == "triton"
+    forced = config["request"] != "auto"
+    fusion_reason = None
     eager = catalog["eligible"]
     compiled = []
     hot = [row for profile in visible for row in profile["rows"] if row["cuda_us"]]
@@ -286,7 +316,15 @@ def expand(catalog, plan, visible):
                         top_hotspots=[{k:r[k] for k in ("id","line","operator","cuda_us")} for r in hot[:3]],
                         evidence=[r["id"] for r in hot], cuda_us_by_case={
                             p["name"]: sum(r["cuda_us"] or 0 for r in p["rows"]) for p in visible})
-        for item in [original, *eager]:
+        if config["version"] >= 5 and (direct or not forced):
+            if kernels < 2 or not all(scene["complete"] for scene in catalog["analysis"].values()):
+                fusion_reason = "requires a complete multi-kernel graph"
+            else:
+                try:
+                    compiled.append(fusion.fusion_candidate(source, plan, visible, original))
+                except ValueError as exc:
+                    fusion_reason = str(exc)
+        for item in ([] if direct else [original, *eager]):
             if item["origin"] == "model_generation":
                 continue
             compiled.append(dict(item, id="inductor-" + item["id"], implementation=item["id"],
@@ -295,8 +333,12 @@ def expand(catalog, plan, visible):
                                  risk="Preserve layout, aliases, precision and repeated-call semantics"))
     catalog["eligible"] = compiled if forced else compiled[:1] + eager + compiled[1:]
     catalog["compiler"] = dict(limit=config["limit"], visible_kernels=kernels, excluded=reason)
+    if config["version"] >= 5:
+        catalog["compiler"].update(fusion_excluded=reason or fusion_reason, generation_ms=0)
     catalog["selected"] = next((r["id"] for r in catalog["eligible"]), None)
     catalog["reason"] = reason or "full-graph Inductor plans ranked by visible kernel evidence"
+    if direct or compiled and compiled[0]["implementation"] == "triton":
+        catalog["reason"] = reason or fusion_reason or "fuse the complete visible pointwise chain before library compilation"
     if compiled and plan.get("proposal"):
         catalog["mixed"] = True
     return catalog
@@ -327,10 +369,16 @@ def evaluate(checks, measurements, plan, score, restart_failure=None):
         if value is not None and plan.get("compiler", {}).get("expected_calls"):
             value = min(m["baseline_ms"] / m["candidate_ms"] for m in measurements.values())
         return dict(score=value, outcome=outcome)
-    if any(p["execution"]["graphs"] != 1 or
-           p["execution"]["dispatches"] != p["order"].count("candidate") * p["binding"]["calls_per_arm"]
-           for row in measurements.values() for p in row["pairs"] if "candidate" in p["order"]):
-        return dict(score=None, outcome="measurement_path_changed", economics={})
+    for name, row in measurements.items():
+        info = checks[name]["execution"]
+        for pair in row["pairs"]:
+            arms = pair["order"].count("candidate")
+            if not arms:
+                continue
+            execution = pair["execution"]
+            if (execution["graphs"] != 1 or execution["dispatches"] != arms * pair["binding"]["calls_per_arm"]
+                    or info.get("actual") == "triton" and execution["binaries"] != [info["binary"]]):
+                return dict(score=None, outcome="measurement_path_changed", economics={})
     calls = plan["compiler"]["expected_calls"]
     costs = economics(checks, measurements, calls, legacy=plan.get("contract") == 6) if value is not None else {}
     if None in costs.values() or any(c.get("kind") == "insufficient" for c in checks.values()):
@@ -353,6 +401,8 @@ def deployment_decision(plan, winner, process):
                 expected_calls=plan["compiler"]["expected_calls"], source="candidate.py", inputs="input-spec.json",
                 invocation="torch.compile(entry, **config) under torch.no_grad()", scenarios=list(winner["correctness"]),
                 inputs_sha256=plan["inputs_sha256"], economics=winner["economics"])
+    if symbol(winner["candidate_id"]):
+        result.update(config=fusion.CONFIG, symbol=symbol(winner["candidate_id"]), invocation="entry(*inputs) under torch.no_grad()")
     if plan["contract"] >= 7:
         fresh = assessment(process, result, plan["input_digests"], contract=plan["contract"])
         if fresh["scope"] == "rejected":
@@ -366,10 +416,28 @@ def cost_notes(summary):
     if not probe["passed"]:
         yield f"未启用编译 · {probe['reason']}"
         return
-    yield f"能力探测 {probe['execution']['elapsed_ms']:.2f} ms，单列为搜索开销。"
+    catalog = summary["selection"]
+    if "execution" in probe:
+        yield f"能力探测 {probe['execution']['elapsed_ms']:.2f} ms，单列为搜索开销。"
+    if reason := catalog["compiler"].get("fusion_excluded"):
+        yield f"Triton 未入选 · {reason}"
+    for item in catalog["eligible"]:
+        if item.get("implementation") == "triton":
+            ops = " → ".join(step[0] for step in item["program"]["steps"])
+            yield f"Triton 图生成 · {ops} · BLOCK={fusion.CONFIG['block']} · 生成 {catalog['compiler']['generation_ms']:.2f} ms"
+    for trial in summary["attempts"]:
+        if symbol(trial["candidate_id"]):
+            for label, check in trial["correctness"].items():
+                info = check["execution"]
+                if check["passed"]:
+                    yield (f"{label} · Triton 校验通过 · {info['activity'][0]} · {info['cache']} · "
+                           f"JIT {info['jit_ms']:.2f} ms（计入准备），首发 {info['first_ms']:.3f} ms")
+                else:
+                    yield f"{label} · Triton 未通过 · {check['reason']}"
     if not summary.get("deployment"):
         return
     spec = summary["deployment"]
+    backend = spec["config"]["backend"].capitalize()
     fresh = spec["fresh_process"]
     raw = fresh["observed"]
     if "failure" in raw:
@@ -382,18 +450,18 @@ def cost_notes(summary):
             yield (f"{label} 连续验证 {check['calls']} 次，最大绝对误差 {check['max_abs_error']:.6g}，"
                    f"验证墙钟 {check['elapsed_ms']:.2f} ms。")
     yield (f"新进程实测，每场景 {raw['calls']} 次合计，Eager {fresh['eager_ms']:.2f} ms，"
-           f"Inductor {fresh['compiled_ms']:.2f} ms，含一次包装 {raw['wrapper_ms']:.2f} ms。"
+           f"{backend} {fresh['compiled_ms']:.2f} ms，含一次包装 {raw['wrapper_ms']:.2f} ms。"
            f"编译缓存 / Triton 缓存 {raw['caches']['TORCHINDUCTOR_CACHE_DIR']} / {raw['caches']['TRITON_CACHE_DIR']}，"
-           f"FX 命中 {sum(raw['cache_hits'])}/{raw['graphs']}。")
+           + (f"FX 命中 {sum(raw['cache_hits'])}/{raw['graphs']}。" if raw['cache_hits'] else f"启动 {raw['symbol']}。"))
     model = fresh["estimate"]
     yield (f"相同缓存及负载下估计，每场景持平所需次数 {model['break_even_calls'] or '无'}，"
            f"严格获益所需次数 {model['profitable_calls'] or '无'}。")
     if n := spec["expected_calls"]:
         yield (f"每场景 {n} 次，新进程估算 Eager {model['baseline_total_ms']:.2f} ms，"
-               f"Inductor {model['candidate_total_ms']:.2f} ms。")
+               f"{backend} {model['candidate_total_ms']:.2f} ms。")
 
 
-def restart_records(folder, case, identity, *, legacy=False):
+def restart_records(folder, case, identity, *, legacy=False, kernel=None):
     from kernalagent.runtime.trials import read_checkpoint
 
     prefix = f"restart-{case['name']}-"
@@ -403,7 +471,7 @@ def restart_records(folder, case, identity, *, legacy=False):
         if path not in paths:
             raise ValueError("non-contiguous runtime rebuilds")
         check = read_checkpoint(path, fingerprint([identity, index]))
-        validate_preparation(check, identity, case=case, legacy=legacy)
+        validate_preparation(check, identity, case=case, legacy=legacy, kernel=kernel)
         yield path, check
 
 
@@ -414,10 +482,10 @@ def restart_failure(records):
             return dict(evidence=path.name, kind=check["kind"])
 
 
-def record_restart(folder, case, check, identity):
+def record_restart(folder, case, check, identity, *, kernel=None):
     from kernalagent.runtime.trials import cached
 
-    validate_preparation(check, identity, case=case)
+    validate_preparation(check, identity, case=case, kernel=kernel)
     prefix = f"restart-{case['name']}-"
     index = len(list(folder.glob(prefix + "*.json")))
     path = folder / f"{prefix}{index}.json"

@@ -257,8 +257,8 @@ def alternatives(inputs, case):
             yield i, (*inputs[:i], other, *inputs[i+1:])
 
 
-def load_entry(source, filename, entry):
-    namespace = {"__name__": "kernalagent_user_source", "__file__": str(filename)}
+def load_entry(source, filename, entry, *, kernel=None):
+    namespace = {"__name__": kernel or "kernalagent_user_source", "__file__": str(filename)}
     exec(compile(source, str(filename), "exec"), namespace)
     return namespace[entry]
 

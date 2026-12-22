@@ -28,11 +28,19 @@ def reference(shape):
 
 
 def evaluate(root):
-    root.mkdir(parents=True, exist_ok=False)
+    root.mkdir(parents=True, exist_ok=True)
     service = Workbench(root)
     torch.zeros(1, device="cuda")
-    results = {}
+    path_metrics = root / "metrics.json"
+    results = load_object(path_metrics) if path_metrics.exists() else {}
     for name, case in {**DEV, **BLIND, **NEGATIVE}.items():
+        target = root / f"{name}.zip"
+        if name in results:
+            if results[name].get("success"):
+                publish_study(service.run_dir(results[name]["run_id"]), target)
+            continue
+        if target.exists():
+            raise FileExistsError(target)
         negative = name in NEGATIVE
         if negative:
             syntax, constraints = case
@@ -59,7 +67,10 @@ def evaluate(root):
                 job = service.submit_source(
                     uid, "operator.py", syntax, None, None, "measure", "rules", constraints=constraints
                 )
+            torch.cuda.reset_peak_memory_stats()
+            started = perf_counter()
             run(root, uid, job["attempt"])
+            row.update(wall_ms=(perf_counter() - started)*1000, peak_bytes=torch.cuda.max_memory_allocated())
             folder = service.run_dir(uid)
             state = service.status(uid)
             if state["status"] != "finished":
@@ -81,11 +92,14 @@ def evaluate(root):
                     intake=intake,
                     pairs=summary["completed_pairs"],
                 )
-                publish_study(folder, root / f"{name}.zip")
+                row["run_id"] = uid
+
         except (ValueError, SyntaxError) as exc:
             row["error"] = str(exc)
         print(name, row["success"], row.get("error", ""), flush=True)
-        save_result(root / "metrics.json", results)
+        save_result(path_metrics, results)
+        if row["success"]:
+            publish_study(folder, target)
     return results
 
 

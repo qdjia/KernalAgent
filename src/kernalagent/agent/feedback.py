@@ -92,7 +92,7 @@ def observation(item, choice, trial, code, trace):
                candidate_sha256=trial["candidate_sha256"], ast_sha256=ast_id(code) if code else None,
                outcome=trial["outcome"], check=trial["correctness"].get("visible"))
     if "economics" in trial:
-        row.update(backend="inductor", economics=trial["economics"].get("visible"))
+        row.update(backend="triton" if item.get("implementation") == "triton" else "inductor", economics=trial["economics"].get("visible"))
     if proposal:
         row["edit"] = {k: proposal[k] for k in ("start_line", "end_line", "replacement")}
     elif not code:
@@ -117,7 +117,7 @@ def public_history(history):
     """Exclude execution identities, which also commit to private inputs and run IDs."""
     rows = []
     for row in history[-2:]:
-        if row.get("backend") == "inductor":
+        if row.get("backend"):
             check = row["check"]
             info = {k: v for k, v in check["execution"].items() if k != "identity"}
             public = {k: check[k] for k in ("passed", "kind", "max_abs_error", "rtol", "atol") if k in check}

@@ -58,6 +58,43 @@ class BackendTests(unittest.TestCase):
                     torch.testing.assert_close(storage[:size], eager(x, residual), rtol=.001, atol=.0001)
                     self.assertTrue(storage[size:].isnan().all())
 
+    @unittest.skipUnless(torch.cuda.is_available() and find_spec("triton"), "CUDA compiler required")
+    def test_generated_rounding_tail_and_aliases(self):
+        from kernalagent.analysis.graph import Invocation
+        from kernalagent.optimization.fusion import emit, lower
+        from kernalagent.runtime.inputs import load_entry
+
+        source = "def rounded(x): return (x.half().float() - x).abs()"
+        x = torch.ones(5, device="cuda")
+        graph = Invocation([x])
+        value = x
+        for op, args, kwargs in (
+            (torch.ops.aten._to_copy.default, (), dict(dtype=torch.float16)),
+            (torch.ops.aten._to_copy.default, (), dict(dtype=torch.float32)),
+            (torch.ops.aten.sub.Tensor, (x,), {}),
+            (torch.ops.aten.abs.default, (), {}),
+        ):
+            operands = (value, *args)
+            value = op(*operands, **kwargs)
+            graph.operation(op, 1, operands, kwargs, value)
+        plan = lower(source, "rounded", graph.finish(value))
+        code = emit(plan)
+        self.assertEqual(emit(json.loads(json.dumps(plan))), code)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "candidate.py"
+            path.write_text(code)
+            fn = load_entry(code, path, "rounded")
+            for shape in [(1,), (3, 337), (2, 4, 128)]:
+                x = torch.linspace(.00017, 2.0001, torch.Size(shape).numel(), device="cuda").view(shape)
+                original = x.clone()
+                first = fn(x)
+                second = fn(x)
+                self.assertTrue(torch.equal(first, (x.half().float() - x).abs()))
+                self.assertTrue(torch.equal(x, original))
+                self.assertNotEqual(first.data_ptr(), second.data_ptr())
+            with self.assertRaises(ValueError):
+                fn(x.transpose(1, 2))
+
     def test_probe_protocol(self):
         env = dict(cuda=True, compile_api=True, backends=["inductor"], triton={"triton": "test"})
         x = torch.randn(8)

@@ -282,11 +282,14 @@ def final_validation(directory, context, winner, baseline, entry, settings, plan
         path = directory / winner["folder"] / "candidate.py"
         if sha256(path) != winner["candidate_sha256"]:
             raise ValueError("final candidate fingerprint differs")
-        candidate = load_entry(path.read_bytes().decode(), path, entry)
+        from kernalagent.runtime.triton import symbol
+        kernel = symbol(winner["candidate_id"])
+        candidate = load_entry(path.read_bytes().decode(), path, entry, kernel=kernel)
         if "economics" in winner:
             from kernalagent.runtime.inductor import prepare
 
-            check, _ = prepare(baseline, candidate, args, dict(settings, case=validation_case(plan, settings["final"])),
+            check, _ = prepare(baseline, candidate, args, dict(settings, case=validation_case(plan, settings["final"]),
+                                                               kernel=kernel),
                                final_binding(context, winner, digests))
         else:
             try:
@@ -374,8 +377,10 @@ def verified_final(bundle, plan, settings, context, winner, final):
     check = final["check"]
     if "economics" in winner:
         from kernalagent.runtime.inductor import validate_preparation
+        from kernalagent.runtime.triton import symbol
 
-        validate_preparation(check, binding, case=validation_case(plan, settings["final"]), legacy=plan["contract"] == 6)
+        validate_preparation(check, binding, case=validation_case(plan, settings["final"]), legacy=plan["contract"] == 6,
+                             kernel=symbol(winner["candidate_id"]))
     elif "execution" in check:
         raise ValueError("unexpected compiled final check")
     if final["status"] == "failed" and check["passed"] is False:

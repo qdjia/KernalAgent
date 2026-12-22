@@ -1,16 +1,19 @@
 """Compact completed Workbench source runs only. Never collect by extension or age."""
 
+import errno
 import io
 import os
 import re
 from collections import Counter
 from pathlib import Path
+from shutil import copyfile
 from tempfile import NamedTemporaryFile
 from zipfile import BadZipFile
 
-from kernalagent.benchmarking.experiment import load_object
+from kernalagent.benchmarking.experiment import load_object, save_result
 from kernalagent.benchmarking.pair import execution_lock
 from kernalagent.evidence.archive import source_files, zip_bundle
+from kernalagent.evidence.portfolio import sha256
 from kernalagent.evidence.verify import open_source_evidence
 
 
@@ -40,29 +43,28 @@ def inventory(root):
     return dict(files=files, bytes=size, types=counts, worker_states=jobs, skipped_links=links)
 
 
-def compact(directory, *, apply):
+def compact(directory, *, apply, backup=None):
     """Caller owns worker.lock. Publish the verified ZIP before unlinking identical members."""
     if linked(directory) or any(linked(Path(path) / n) for path, dirs, files in os.walk(directory)
                                 for n in dirs + files):
         raise ValueError("linked run")
     packed = directory / "evidence.zip"
-    existing = packed.exists()
+    existing = packed.exists() and backup is None
     files = source_files(directory)
-    if not files:
-        return 0, 0
     if any(path.stat().st_nlink > 1 for path in files):
         raise ValueError("shared files in run")
     if not existing and not (directory / "summary.json").is_file():
         raise ValueError("run is incomplete")
-    data = packed.read_bytes() if existing else zip_bundle(directory, files)
-    with open_source_evidence(io.BytesIO(data)) as (bundle, proof):
+    data = None if existing else zip_bundle(directory, files)
+    with open_source_evidence(packed if existing else io.BytesIO(data)) as (bundle, proof):
         if proof["run_id"] != directory.name:
             raise ValueError("run identity differs")
         for path in files:
-            if path.read_bytes() != (bundle / path.relative_to(directory)).read_bytes():
+            member = bundle / path.relative_to(directory)
+            if not member.is_file() or path.read_bytes() != member.read_bytes():
                 raise ValueError("run changed since export")
         saving = sum(path.stat().st_size for path in files) - (0 if existing else len(data))
-        if saving <= 0:
+        if not files:
             return 0, 0
         if apply:
             if not existing:
@@ -70,6 +72,8 @@ def compact(directory, *, apply):
                     temp = Path(tmp.name)
                     tmp.write(data)
                 try:
+                    if backup:
+                        packed.rename(backup)
                     temp.replace(packed)
                 finally:
                     temp.unlink(missing_ok=True)
@@ -78,12 +82,62 @@ def compact(directory, *, apply):
     return len(files) - int(not existing), saving
 
 
+def recover_archive(root, uid):
+    """Explicit repair only. Preserve the unreadable original and verify loose evidence first."""
+    if not re.fullmatch("[0-9a-f]{32}", uid):
+        raise ValueError("expected a workbench run ID")
+    folder, directory = root / ".jobs" / uid, root / uid
+    packed = directory / "evidence.zip"
+    backup = directory / "evidence.damaged"
+    if any(linked(p) for p in (folder.parent, folder, directory, folder / "worker.lock",
+                               directory / "optimization.lock", folder / "job.json", packed, backup)):
+        raise ValueError("linked run")
+    with execution_lock(folder / "worker.lock"), execution_lock(directory / "optimization.lock"):
+        job = load_object(folder / "job.json")
+        if job.get("kind") != "source" or job["run_id"] != uid or backup.exists():
+            raise ValueError("expected source job without prior backup")
+        try:
+            with open_source_evidence(packed):
+                pass
+        except ValueError:
+            compact(directory, apply=True, backup=backup)
+        else:
+            raise ValueError("archive is valid; refusing replacement")
+        save_result(folder / "job.json", dict(job, worker="finished", error=None))
+        return dict(run_id=uid, backup=backup.name)
+
+
 def publish_study(directory, target):
-    """Give a completed research run a replay name without storing a second ZIP."""
-    with execution_lock(directory.parent / ".jobs" / directory.name / "worker.lock"):
-        with execution_lock(directory / "optimization.lock"):
-            compact(directory, apply=True)
-            target.hardlink_to(directory / "evidence.zip")
+    """Publish under a stable name. A retry never runs the experiment."""
+    if linked(target):
+        raise ValueError("linked study target")
+    lock = directory.parent / ".jobs" / directory.name / "worker.lock"
+    with execution_lock(lock), execution_lock(directory / "optimization.lock"):
+        compact(directory, apply=True)
+        source = directory / "evidence.zip"
+        digest = sha256(source)
+        if not target.exists():
+            try:
+                target.hardlink_to(source)
+            except OSError as exc:
+                if (not isinstance(exc, PermissionError)
+                        and exc.errno not in (errno.EACCES, errno.EPERM, errno.EXDEV, errno.ENOTSUP, errno.ENOSYS)
+                        and getattr(exc, "winerror", None) not in (1, 5, 17, 50, 1314)):
+                    raise
+                with NamedTemporaryFile(dir=target.parent, delete=False) as stream:
+                    temp = Path(stream.name)
+                try:
+                    copyfile(source, temp)
+                    if sha256(temp) != digest:
+                        raise ValueError("study copy differs")
+                    # Windows rename refuses to replace an existing destination.
+                    if target.exists():
+                        raise FileExistsError(target)
+                    temp.rename(target)
+                finally:
+                    temp.unlink(missing_ok=True)
+        if sha256(target) != digest:
+            raise ValueError("study target differs from sealed run")
 
 
 def prune(root, *, apply=False):

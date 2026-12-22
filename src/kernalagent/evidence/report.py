@@ -7,7 +7,7 @@ from kernalagent.runtime.trials import trial_pairs
 def report_heading(summary):
     recommendation = "推荐补丁" if summary["recommended"] else "保留原实现"
     if "deployment" in summary:
-        recommendation = "推荐按执行说明使用 Inductor"
+        recommendation = "推荐按执行说明使用 " + summary["deployment"]["config"]["backend"].capitalize()
     return ["# 源码优化实验", "", f"入口 `{summary['entry']}`。{recommendation}。{summary['reason']}", "",
             "最终计时使用整段入口函数的无追踪 CUDA Events，A/B 每轮执行顺序交替。", ""]
 
@@ -37,10 +37,11 @@ def decision_reason(summary):
         return "Deployment veto: " + " / ".join(str(failure[k]) for k in
                                                 ("failure", "kind", "scenario", "stage", "position", "exit_code") if failure.get(k))
     if "deployment" in summary:
+        backend = summary["deployment"]["config"]["backend"].capitalize()
         if fresh := summary["deployment"].get("fresh_process"):
             if fresh["scope"] == "same_cache_estimate":
-                return "Inductor wins for initialized execution; estimated fresh gain only under matching cache and workload"
-            return "Conditional Inductor gain after initialization and amortization only; fresh deployment not established"
+                return f"{backend} wins for initialized execution; estimated fresh gain only under matching cache and workload"
+            return f"Conditional {backend} gain after initialization and amortization only; fresh deployment not established"
         return ("Inductor wins on estimated total cost for the requested calls per specialization"
                 if summary["deployment"]["expected_calls"] else "Inductor steady gain conditional on each scenario amortizing preparation")
     if summary["selected"] and "compiler" in summary:

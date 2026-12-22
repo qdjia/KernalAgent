@@ -2,7 +2,8 @@ import math
 from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from zipfile import ZipFile
+from zipfile import BadZipFile, ZipFile
+from zlib import error as ZlibError
 from kernalagent.agent.search import CONTRACT, score, search, search_costs, search_limits, visible_score
 from kernalagent.analysis.execution import execution_facts, private_scenarios, validate_execution
 from kernalagent.benchmarking.experiment import load_object
@@ -30,10 +31,15 @@ def open_source_evidence(path):
             yield path, verify_source_evidence(path)
             return
         path = path / "evidence.zip"
-    with TemporaryDirectory(prefix="ka-source-") as temporary, ZipFile(path) as package:
+    with TemporaryDirectory(prefix="ka-source-") as temporary:
         folder = Path(temporary)
-        package.extractall(folder)
-        yield folder, verify_source_evidence(folder)
+        try:
+            with ZipFile(path) as package:
+                package.extractall(folder)
+            proof = verify_source_evidence(folder)
+        except (BadZipFile, ZlibError, EOFError, FileNotFoundError, KeyError, IndexError, TypeError) as exc:
+            raise ValueError(f"invalid source archive ({type(exc).__name__})") from exc
+        yield folder, proof
 
 
 def verify_source_evidence(bundle):
@@ -111,8 +117,9 @@ def verify_trial(bundle, trial, item, syntax, code, filename, plan, context, inp
         if "execution" in check:
             validation = validation_case(plan, case)
             legacy = plan["contract"] == 6
-            engine.validate_preparation(check, check_id, case=validation, legacy=legacy)
-            records = list(engine.restart_records(bundle / folder, validation, check_id, legacy=legacy))
+            kernel = engine.symbol(candidate)
+            engine.validate_preparation(check, check_id, case=validation, legacy=legacy, kernel=kernel)
+            records = list(engine.restart_records(bundle / folder, validation, check_id, legacy=legacy, kernel=kernel))
             for _, restart in records:
                 verify_check(case, restart, inputs)
             if restarts is not None:
@@ -149,7 +156,7 @@ def verify_search(bundle, summary, names, *, publishing=False):
     context = fingerprint(plan)
     if "run_id" in plan and plan["run_id"] != summary["run_id"]:
         raise ValueError("run_id differs from sealed plan")
-    if type(plan["contract"]) is not int or plan["contract"] not in (2, CONTRACT, 4, 5, 6, 7, 8, 9) or plan["contract"] != summary.get("contract", 2):
+    if type(plan["contract"]) is not int or plan["contract"] not in (2, CONTRACT, 4, 5, 6, 7, 8, 9, 10) or plan["contract"] != summary.get("contract", 2):
         raise ValueError("search correctness contract differs")
     if any(plan[key] != summary[key] for key in ("source_sha256", "inputs_sha256", "entry", "runtime", "limits")):
         raise ValueError("source search plan differs from summary")

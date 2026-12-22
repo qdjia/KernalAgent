@@ -91,8 +91,8 @@ def show_source_form(workbench):
     budget_text = budget_cols[1].text_input("配对预算", placeholder="留空则按候选上限分配")
     generation = st.radio("本地生成策略", ["graph", "rules", "local"], horizontal=True,
                           format_func={"graph":"规则与图引导生成", "rules":"仅已有规则", "local":"仅图引导生成"}.get)
-    backend = st.radio("候选执行后端", ["eager", "auto", "inductor"], horizontal=True,
-                       help="auto 同时考虑源码改写与完整图编译。inductor 只测试编译方案。原始参照始终为 Eager。")
+    backend = st.radio("候选执行后端", ["eager", "auto", "inductor", "triton"], horizontal=True,
+                       help="auto 考虑图生成、源码改写与编译。triton 只测试从计算图生成的逐元素融合实现。参照始终为 Eager。")
     compile_budget, calls = 1, None
     if backend != "eager":
         left, right = st.columns(2)

@@ -60,6 +60,14 @@ def collect(root, rep):
         source, inputs, budget = workload(name)
         label = f"{rep}-{name}-{policy}"
         uid = runs[label]
+        side = root / f"{label}.json"
+        if side.is_file():
+            saved = load_object(side)
+            if saved["run_id"] != uid or saved["index"] != index:
+                raise ValueError("side cost identity differs")
+            if "error" not in saved:
+                publish_study(service.run_dir(uid), root / f"{label}.zip")
+            continue
         torch.cuda.reset_peak_memory_stats()
         started = perf_counter()
         with patch("kernalagent.workbench.service.subprocess.Popen"):
@@ -70,11 +78,11 @@ def collect(root, rep):
         cost = dict(run_id=uid, index=index, wall_ms=(perf_counter()-started)*1000, peak_bytes=torch.cuda.max_memory_allocated())
         state = service.status(uid)
         print(label, uid, state["status"], state["job"]["error"], flush=True)
-        if state["status"] == "finished":
-            publish_study(service.run_dir(uid), root / f"{label}.zip")
-        else:
+        if state["status"] != "finished":
             cost["error"] = state["job"]["error"]
-        save_result(root / f"{label}.json", cost)
+        save_result(side, cost)
+        if "error" not in cost:
+            publish_study(service.run_dir(uid), root / f"{label}.zip")
 
 
 def metrics(folder):

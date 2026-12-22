@@ -90,6 +90,8 @@ def measure_pairs(directory, name, functions, inputs, settings, context, progres
                 samples = [measure(functions[role] if role == "baseline" else obj.fn, inputs, settings, costs=costs)
                            for role in order]
                 execution = dict(dispatches=obj.calls-before, graphs=obj.graphs, **costs)
+                if hasattr(obj, "hashes"):
+                    execution["binaries"] = sorted(obj.hashes)
             else:
                 samples = [measure(functions[role], inputs, settings) for role in order]
             result = {"id": pair_id, "phase": phase, "order": order, "samples_ms": samples,
@@ -223,11 +225,11 @@ def read_source_job(job, source_path, inputs_path):
     return source, inputs_text, raw, validate_inputs(raw, source, job["entry"])
 
 
-def save_candidate(folder, job, source, code):
+def save_candidate(folder, job, source, code, *, kernel=None):
     path = folder / "candidate.py"
     freeze_text(path, code)
     freeze_text(folder / "patch.diff", git_diff_without_final_newline(source, code, job["filename"]))
-    return load_entry(code, path, job["entry"]), sha256(path)
+    return load_entry(code, path, job["entry"], kernel=kernel), sha256(path)
 
 
 def legacy_context(record, runtime):

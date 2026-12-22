@@ -15,9 +15,10 @@ def run(root, run_id, attempt, *, archive=False):
     folder = workbench.job_dir(run_id)
     with execution_lock(folder / "worker.lock"):
         job = workbench.read_job(run_id)
-        if job["attempt"] != attempt or job["worker"] == "finished":
+        if job["attempt"] != attempt or (job["worker"] == "finished" and job.get("kind") != "source"):
             return
 
+        finished = job["worker"] in ("finished", "invalid_evidence")
         job["worker"] = "active"
         save_result(folder / "job.json", job)
         try:
@@ -25,9 +26,12 @@ def run(root, run_id, attempt, *, archive=False):
                 from kernalagent.agent.runner import run_source
 
                 directory = workbench.run_dir(run_id)
-                if not (directory / "evidence.zip").is_file():
+                packed = (directory / "evidence.zip").is_file()
+                if not packed and not (directory / "summary.json").is_file():
+                    if finished:
+                        raise ValueError("missing completed evidence")
                     run_source(directory, job, folder / "source.py", folder / "inputs.json")
-                if archive:
+                if archive or packed:
                     from kernalagent.evidence.artifacts import compact
 
                     with execution_lock(directory / "optimization.lock"):

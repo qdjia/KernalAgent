@@ -60,21 +60,41 @@ def cases():
 
 
 def collect(root):
-    root.mkdir(parents=True, exist_ok=False)
+    import torch
+
+    root.mkdir(parents=True, exist_ok=True)
     suite = dict(cases())
-    save_result(root / "suite.json", suite)
+    path = root / "suite.json"
+    if path.exists():
+        if load_object(path) != suite:
+            raise ValueError("graph suite changed")
+    else:
+        save_result(path, suite)
     service = Workbench(root)
     for name, case in suite.items():
+        cost = root / f"{name}.json"
+        target = root / f"{name}.zip"
+        if cost.exists():
+            saved = load_object(cost)
+            if "run_id" in saved:
+                publish_study(service.run_dir(saved["run_id"]), target)
+            continue
+        if target.exists():
+            raise FileExistsError(target)
+        torch.cuda.reset_peak_memory_stats()
+        start = perf_counter()
         uid = uuid4().hex
         with patch("kernalagent.workbench.service.subprocess.Popen"):
             job = service.submit_source(
                 uid, "op.py", case["source"], None, None, "find regions", constraints=case["constraints"]
             )
         run(root, uid, job["attempt"])
+        timing = dict(run_id=uid, wall_ms=(perf_counter() - start)*1000, peak_bytes=torch.cuda.max_memory_allocated())
         state = service.status(uid)
         print(name, state["status"], state["job"]["error"], flush=True)
         if state["status"] == "finished":
-            publish_study(service.run_dir(uid), root / f"{name}.zip")
+            save_result(cost, timing)
+            publish_study(service.run_dir(uid), target)
         else:
             save_result(root / f"{name}.json", state)
 

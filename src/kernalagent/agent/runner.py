@@ -76,7 +76,7 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
         if "compiler" in job:
             if not (staged and independent):
                 raise ValueError("compiled search requires independent staged inputs")
-            if job["compiler"]["version"] not in (3, 4):
+            if job["compiler"]["version"] not in (3, 4, 5):
                 raise ValueError("legacy compile checks are replay-only; submit a new run")
             conditions.update(contract=job["compiler"]["version"] + 5, compiler=job["compiler"],
                               alternates=witness_plan(inputs_settings, conditions["input_digests"]))
@@ -150,14 +150,18 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
             conditions["environment"] = {} if skip else engine.environment()
             conditions["probe"], _ = cached(
                 probe_path, fingerprint(conditions),
-                lambda: dict(passed=False, kind=skip, reason=skip) if skip else engine.probe(conditions["environment"]))
+                lambda: dict(passed=False, kind=skip, reason=skip) if skip else engine.probe_plan(conditions))
             engine.check_policy(conditions, catalog, profiles)
             context = fingerprint(conditions)
             cached(plan_path, context, lambda: conditions)
-            catalog = engine.expand(catalog, conditions, profiles)
+            start = perf_counter()
+            catalog = engine.expand(catalog, conditions, profiles, source)
+            if conditions["contract"] >= 10:
+                catalog["compiler"]["generation_ms"] = (perf_counter() - start) * 1000
         stored, reused = cached(path, context, lambda: catalog)
         if reused:
             verify_catalog(stored, catalog)
+        catalog = stored
         propose_candidate = None
         if proposal_plan:
             hints = [] if "generation" in conditions else sorted(
@@ -234,7 +238,8 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
             code = candidate_code(item)
             if "source_sha256" in item and hashlib.sha256(code.encode()).hexdigest() != item["source_sha256"]:
                 raise ValueError("candidate differs from generated code")
-            candidate, code_hash = save_candidate(folder, job, source, code)
+            kernel = engine.symbol(item["id"])
+            candidate, code_hash = save_candidate(folder, job, source, code, kernel=kernel)
             cases, _ = materialize(screen)
             checks, measurements = {}, {}
             # Compiler searches are staged: exactly one specialization per attempt.
@@ -246,7 +251,7 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
                 nonlocal obj
                 if not compiled:
                     return check_candidate(baseline, candidate, inputs, inputs_settings)
-                check, obj = engine.prepare(baseline, candidate, inputs, dict(inputs_settings, case=validation), check_id)
+                check, obj = engine.prepare(baseline, candidate, inputs, dict(inputs_settings, case=validation, kernel=kernel), check_id)
                 return check
 
             for case, inputs, digests in cases:
@@ -260,7 +265,7 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
                 if compiled != ("execution" in check):
                     raise ValueError("check differs from scheduled backend")
                 if compiled:
-                    engine.validate_preparation(check, check_id, case=validation)
+                    engine.validate_preparation(check, check_id, case=validation, kernel=kernel)
                 if reused:
                     verify_check(case, check, inputs_settings)
                     if legacy and check["passed"]:
@@ -273,12 +278,12 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
                                            checks[case["name"]], inputs_settings)
 
                     if compiled and obj is None:
-                        failure = engine.restart_failure(engine.restart_records(folder, validation, check_id))
+                        failure = engine.restart_failure(engine.restart_records(folder, validation, check_id, kernel=kernel))
                         schedule = list(pair_schedule(case["name"], inputs_settings["rounds"]))
                         if not failure and any("candidate" in roles and not (folder / "pairs" / f"{key}.json").exists()
                                                for key, _, roles in schedule):
                             restart = build()
-                            record = engine.record_restart(folder, validation, restart, check_id)
+                            record = engine.record_restart(folder, validation, restart, check_id, kernel=kernel)
                             failure = engine.restart_failure([record])
                             if not restart["passed"] and not failure:
                                 raise RuntimeError("runtime environment unavailable: " + restart["reason"])
@@ -335,8 +340,9 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
             process_path = directory / "process.json"
             if not process_path.exists() and (interrupted or not incomplete):
                 raise ValueError("missing deployment evidence for published result")
-            process, _ = cached(process_path, process_id,
-                                lambda: deployment.launch(directory, job["entry"], inputs_settings, candidate=candidate_path, plan=conditions))
+            process, _ = cached(process_path, process_id, lambda: deployment.launch(
+                directory, job["entry"], inputs_settings, candidate=candidate_path, plan=conditions,
+                kernel=engine.symbol(winner["candidate_id"]), digest=winner["candidate_sha256"]))
         winner, decision = engine.deployment_decision(conditions, winner, process)
         result.update(decision, selected=winner["candidate_id"] if winner else None)
         names = {path.relative_to(directory).as_posix() for path in directory.rglob("*") if path.is_file()}

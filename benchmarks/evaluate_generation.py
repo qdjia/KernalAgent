@@ -65,12 +65,21 @@ def suite():
 def collect(root):
     import torch
 
-    root.mkdir(parents=True, exist_ok=False)
+    root.mkdir(parents=True, exist_ok=True)
     service = Workbench(root)
     for name, (source, inputs, constraints) in suite():
         for policy in POLICIES:
             uid = uuid4().hex
             label = f"{policy}-{name}"
+            side = root / f"{label}.json"
+            target = root / f"{label}.zip"
+            if side.exists():
+                saved = load_object(side)
+                if "error" not in saved:
+                    publish_study(service.run_dir(saved["run_id"]), target)
+                continue
+            if target.exists():
+                raise FileExistsError(target)
             torch.cuda.reset_peak_memory_stats()
             start = perf_counter()
             with patch("kernalagent.workbench.service.subprocess.Popen"):
@@ -86,15 +95,15 @@ def collect(root):
                     constraints=constraints,
                 )
             run(root, uid, job["attempt"])
-            cost = dict(wall_ms=(perf_counter() - start) * 1000, peak_bytes=torch.cuda.max_memory_allocated())
+            cost = dict(run_id=uid, wall_ms=(perf_counter() - start) * 1000, peak_bytes=torch.cuda.max_memory_allocated())
             state = service.status(uid)
             print(label, state["status"], state["job"]["error"], flush=True)
             if state["status"] != "finished":
-                save_result(root / f"{label}.json", {**cost, "error": state["job"]["error"]})
+                save_result(side, {**cost, "error": state["job"]["error"]})
                 continue
             folder = service.run_dir(uid)
-            publish_study(folder, root / f"{label}.zip")
-            save_result(root / f"{label}.json", cost)
+            save_result(side, cost)
+            publish_study(folder, target)
             if policy == "graph" and name in ("sigmoid", "half", "post", "two"):
                 with open_source_evidence(root / f"{label}.zip") as (sealed, _):
                     for trial in load_object(sealed / "summary.json")["attempts"]:

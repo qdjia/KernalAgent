@@ -5,14 +5,14 @@ from pathlib import Path
 
 import torch
 
-from kernalagent.attention_capture import MODEL, PROMPT, REVISION, generation_inputs, load_smol
-from kernalagent.attention_input import pack_tensor
-from kernalagent.experiment import save_result
-from kernalagent.pair import execution_lock
-from kernalagent.portfolio import sha256
-from kernalagent.source_capture import PROMPT_SOURCE, UPSTREAM
-from kernalagent.source_replay import FORMAT
-from kernalagent.source_runtime import load_entry
+from kernalagent.capture.attention_capture import MODEL, PROMPT, REVISION, generation_inputs, load_smol
+from kernalagent.capture.attention_input import pack_tensor
+from kernalagent.benchmarking.experiment import save_result
+from kernalagent.benchmarking.pair import execution_lock
+from kernalagent.evidence.portfolio import sha256
+from kernalagent.capture.capture import PROMPT_SOURCE, UPSTREAM
+from kernalagent.capture.replay import FORMAT
+from kernalagent.runtime.inputs import load_entry
 
 
 def main():

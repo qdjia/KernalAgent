@@ -59,14 +59,28 @@ uv run --no-sync --env-file .env kernalagent optimize start $src --model-proposa
 $id = "<run_id>"
 uv run --no-sync kernalagent optimize status $id
 uv run --no-sync kernalagent optimize resume $id
-Get-Content -Raw -Encoding UTF8 "results/w/$id/intake.json"
-uv run --no-sync kernalagent optimize start $src --entry transform --inputs "results/w/$id/input-spec.json" --mode rules
+Expand-Archive "results/w/$id/evidence.zip" "results/view-$id"
+Get-Content -Raw -Encoding UTF8 "results/view-$id/intake.json"
+uv run --no-sync kernalagent optimize start $src --entry transform --inputs "results/view-$id/input-spec.json" --mode rules
 uv run --no-sync kernalagent optimize verify .\evidence.zip
 ```
 
-复跑时使用与该任务相同的源码和入口。离线核验检查清单、约束、输入身份、配对和盲测决策的一致性。确认实际张量与计算结果仍需在同一环境重放。冻结接入评测可用 `uv run --no-sync python tests/evaluate_intake.py results/intake-eval` 在新目录执行，分项记录在 `metrics.json`。
+复跑时使用与该任务相同的源码和入口。离线核验检查清单、约束、输入身份、配对和盲测决策的一致性。确认实际张量与计算结果仍需在同一环境重放。冻结接入评测可用 `uv run --no-sync python benchmarks/evaluate_intake.py results/intake-eval` 在新目录执行，分项记录在 `metrics.json`。
 
 规则覆盖末轴手写 Softmax、满足条件的无 mask Attention、Llama RMSNorm 和 Eager GQA。[带 mask 的反例](examples/source/masked_attention.py) 可用于检查适用边界。
+
+### 保存与清理
+
+独立 Worker 在源码任务完成后核验 `results/w/<run_id>/evidence.zip`，先发布归档，再移除归档覆盖且逐字节相同的运行文件。报告、原始配对、失败记录、Final 和部署结论均按原证据契约核验。任务登记、锁和进度留在工作目录。未完成的任务保留检查点。研究脚本可以继续使用展开目录。仅查看结果时用 `optimize status` 或工作台，无需手动解压。
+
+```powershell
+uv run --no-sync kernalagent artifacts inspect --root results
+uv run --no-sync kernalagent artifacts prune --root results/w --dry-run
+```
+
+默认仅预览。确认没有外部脚本直接读取展开文件后，才将 `--dry-run` 改为 `--apply`。清理限于指定工作台中已登记、完成、可加锁并通过核验的源码任务。跳过联接和符号链接。历史研究与模型资产请保留原目录。
+
+新建的接入、图分析、候选生成和反馈评测使用同一文件系统上的硬链接，为同一个归档保留任务 ID 与评测名。请在 NTFS 上运行，并把这两个路径当作只读证据。复制到其他磁盘时仅需保留评测名对应的 ZIP 和该评测的计划、统计文件。
 
 ## 复核计算图和优化机会
 
@@ -75,7 +89,8 @@ uv run --no-sync kernalagent optimize verify .\evidence.zip
 ```powershell
 uv run --no-sync kernalagent optimize graph $id
 uv run --no-sync kernalagent optimize status $id --export .\evidence.zip
-Get-Content "results/w/$id/trials/*/patch.diff"
+Expand-Archive .\evidence.zip "results/diff-$id"
+Get-Content "results/diff-$id/trials/*/patch.diff"
 uv run --no-sync kernalagent optimize graph .\evidence.zip --json
 uv run --no-sync kernalagent optimize verify .\evidence.zip
 ```
@@ -89,8 +104,8 @@ uv run --no-sync kernalagent optimize verify .\evidence.zip
 专项评测使用新目录。首条命令在 CUDA 上执行，第二条只重放封存证据。参考类别、禁止项和目标 ATen 区域在运行前保存到 `suite.json`，逐例结果见 `comparison.json`，额外追踪开销见 `overhead.json`。
 
 ```powershell
-uv run --no-sync python tests/evaluate_graph.py results/graph-eval --overhead
-uv run --no-sync python tests/evaluate_graph.py results/graph-eval --replay
+uv run --no-sync python benchmarks/evaluate_graph.py results/graph-eval --overhead
+uv run --no-sync python benchmarks/evaluate_graph.py results/graph-eval --replay
 ```
 
 启用通用生成前，RTX 4060 Laptop 在图 v2 的一次 20 例复测中，规则覆盖 1 个，19 个有设备热点，14 个有图机会。14 个有人工参考的正例里，按活动耗时排单节点的 Top-1 / Top-3 命中 8 / 12 个，图区域覆盖目标操作的为 14 / 14 个，机会类别命中 13 / 14 个。单节点与区域粒度不同。6 个反例未报机会。参考项不穷举所有可行优化。唯一进入配对的双 Softmax 因配对测量不稳定而停止，本轮没有推荐补丁。
@@ -106,8 +121,8 @@ uv run --no-sync kernalagent optimize status $id
 # 完成后导出到新文件。只有获推荐的任务才在 ZIP 根目录提供 candidate.py 和 patch.diff
 uv run --no-sync kernalagent optimize status $id --export "$id.zip"
 uv run --no-sync kernalagent optimize verify "$id.zip"
-uv run --no-sync python tests/evaluate_generation.py results/generation
-uv run --no-sync python tests/evaluate_generation.py results/generation --replay
+uv run --no-sync python benchmarks/evaluate_generation.py results/generation
+uv run --no-sync python benchmarks/evaluate_generation.py results/generation --replay
 ```
 
 本地生成将可见场景的 ATen 调用、依赖边与入口 AST 对齐。仅对可绑定的直线表达式尝试纯计算复用、重复精度转换复用和二维矩阵乘加合并。复用保留首次舍入。矩阵乘加要求操作数同设备、同浮点类型、连续且偏置广播不扩大输出，激活留在原处。共享输出、动态分支、不能可靠映射的 helper 内部和没有可归因工作的区域会跳过。普通字节估算、Kernel 数和 Profiler 耗时均不作为加速结论。
@@ -158,8 +173,8 @@ uv run --no-sync kernalagent optimize rebuild "$id.zip"
 固定消融使用上方生成评测的 12 份 graph 归档，预先锁定首份候选，空缺时仅比较原始 Eager 和编译版。真实 RMSNorm 用已有采集输入。每轮独立进程分组，轮换任务和对照顺序。A/B 为原始及改写 Eager，C/D 为相应编译版。原始配对与首次成本在各场景 result.json 中。加 `--replay` 可离线复算。
 
 ```powershell
-0..2 | ForEach-Object { uv run --no-sync python tests/evaluate_backend.py results/generation results/arms $_ }
-uv run --no-sync python tests/evaluate_backend.py results/generation results/arms --replay
+0..2 | ForEach-Object { uv run --no-sync python benchmarks/evaluate_backend.py results/generation results/arms $_ }
+uv run --no-sync python benchmarks/evaluate_backend.py results/generation results/arms --replay
 ```
 
 新实验使用空输出目录。固定消融 v2 预先绑定三轮共 18 个分组的身份和环境，每侧预热 48 次，每块 32 次，21 个样本，3 轮配对。离线复算检查完整覆盖、顺序、分派及原始配对。旧消融缺少事前分组身份和逐侧分派，只能核对已有字段。摘要能发现内部矛盾，无法证明采集来源。
@@ -194,11 +209,26 @@ uv run --no-sync kernalagent optimize verify "results/$id.zip"
 
 可选的 `trace.json` 只采集 Visible。新追踪记录三次调用的签名，相同序列只存一份。序列变化时保留分次证据，停用该侧的执行签名比较。在线、续跑、离线复算都先核对源码行、输入摘要、调用次数和设备活动，再使用反馈。旧追踪未保存逐次签名，只能交叉核对已有字段。核验检查证据内部一致性，不能认证采集机器或证明实验真实发生。相同签名也不能证明数值或性能相同。
 
-运行 `uv run --no-sync python tests/evaluate_feedback.py results/feedback` 使用新目录完成 8 例 × 3 种协议 × 3 次轮换顺序的独立进程实验。每次重复单独启动进程，不调用模型。`schedule.json` 预先绑定顺序和唯一运行 ID。加 `--replay` 可离线复核 ZIP，列出缺失项并核对已有汇总。条件加速比只统计获推荐任务，全组几何平均按共同完成任务计算，未推荐计 1×。配对成本来自包内记录。墙钟和峰值显存是按运行 ID 关联的旁路观测，不能从 ZIP 复算。墙钟包含输入、采集、搜索与报告，不含 Python 启动和导出。旧批次无法证明成本与重复顺序的绑定。固定计时和模拟模型只用于机制测试。
+运行 `uv run --no-sync python benchmarks/evaluate_feedback.py results/feedback` 使用新目录完成 8 例 × 3 种协议 × 3 次轮换顺序的独立进程实验。每次重复单独启动进程，不调用模型。`schedule.json` 预先绑定顺序和唯一运行 ID。加 `--replay` 可离线复核 ZIP，列出缺失项并核对已有汇总。条件加速比只统计获推荐任务，全组几何平均按共同完成任务计算，未推荐计 1×。配对成本来自包内记录。墙钟和峰值显存是按运行 ID 关联的旁路观测，不能从 ZIP 复算。墙钟包含输入、采集、搜索与报告，不含 Python 启动和导出。旧批次无法证明成本与重复顺序的绑定。固定计时和模拟模型只用于机制测试。
 
 独立计时研究使用 `optimize timing-study <spec.json> --output-dir <新目录>`。在原研究配置中指定 `"quality_version": 1`，各原协议沿用其归档块大小，两组均启用正式质量门槛。可用 `additional` 列出额外案例名，并像 `main`、`positive` 一样提供 `bundle` 和 `candidate`。只按主案例可见基线的 A/A 阈值从预设块大小中选择，随后冻结，轮换执行。相同实现负对照沿用主案例输入。研究结果不会改写生产计时配置。
 
 评测保存三种本地策略的独立运行，原实现是每对 A/B 的同步对照。每任务至多两次尝试，测量不稳定时停止。20 个任务包含 18 个自动接入、1 个显式非连续输入和 1 个 [Transformers 4.57.6 官方 LlamaRMSNorm 回放](portfolio/source-rmsnorm/evidence.zip)。后者将 self 展开为权重和 epsilon，原函数与适配版的误差、上游路径及哈希见捕获记录。它使用已有规则和两个真实场景，没有独立 Final。查看 metrics.json、每项 ZIP 与独立的可见追踪。时间、显存旁路统计来自评测进程，ZIP 复算检查试验记录的一致性。不同策略的单次运行可能受噪声影响。
+
+### 手写 Triton 可行性对照
+
+在仓库根目录用 Python 3.12 和已有 NVIDIA 环境运行。可选依赖使用锁定的 triton-windows。
+
+```powershell
+uv run --locked --extra cuda --extra compiler python -m benchmarks.triton_reference results/triton.json
+uv run --no-sync kernalagent optimize verify portfolio/compiled-chain/evidence.zip
+```
+
+人工参考核只处理同设备、同形状、连续的 CUDA FP32 或 FP16 向量。FP32 计算 `sigmoid(x) * x + residual` 后转回原 dtype。三组两两对照各自执行 A/A 和交替 A/B。报告区分缓存状态、JIT 或缓存查询、首次同步调用与预热后 CUDA Events。按每组的质量和判定读取结果，不能跨组拼接基线。该参考核不参与自动推荐。
+
+## 代码组织
+
+`cli` 和 `workbench` 提交任务，`agent` 编排搜索，`analysis` 分析源码和执行图，`optimization` 构造候选。`runtime` 管理执行、编译和验证，`benchmarking` 负责测量与成本。`evidence` 通过共享决策函数离线核验和归档。`capture`、`studies` 分别承载采集与研究命令。研究评测在 `benchmarks/`，自动回归运行 `uv run --no-sync python -m unittest discover -s tests`。
 
 ## Agent 如何做决定
 
@@ -224,10 +254,10 @@ uv run --no-sync kernalagent optimize verify "results/$id.zip"
 
 ```powershell
 $study = "results/study-$([guid]::NewGuid().ToString('N'))"
-uv run --no-sync python -m kernalagent.model_transfer survey $model --output "$study.json"
-uv run --no-sync python -m kernalagent.model_transfer plan "$study.json" $study --decode-only --calibrate
-uv run --no-sync python -m kernalagent.model_transfer run $model $study
-uv run --no-sync python -m kernalagent.model_transfer verify $study
+uv run --no-sync python -m kernalagent.studies.model_transfer survey $model --output "$study.json"
+uv run --no-sync python -m kernalagent.studies.model_transfer plan "$study.json" $study --decode-only --calibrate
+uv run --no-sync python -m kernalagent.studies.model_transfer run $model $study
+uv run --no-sync python -m kernalagent.studies.model_transfer verify $study
 ```
 
 省略 `--calibrate` 使用完整配对调度。新诊断从缓存长度区分 Prefill 和 Decode。固定 token 与 greedy 独立重建缓存。新 logits 记录非有限计数与逐元素最大容差余量 `max(abs(actual-expected)-atol-rtol*abs(expected))`，应不大于零。旧包只有保存的通过标志和最大绝对误差，离线不能重做逐元素比较。
@@ -245,7 +275,7 @@ Windows 下若临时目录包含非 ASCII 字符，Kineto 会在当前可写工�
 ```powershell
 $old = "results/replay-$([guid]::NewGuid().ToString('N'))"
 Expand-Archive portfolio/model-transfer/evidence.zip $old
-uv run --no-sync python -m kernalagent.model_transfer replay $old
+uv run --no-sync python -m kernalagent.studies.model_transfer replay $old
 ```
 
 ## RTX 4060 Laptop 实测

@@ -4,15 +4,18 @@
 
 ## 查看案例
 
+Attention 和 Softmax 任务的配对原件及报告分别收在各自的 `records.zip`。核验和工作台会自动展开，沿用原始 SHA-256 清单。其余源码任务可直接用 `kernalagent optimize verify` 读取 ZIP。
+
 | 案例 | 核验对象 |
 |---|---|
+| [逐元素链的编译推荐](compiled-chain/evidence.zip) | 原源码交给 Inductor，核对 18 对原始测量、独立正确性验证及同缓存条件下的部署成本估算。 |
 | [Softmax](source-softmax.zip) · [多候选](source-search/evidence.zip) | 从手写归一化到 `torch.softmax` 的源码、热点、补丁和完整入口计时。多候选包支持 `optimize evaluate` 回放排序。 |
 | [残差更新](source-model-proposal/evidence.zip) · [四次汇总](source-model-proposal/summary.json) | 模型将乘法与加法合为 `torch.addcmul`。合成 FP32 可见输入 4096×2048，留出输入 1536×3584。工作台选择 **残差更新 · 模型提案样例**。 |
 | [Normalized Blend](source-proposal-revision/normalized_blend/evidence.zip) | 修订去掉冗余 `clamp`，两组输入误差为零。可见和本地选择场景分别节省 6.824、10.096 µs，低于 442.096、193.136 µs 门槛，保留原实现。 |
 | [RMSNorm](source-rmsnorm/evidence.zip) · [六次独立复测](source-rmsnorm/calibration/summary.json) | 原权重乘法与类型转换保留，FP32 归一化改用 `rms_norm`。该组独立复测中 Prefill 和 Decode 各 6/6 确认局部加速。 |
 | [Eager Attention](source-eager-attention/evidence.zip) · [四次汇总](source-eager-attention/summary.json) | 在 `repeat_kv` 前捕获 Q/K/V，保留 mask 和 scale。候选分组计算，核对输出和注意力权重。Decode 4/4、Prefill 3/4 超过门槛，后者跨运行收益未确认。 |
 | [模型阶段对照](model-transfer/README.md) | RMSNorm 补丁移回 SmolLM2 后，分别核对 logits、greedy token 和阶段延迟。 |
-| [Attention 任务](attention/report.md) · [恢复记录](attention-studies/recovery.json) · [Softmax 任务](live/report.md) | 计划、决策、审查、预算与实测配对。Attention 的第 13 对在登记前已落盘，恢复复用该对。 |
+| [Attention 任务](attention/records.zip) · [恢复记录](attention-studies/recovery.json) · [Softmax 任务](live/records.zip) | 计划、决策、审查、预算与实测配对。Attention 的第 13 对在登记前已落盘，恢复复用该对。 |
 
 ## 离线核验
 
@@ -43,7 +46,7 @@ Expand-Archive portfolio/source-rmsnorm/evidence.zip $replay
 uv run --no-sync kernalagent optimize start "$replay/original.py" --entry llama_rms_norm --inputs "$replay/input-spec.json" --mode rules --max-candidates 1 --pair-budget 18
 ```
 
-Eager Attention 使用 `source-eager-attention/evidence.zip` 和入口 `llama_eager_attention`。两组输入来自 SmolLM2 第 6 层的 [greedy 生成](../src/kernalagent/attention_capture.py)。回放恢复 FP16 张量和 stride，计时覆盖局部入口含布局转换。基线从 Transformers 4.57.6 的 [LlamaRMSNorm](https://github.com/huggingface/transformers/blob/v4.57.6/src/transformers/models/llama/modeling_llama.py#L62) 与 [eager_attention_forward](https://github.com/huggingface/transformers/blob/v4.57.6/src/transformers/models/llama/modeling_llama.py#L171) 提取，将模块属性改为显式参数。[上游许可](source-rmsnorm/LICENSE-TRANSFORMERS)
+Eager Attention 使用 `source-eager-attention/evidence.zip` 和入口 `llama_eager_attention`。两组输入来自 SmolLM2 第 6 层的 [greedy 生成](../src/kernalagent/capture/attention_capture.py)。回放恢复 FP16 张量和 stride，计时覆盖局部入口含布局转换。基线从 Transformers 4.57.6 的 [LlamaRMSNorm](https://github.com/huggingface/transformers/blob/v4.57.6/src/transformers/models/llama/modeling_llama.py#L62) 与 [eager_attention_forward](https://github.com/huggingface/transformers/blob/v4.57.6/src/transformers/models/llama/modeling_llama.py#L171) 提取，将模块属性改为显式参数。[上游许可](source-rmsnorm/LICENSE-TRANSFORMERS)
 
 重新采集时先[准备权重](../README.md#从固定权重采集并运行)，再运行 `uv run --no-sync kernalagent optimize capture-rmsnorm results/model-assets/smol --output-dir results/rms-capture`，或改用 `capture-eager-attention` 和新的输出目录。
 

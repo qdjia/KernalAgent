@@ -6,11 +6,12 @@ from pathlib import Path
 
 import torch
 
-from kernalagent.experiment import load_object
-from kernalagent.pair import execution_lock
-from kernalagent.portfolio import sha256
-from kernalagent.source_runtime import load_entry, materialize_cases, validate_inputs
-from kernalagent.source_task import check_candidate, verify_source_evidence
+from kernalagent.benchmarking.experiment import load_object
+from kernalagent.benchmarking.pair import execution_lock
+from kernalagent.evidence.portfolio import sha256
+from kernalagent.runtime.inputs import load_entry, materialize_cases, validate_inputs
+from kernalagent.runtime.trials import check_candidate
+from kernalagent.evidence.verify import verify_source_evidence
 
 
 def main():

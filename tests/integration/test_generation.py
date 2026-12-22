@@ -1,13 +1,13 @@
 import json
 import unittest
-from kernalagent.agent import runner
+from kernelagent.agent import runner
 from tests.support.source import SourceFixture, stable_timer
 from unittest.mock import Mock, patch
-from kernalagent.agent.model_api import ModelReply
-from kernalagent.benchmarking.experiment import load_object, save_result
-from kernalagent.benchmarking.pair import fingerprint
-from kernalagent.runtime import trials as source_task
-from kernalagent.evidence.archive import export_source_zip
+from kernelagent.agent.model_api import ModelReply
+from kernelagent.benchmarking.experiment import load_object, save_result
+from kernelagent.benchmarking.pair import fingerprint
+from kernelagent.runtime import trials as source_task
+from kernelagent.evidence.archive import export_source_zip
 
 
 class GenerationTests(SourceFixture, unittest.TestCase):
@@ -47,7 +47,7 @@ class GenerationTests(SourceFixture, unittest.TestCase):
                            "    return indices + 999994 + 1 + 1 + 1 + 1 + 1 + 1\n",
                            max_candidates=1, model_proposal=True)
         root = args[0]
-        with patch("kernalagent.agent.decision.ChatBackend", Backend), patch("kernalagent.agent.runner.measure_pairs") as measure:
+        with patch("kernelagent.agent.decision.ChatBackend", Backend), patch("kernelagent.agent.runner.measure_pairs") as measure:
             runner.run_source(*args)
             measure.assert_not_called()
         summary = load_object(root / "summary.json")
@@ -109,7 +109,7 @@ class GenerationTests(SourceFixture, unittest.TestCase):
             self.assertEqual((len(requests), timer.call_count), before)
             path.write_bytes(original)
 
-        with (patch("kernalagent.agent.decision.ChatBackend", Backend), patch.object(source_task, "save_result", interrupt),
+        with (patch("kernelagent.agent.decision.ChatBackend", Backend), patch.object(source_task, "save_result", interrupt),
               patch.object(source_task, "profile_entry", wraps=source_task.profile_entry) as profile):
             with self.assertRaises(SystemExit):
                 runner.run_source(*args, measure=timer)
@@ -177,10 +177,10 @@ class GenerationTests(SourceFixture, unittest.TestCase):
             if path.name == "choice.json" and content["result"]["candidate_id"] == "proposal-1":
                 raise SystemExit
 
-        with patch("kernalagent.agent.decision.ChatBackend", Backend):
+        with patch("kernelagent.agent.decision.ChatBackend", Backend):
             with patch.object(source_task, "save_result", interrupt), self.assertRaises(SystemExit):
                 runner.run_source(*args, measure=stable_timer)
-            with patch("kernalagent.runtime.trials.profile_entry", side_effect=AssertionError):
+            with patch("kernelagent.runtime.trials.profile_entry", side_effect=AssertionError):
                 runner.run_source(*args, measure=stable_timer)
         summary = load_object(root / "summary.json")
         payload, = requests
@@ -208,7 +208,7 @@ class GenerationTests(SourceFixture, unittest.TestCase):
                              ("return torch.square(x, out=x)", "output writes"),
                              ("fixed = 42\nreturn fixed", "depend on a local tensor"),
                              (None, "keep_original")]:
-            with self.subTest(text=text), patch("kernalagent.agent.decision.ChatBackend", Backend):
+            with self.subTest(text=text), patch("kernelagent.agent.decision.ChatBackend", Backend):
                 replies.append(dict(start_line=3,end_line=3,replacement=text,hypothesis="test") if text else
                                {"keep_original":"No reliable savings."})
                 args = self.submit("import torch\ndef f(x):\n    return (x*x).tanh()\n", max_candidates=1,

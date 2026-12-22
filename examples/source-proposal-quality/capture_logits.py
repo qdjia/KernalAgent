@@ -5,14 +5,14 @@ from pathlib import Path
 
 import torch
 
-from kernalagent.capture.attention_capture import MODEL, PROMPT, REVISION, generation_inputs, load_smol
-from kernalagent.capture.attention_input import pack_tensor
-from kernalagent.benchmarking.experiment import save_result
-from kernalagent.benchmarking.pair import execution_lock
-from kernalagent.evidence.portfolio import sha256
-from kernalagent.capture.capture import PROMPT_SOURCE, UPSTREAM
-from kernalagent.capture.replay import FORMAT
-from kernalagent.runtime.inputs import load_entry
+from kernelagent.capture.attention_capture import MODEL, PROMPT, REVISION, generation_inputs, load_smol
+from kernelagent.capture.attention_input import pack_tensor
+from kernelagent.benchmarking.experiment import save_result
+from kernelagent.benchmarking.pair import execution_lock
+from kernelagent.evidence.portfolio import sha256
+from kernelagent.capture.capture import PROMPT_SOURCE, UPSTREAM
+from kernelagent.capture.replay import FORMAT
+from kernelagent.runtime.inputs import load_entry
 
 
 def main():
@@ -24,7 +24,7 @@ def main():
     parser.add_argument("--tokens", type=int, default=24)
     args = parser.parse_args()
     reference = load_entry(args.source.read_bytes().decode("utf-8"), args.source, args.entry)
-    with execution_lock(Path.home() / ".kernalagent/gpu-benchmark.lock"), torch.inference_mode():
+    with execution_lock(Path.home() / ".kernelagent/gpu-benchmark.lock"), torch.inference_mode():
         model, tokenizer, hashes, version = load_smol(args.model_dir, REVISION, 0, "float16")
         length = args.tokens
         ids, mask = generation_inputs(tokenizer, length, 2)

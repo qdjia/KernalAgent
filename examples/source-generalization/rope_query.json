@@ -93,7 +93,7 @@
           "layer": 6,
           "module": "model.layers.6.self_attn",
           "prompt": "A weather station records temperature and wind every hour. Explain how to summarize a day of measurements and check for missing observations. ",
-          "prompt_source": "KernalAgent attention_capture.py public weather-station fixture (prompt and exact token IDs included)",
+          "prompt_source": "KernelAgent attention_capture.py public weather-station fixture (prompt and exact token IDs included)",
           "prompt_recipe": "bos + repeat tokenizer.encode(prompt), truncate, left pad",
           "assets_sha256": {
             "config.json": "8eb740e8bbe4cff95ea7b4588d17a2432deb16e8075bc5828ff7ba9be94d982a",
@@ -340,7 +340,7 @@
           "layer": 6,
           "module": "model.layers.6.self_attn",
           "prompt": "A weather station records temperature and wind every hour. Explain how to summarize a day of measurements and check for missing observations. ",
-          "prompt_source": "KernalAgent attention_capture.py public weather-station fixture (prompt and exact token IDs included)",
+          "prompt_source": "KernelAgent attention_capture.py public weather-station fixture (prompt and exact token IDs included)",
           "prompt_recipe": "bos + repeat tokenizer.encode(prompt), truncate, left pad",
           "assets_sha256": {
             "config.json": "8eb740e8bbe4cff95ea7b4588d17a2432deb16e8075bc5828ff7ba9be94d982a",

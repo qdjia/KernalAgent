@@ -3,13 +3,13 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from kernalagent.capture.attention import select_backend
-from kernalagent.capture.attention_input import deployment_choice
-from kernalagent.agent.decision import DecisionContext, payload_for, validate_choice
-from kernalagent.benchmarking.experiment import TIMING_METHOD, load_case, save_result
-from kernalagent.agent.facts import fact_table
-from kernalagent.benchmarking.pair import PairSpec, measure_pair
-from kernalagent.benchmarking.rounds import validate_attention_probe
+from kernelagent.capture.attention import select_backend
+from kernelagent.capture.attention_input import deployment_choice
+from kernelagent.agent.decision import DecisionContext, payload_for, validate_choice
+from kernelagent.benchmarking.experiment import TIMING_METHOD, load_case, save_result
+from kernelagent.agent.facts import fact_table
+from kernelagent.benchmarking.pair import PairSpec, measure_pair
+from kernelagent.benchmarking.rounds import validate_attention_probe
 
 try:
     import torch
@@ -62,7 +62,7 @@ class AttentionProbeTests(unittest.TestCase):
 class AttentionReplayTests(unittest.TestCase):
     @staticmethod
     def example():
-        from kernalagent.capture.attention_input import pack_tensor
+        from kernelagent.capture.attention_input import pack_tensor
 
         q = torch.zeros(1, 1, 4, 2).transpose(1, 2)
         k = torch.zeros(1, 3, 2, 2).transpose(1, 2)
@@ -76,7 +76,7 @@ class AttentionReplayTests(unittest.TestCase):
                             (("q", q), ("k", k), ("v", v), ("mask", mask), ("output", expected))}}
 
     def test_single_token_decode_reads_all_valid_keys_after_padding(self):
-        from kernalagent.capture.attention_input import restore_inputs, unpack_tensor, validate_input
+        from kernelagent.capture.attention_input import restore_inputs, unpack_tensor, validate_input
 
         sample = self.example()
         validate_input(sample, [1, 4, 1, 2], "float32")

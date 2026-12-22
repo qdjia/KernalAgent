@@ -6,9 +6,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from kernalagent.benchmarking.experiment import load_object, save_result
-from kernalagent.benchmarking.pair import PairSpec, measure_pair
-from kernalagent.benchmarking.rounds import resume_experiment, run_experiment
+from kernelagent.benchmarking.experiment import load_object, save_result
+from kernelagent.benchmarking.pair import PairSpec, measure_pair
+from kernelagent.benchmarking.rounds import resume_experiment, run_experiment
 
 EXAMPLES = Path(__file__).resolve().parents[2] / "examples"
 BASELINE, CANDIDATE = "torch_builtin", "torch_eager"
@@ -65,7 +65,7 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(len(list((attempts / "000001").glob("2-*.json"))), 0)
 
     def test_two_slots_written_before_commit_can_be_recovered(self):
-        with patch("kernalagent.benchmarking.pair.commit_pair", side_effect=Interrupted):
+        with patch("kernelagent.benchmarking.pair.commit_pair", side_effect=Interrupted):
             with self.assertRaises(Interrupted):
                 self.pair()
         pair = self.pair()
@@ -102,7 +102,7 @@ class RecoveryTests(unittest.TestCase):
     def test_process_exit_releases_pair_lock(self):
         directory = self.root / "synthetic" / "ab" / BASELINE / "1"
         command = [sys.executable, "-c", (
-            "from pathlib import Path; from kernalagent.benchmarking.pair import execution_lock; import sys\n"
+            "from pathlib import Path; from kernelagent.benchmarking.pair import execution_lock; import sys\n"
             "with execution_lock(Path(sys.argv[1])):\n"
             "    print('locked', flush=True)\n"
             "    sys.stdin.readline()\n"
@@ -124,13 +124,13 @@ class RecoveryTests(unittest.TestCase):
             (self.root / name).write_bytes((EXAMPLES / "resnet18" / name).read_bytes())
         plan = self.plan("config.json")
         output = self.root / "run"
-        with patch("kernalagent.benchmarking.rounds.bench", side_effect=Interrupted):
+        with patch("kernelagent.benchmarking.rounds.bench", side_effect=Interrupted):
             with self.assertRaises(Interrupted):
                 run_experiment(plan, self.root, output)
         logits = load_object(self.root / "logits.json")
         logits["values"][0] += 0.25
         save_result(self.root / "logits.json", logits)
-        with patch("kernalagent.benchmarking.rounds.bench") as benchmark:
+        with patch("kernelagent.benchmarking.rounds.bench") as benchmark:
             with self.assertRaisesRegex(ValueError, "input_sha256.*Start in a new run directory"):
                 resume_experiment(output)
             benchmark.assert_not_called()
@@ -144,7 +144,7 @@ class RecoveryTests(unittest.TestCase):
     def test_experiment_resume_reuses_complete_rounds_and_deduplicates_report(self):
         output = self.root / "run"
         self.interrupt_after = 11
-        with patch("kernalagent.benchmarking.rounds.bench", side_effect=self.bench):
+        with patch("kernelagent.benchmarking.rounds.bench", side_effect=self.bench):
             with self.assertRaises(Interrupted):
                 run_experiment(self.plan(str(self.spec.config)), self.root, output)
             self.assertEqual(self.calls, [BASELINE, BASELINE, CANDIDATE, CANDIDATE] * 2 + [BASELINE, CANDIDATE, CANDIDATE])
@@ -166,7 +166,7 @@ class RecoveryTests(unittest.TestCase):
 
     def test_saved_plan_edits_are_rejected(self):
         output = self.root / "run"
-        with patch("kernalagent.benchmarking.rounds.bench", side_effect=Interrupted):
+        with patch("kernelagent.benchmarking.rounds.bench", side_effect=Interrupted):
             with self.assertRaises(Interrupted):
                 run_experiment(self.plan(str(self.spec.config)), self.root, output)
         plan = load_object(output / "plan.json")
@@ -179,14 +179,14 @@ class RecoveryTests(unittest.TestCase):
         config = self.root / "config.json"
         config.write_bytes(self.spec.config.read_bytes())
         output = self.root / "run"
-        with patch("kernalagent.benchmarking.rounds.bench", side_effect=Interrupted):
+        with patch("kernelagent.benchmarking.rounds.bench", side_effect=Interrupted):
             with self.assertRaises(Interrupted):
                 run_experiment(self.plan(config.name), self.root, output)
         changed = load_object(config)
         changed["seed"] += 1
         save_result(config, changed)
         current = hashlib.sha256(config.read_bytes()).hexdigest()
-        with patch("kernalagent.benchmarking.rounds.bench") as benchmark:
+        with patch("kernelagent.benchmarking.rounds.bench") as benchmark:
             with self.assertRaisesRegex(ValueError, f"config_sha256.*{self.spec.config_sha256}.*{current}.*new run directory"):
                 resume_experiment(output)
             benchmark.assert_not_called()
@@ -201,8 +201,8 @@ class RecoveryTests(unittest.TestCase):
 
         output = self.root / "run"
         plan = {**self.plan(str(self.spec.config)), "profile": True}
-        with patch("kernalagent.benchmarking.rounds.bench", side_effect=self.bench), patch(
-            "kernalagent.benchmarking.profiler.collect", side_effect=capture,
+        with patch("kernelagent.benchmarking.rounds.bench", side_effect=self.bench), patch(
+            "kernelagent.benchmarking.profiler.collect", side_effect=capture,
         ) as collector:
             run_experiment(plan, self.root, output)
             resume_experiment(output)

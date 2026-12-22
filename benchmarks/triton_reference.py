@@ -6,12 +6,12 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import perf_counter
 
-from kernalagent.benchmarking.costs import cache_state
-from kernalagent.benchmarking.experiment import save_result
-from kernalagent.benchmarking.pair import execution_lock, fingerprint
-from kernalagent.runtime.inductor import environment, prepare
-from kernalagent.runtime.inputs import inputs_for
-from kernalagent.runtime.trials import check_candidate, measure_pairs, sysinfo
+from kernelagent.benchmarking.costs import cache_state
+from kernelagent.benchmarking.experiment import save_result
+from kernelagent.benchmarking.pair import execution_lock, fingerprint
+from kernelagent.runtime.inductor import environment, prepare
+from kernelagent.runtime.inputs import inputs_for
+from kernelagent.runtime.trials import check_candidate, measure_pairs, sysinfo
 
 BLOCK = 256
 SETTINGS = dict(warmup=12, samples=21, block_size=8, rounds=3, rtol=.001, atol=.0001)
@@ -77,7 +77,7 @@ def main():
     args = parser.parse_args()
     import torch
 
-    with execution_lock(Path.home()/".kernalagent/gpu-benchmark.lock"), torch.no_grad():
+    with execution_lock(Path.home()/".kernelagent/gpu-benchmark.lock"), torch.no_grad():
         env = environment()
         report = dict(environment=env, settings=SETTINGS, block=BLOCK, cases=[], origin="handwritten")
         if not env["cuda"] or not env["triton"]:

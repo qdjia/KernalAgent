@@ -1,9 +1,9 @@
 """The lowering and the evidence contract need no compiler or device."""
 import unittest
 
-from kernalagent.benchmarking.pair import fingerprint
-from kernalagent.optimization.fusion import emit, lower
-from kernalagent.runtime import inductor as engine
+from kernelagent.benchmarking.pair import fingerprint
+from kernelagent.optimization.fusion import emit, lower
+from kernelagent.runtime import inductor as engine
 
 
 class LoweringTests(unittest.TestCase):

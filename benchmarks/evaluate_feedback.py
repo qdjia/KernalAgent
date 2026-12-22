@@ -12,11 +12,11 @@ from time import perf_counter
 from unittest.mock import patch
 from uuid import uuid4
 
-from kernalagent.benchmarking.experiment import load_object, save_result
-from kernalagent.evidence.verify import open_source_evidence
-from kernalagent.evidence.artifacts import publish_study
-from kernalagent.workbench.service import Workbench
-from kernalagent.workbench.worker import run
+from kernelagent.benchmarking.experiment import load_object, save_result
+from kernelagent.evidence.verify import open_source_evidence
+from kernelagent.evidence.artifacts import publish_study
+from kernelagent.workbench.service import Workbench
+from kernelagent.workbench.worker import run
 
 
 POLICIES = ("static", "staged", "feedback")
@@ -70,7 +70,7 @@ def collect(root, rep):
             continue
         torch.cuda.reset_peak_memory_stats()
         started = perf_counter()
-        with patch("kernalagent.workbench.service.subprocess.Popen"):
+        with patch("kernelagent.workbench.service.subprocess.Popen"):
             job = service.submit_source(uid, "op.py", source, inputs, "compute", "reduce whole-entry latency",
                                         search=policy, pair_budget=budget, max_candidates=2,
                                         execution_feedback=policy == "feedback")

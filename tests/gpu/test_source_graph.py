@@ -1,4 +1,4 @@
-from kernalagent.agent import runner
+from kernelagent.agent import runner
 import copy
 import json
 import tempfile
@@ -9,14 +9,14 @@ from uuid import uuid4
 
 import torch
 
-from kernalagent.runtime import trials as source_task
-from kernalagent.analysis.activity import activity_stats, attribute
-from kernalagent.benchmarking.experiment import load_object, save_result
-from kernalagent.benchmarking.pair import fingerprint
-from kernalagent.analysis.graph import analyze, references
-from kernalagent.runtime.inputs import inputs_for, load_entry, profile_entry
-from kernalagent.evidence.archive import export_source_zip
-from kernalagent.workbench.service import Workbench
+from kernelagent.runtime import trials as source_task
+from kernelagent.analysis.activity import activity_stats, attribute
+from kernelagent.benchmarking.experiment import load_object, save_result
+from kernelagent.benchmarking.pair import fingerprint
+from kernelagent.analysis.graph import analyze, references
+from kernelagent.runtime.inputs import inputs_for, load_entry, profile_entry
+from kernelagent.evidence.archive import export_source_zip
+from kernelagent.workbench.service import Workbench
 
 
 class ActivityTests(unittest.TestCase):
@@ -242,7 +242,7 @@ class GraphTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             service = Workbench(folder)
             uid = uuid4().hex
-            with patch("kernalagent.workbench.service.subprocess.Popen"):
+            with patch("kernelagent.workbench.service.subprocess.Popen"):
                 job = service.submit_source(
                     uid,
                     "op.py",

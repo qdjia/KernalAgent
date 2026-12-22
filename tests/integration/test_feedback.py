@@ -3,19 +3,19 @@ import json
 import subprocess
 import sys
 import unittest
-from kernalagent.agent import runner
+from kernelagent.agent import runner
 from contextlib import redirect_stdout
 from functools import partial
 from pathlib import Path
 from tests.support.source import SourceFixture, frozen_profiler, stable_timer
 from unittest.mock import Mock, patch
 from uuid import uuid4
-from kernalagent.agent.model_api import ModelReply
-from kernalagent.benchmarking.experiment import load_object, save_result, save_text
-from kernalagent.benchmarking.pair import fingerprint
-from kernalagent.runtime import intake as source_intake, trials as source_task
-from kernalagent.evidence.archive import export_source_zip
-from kernalagent.workbench.worker import run
+from kernelagent.agent.model_api import ModelReply
+from kernelagent.benchmarking.experiment import load_object, save_result, save_text
+from kernelagent.benchmarking.pair import fingerprint
+from kernelagent.runtime import intake as source_intake, trials as source_task
+from kernelagent.evidence.archive import export_source_zip
+from kernelagent.workbench.worker import run
 
 
 class FeedbackTests(SourceFixture, unittest.TestCase):
@@ -49,7 +49,7 @@ class FeedbackTests(SourceFixture, unittest.TestCase):
         for n in (733, 937):
             uid = uuid4().hex
             spec = {"scenarios": [scene("shown", 16, "float32"), scene("private", n, "float16")]}
-            with patch("kernalagent.workbench.service.subprocess.Popen"):
+            with patch("kernelagent.workbench.service.subprocess.Popen"):
                 job = self.service.submit_source(
                     uid,
                     "op.py",
@@ -62,7 +62,7 @@ class FeedbackTests(SourceFixture, unittest.TestCase):
                     execution_feedback=True,
                 )
             with (
-                patch("kernalagent.agent.decision.ChatBackend", Backend),
+                patch("kernelagent.agent.decision.ChatBackend", Backend),
                 patch.object(runner, "run_source", partial(runner.run_source, measure=flat_timer)),
             ):
                 run(self.service.root, uid, job["attempt"])
@@ -113,7 +113,7 @@ class FeedbackTests(SourceFixture, unittest.TestCase):
                 return original_check(base, candidate, inputs, config)
 
             with self.subTest(case=case), patch.object(source_task, "profile_entry", profile), patch(
-                "kernalagent.agent.runner.check_candidate", check
+                "kernelagent.agent.runner.check_candidate", check
             ):
                 args = self.expert(source, settings)
                 runner.run_source(*args, measure=timer)
@@ -134,7 +134,7 @@ class FeedbackTests(SourceFixture, unittest.TestCase):
 
     def test_earlier_visible_gain_changes_third_candidate(self):
         from benchmarks.evaluate_feedback import workload
-        from kernalagent.agent.feedback import combine
+        from kernelagent.agent.feedback import combine
 
         source, spec, _ = workload("gate")
         source = source.replace("return a + b", "c = x.abs() + x.abs()\n    return a + b + c")
@@ -261,7 +261,7 @@ class FeedbackTests(SourceFixture, unittest.TestCase):
             "names": lambda s, t: t.update(kernel_names=["other"]),
             "copies": lambda s, t: t.update(device_copy_or_set_events=999),
         }
-        with patch("kernalagent.agent.decision.ChatBackend", Backend):
+        with patch("kernelagent.agent.decision.ChatBackend", Backend):
             with patch.object(source_task, "save_result", interrupt), self.assertRaises(SystemExit):
                 runner.run_source(*args, measure=timer)
             original = load_object(path)
@@ -276,7 +276,7 @@ class FeedbackTests(SourceFixture, unittest.TestCase):
                     self.assertFalse(path.with_name("feedback.json").exists())
                     self.assertFalse((root / "trials/02").exists())
             save_result(path, original)
-            with patch("kernalagent.agent.runner.execution_comparison", side_effect=AssertionError):
+            with patch("kernelagent.agent.runner.execution_comparison", side_effect=AssertionError):
                 runner.run_source(*args, measure=timer)
                 runner.run_source(*args, measure=timer)
             timer.assert_not_called()
@@ -329,8 +329,8 @@ class FeedbackTests(SourceFixture, unittest.TestCase):
                 return original_check(base, candidate, inputs, config)
 
             args = self.expert(source, spec_copy, model_proposal=True)
-            with (patch.object(source_task, "profile_entry", profile), patch("kernalagent.agent.decision.ChatBackend", Backend),
-                  patch("kernalagent.agent.runner.check_candidate", check),
+            with (patch.object(source_task, "profile_entry", profile), patch("kernelagent.agent.decision.ChatBackend", Backend),
+                  patch("kernelagent.agent.runner.check_candidate", check),
                   patch.object(source_intake, "check_candidate", wraps=final) as blind):
                 runner.run_source(*args, measure=timer)
                 self.assertEqual(blind.call_count, int(change in ("none", "final")))
@@ -385,7 +385,7 @@ class FeedbackTests(SourceFixture, unittest.TestCase):
                 raise SystemExit
 
         timer = Mock(wraps=stable_timer)
-        with (patch("kernalagent.agent.decision.ChatBackend", Backend), patch.object(source_task, "save_result", interrupt),
+        with (patch("kernelagent.agent.decision.ChatBackend", Backend), patch.object(source_task, "save_result", interrupt),
               patch.object(source_task, "save_text", interrupt),
               patch.object(source_task, "profile_entry", wraps=source_task.profile_entry) as profile):
             for _ in range(len(stops)):
@@ -446,7 +446,7 @@ class FeedbackTests(SourceFixture, unittest.TestCase):
             source = f"import torch\ndef compute(x):\n    return {body}\n"
             args = self.expert(source, json.loads(workload("gate")[1]), generation="rules",
                                model_proposal=True, execution_feedback=True)
-            with self.subTest(outcome=outcome), patch("kernalagent.agent.decision.ChatBackend", Backend):
+            with self.subTest(outcome=outcome), patch("kernelagent.agent.decision.ChatBackend", Backend):
                 runner.run_source(*args, measure=lambda f, x, s: [1.] * s["samples"])
                 summary = load_object(args[0] / "summary.json")
                 self.assertEqual(len(calls), 2)
@@ -476,7 +476,7 @@ class FeedbackTests(SourceFixture, unittest.TestCase):
         for name in ("gate", "dependent"):
             source, spec, _ = workload(name)
             args = self.expert(source, json.loads(spec), model_proposal=True, max_candidates=3)
-            with self.subTest(name=name), patch("kernalagent.agent.decision.ChatBackend", Backend):
+            with self.subTest(name=name), patch("kernelagent.agent.decision.ChatBackend", Backend):
                 runner.run_source(*args, measure=stable_timer)
                 s = load_object(args[0] / "summary.json")
                 self.assertEqual([f["outcome"] for f in s["feedback"]], ["passed", "proposal_rejected", "passed"])

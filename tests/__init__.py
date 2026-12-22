@@ -1,1 +1,1 @@
-"""KernalAgent tests."""
+"""KernelAgent tests."""

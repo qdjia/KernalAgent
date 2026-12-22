@@ -5,17 +5,17 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from kernalagent.capture.attention_input import pack_tensor
-from kernalagent.agent.decision import CallJournal
-from kernalagent.agent.model_api import ModelReply, model_settings
-from kernalagent.evidence.portfolio import sha256
-from kernalagent.optimization.proposals import apply_proposal, propose, visible_evidence
-from kernalagent.capture.replay import captured_digests
-from kernalagent.runtime.inputs import checked_call, measure_entry
-from kernalagent.agent.runner import run_source_search
-from kernalagent.agent.search import search
-from kernalagent.runtime.trials import trial_pairs
-from kernalagent.runtime.trials import check_candidate
+from kernelagent.capture.attention_input import pack_tensor
+from kernelagent.agent.decision import CallJournal
+from kernelagent.agent.model_api import ModelReply, model_settings
+from kernelagent.evidence.portfolio import sha256
+from kernelagent.optimization.proposals import apply_proposal, propose, visible_evidence
+from kernelagent.capture.replay import captured_digests
+from kernelagent.runtime.inputs import checked_call, measure_entry
+from kernelagent.agent.runner import run_source_search
+from kernelagent.agent.search import search
+from kernelagent.runtime.trials import trial_pairs
+from kernelagent.runtime.trials import check_candidate
 
 try:
     import torch
@@ -316,7 +316,7 @@ class ProposalTests(unittest.TestCase):
                     return measure_entry(function, inputs, settings)
 
                 run = root / "run"
-                with patch("kernalagent.runtime.trials.checked_call", side_effect=observe_check):
+                with patch("kernelagent.runtime.trials.checked_call", side_effect=observe_check):
                     run_source_search(run, job, source, spec, measure=measure, backend=Backend())
                 summary = json.loads((run / "summary.json").read_bytes())
                 first, second = summary["attempts"]

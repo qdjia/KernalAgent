@@ -4,11 +4,11 @@ import unittest
 from tests.support.source import solve
 from benchmarks.intake_cases import DEV, NEGATIVE, program
 from pathlib import Path
-from kernalagent.agent.decision import CallJournal
-from kernalagent.agent.model_api import ModelFailure, ModelReply
-from kernalagent.analysis.inference import entries, resolve
-from kernalagent.runtime import intake as source_intake
-from kernalagent.runtime.inputs import inputs_for, validate_inputs
+from kernelagent.agent.decision import CallJournal
+from kernelagent.agent.model_api import ModelFailure, ModelReply
+from kernelagent.analysis.inference import entries, resolve
+from kernelagent.runtime import intake as source_intake
+from kernelagent.runtime.inputs import inputs_for, validate_inputs
 
 
 class StaticIntakeTests(unittest.TestCase):

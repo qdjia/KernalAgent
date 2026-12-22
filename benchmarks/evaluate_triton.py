@@ -10,14 +10,14 @@ from time import perf_counter
 from unittest.mock import patch
 from uuid import uuid4
 
-from kernalagent.benchmarking.experiment import load_object, save_result
-from kernalagent.benchmarking.pair import execution_lock, fingerprint
-from kernalagent.evidence.verify import open_source_evidence
-from kernalagent.runtime import inductor as engine
-from kernalagent.runtime.inputs import inputs_for, load_entry, validation_case
-from kernalagent.runtime.trials import measure_pairs, paired_statistics, pair_schedule, verify_pair_samples
-from kernalagent.workbench.service import Workbench
-from kernalagent.workbench.worker import run
+from kernelagent.benchmarking.experiment import load_object, save_result
+from kernelagent.benchmarking.pair import execution_lock, fingerprint
+from kernelagent.evidence.verify import open_source_evidence
+from kernelagent.runtime import inductor as engine
+from kernelagent.runtime.inputs import inputs_for, load_entry, validation_case
+from kernelagent.runtime.trials import measure_pairs, paired_statistics, pair_schedule, verify_pair_samples
+from kernelagent.workbench.service import Workbench
+from kernelagent.workbench.worker import run
 
 
 # Group membership and expected support are fixed before measurement.
@@ -80,7 +80,7 @@ def contrast(folder, summary):
         (folder / "original.py", None), (folder / trial["folder"] / "candidate.py", engine.symbol(trial["candidate_id"])))]
     result = dict(run_id=summary["run_id"], checks={}, pairs={})
     functions = {"eager": base}
-    with execution_lock(Path.home()/".kernalagent/gpu-benchmark.lock"), torch.no_grad(), TemporaryDirectory() as temp:
+    with execution_lock(Path.home()/".kernelagent/gpu-benchmark.lock"), torch.no_grad(), TemporaryDirectory() as temp:
         for name, fn in (("inductor", base), ("triton", direct)):
             key = engine.symbol(trial["candidate_id"]) if name == "triton" else None
             config = dict(settings, case=validation_case(plan, case), kernel=key)
@@ -106,7 +106,7 @@ def run_case(root, label, task):
     with TemporaryDirectory(dir=root) as tmp:
         work = Workbench(Path(tmp))
         uid = uuid4().hex
-        with patch("kernalagent.workbench.service.subprocess.Popen"):
+        with patch("kernelagent.workbench.service.subprocess.Popen"):
             job = work.submit_source(uid, "op.py", task["source"], json.dumps(task["settings"]), task["entry"],
                                      "Fuse a pointwise chain", backend="triton", **BUDGET)
         run(Path(tmp), uid, job["attempt"], archive=True)

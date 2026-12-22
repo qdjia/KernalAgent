@@ -2,8 +2,8 @@ import json
 import tempfile
 import torch
 import unittest
-from kernalagent.agent import runner
-from kernalagent.benchmarking.costs import CACHES
+from kernelagent.agent import runner
+from kernelagent.benchmarking.costs import CACHES
 from benchmarks.evaluate_feedback import workload
 from copy import deepcopy
 from pathlib import Path
@@ -11,11 +11,11 @@ from tests.support.compiler import Simulated, cli_reply, simulated
 from tests.support.source import frozen_profiler
 from unittest.mock import Mock, patch
 from uuid import uuid4
-from kernalagent.benchmarking.experiment import load_object, save_result
-from kernalagent.benchmarking.pair import fingerprint
-from kernalagent.runtime import deployment, inductor as engine, inputs as source_runtime, trials as source_task
-from kernalagent.evidence.archive import export_source_zip
-from kernalagent.workbench.service import Workbench
+from kernelagent.benchmarking.experiment import load_object, save_result
+from kernelagent.benchmarking.pair import fingerprint
+from kernelagent.runtime import deployment, inductor as engine, inputs as source_runtime, trials as source_task
+from kernelagent.evidence.archive import export_source_zip
+from kernelagent.workbench.service import Workbench
 
 
 @unittest.skipUnless(torch.cuda.is_available(), "CUDA required for the worker harness")
@@ -54,7 +54,7 @@ class CompilerSearchTests(unittest.TestCase):
             export_source_zip(directory)
 
     def test_checks_precede_publication(self):
-        from kernalagent.agent import runner as source_search
+        from kernelagent.agent import runner as source_search
 
         for step in ("accounting", "verify_search", "final", "restart"):
             with self.subTest(step=step):
@@ -175,8 +175,8 @@ class CompilerSearchTests(unittest.TestCase):
             self.launch.assert_not_called()
             export_source_zip(args[0])
 
-        from kernalagent.evidence.artifacts import compact
-        from kernalagent.evidence.verify import open_source_evidence
+        from kernelagent.evidence.artifacts import compact
+        from kernelagent.evidence.verify import open_source_evidence
 
         compact(args[0], apply=True)
         with open_source_evidence(args[0]) as (bundle, proof):
@@ -309,7 +309,7 @@ class CompilerSearchTests(unittest.TestCase):
         settings["scenarios"][1]["seed"] = seed
         settings["final"]["seed"] = seed+1
         uid = uuid4().hex
-        with patch("kernalagent.workbench.service.subprocess.Popen"):
+        with patch("kernelagent.workbench.service.subprocess.Popen"):
             job = self.service.submit_source(uid, "op.py", source, json.dumps(settings), "compute", "test",
                                              backend=backend, expected_calls=expected_calls, **kwargs)
         folder = self.service.job_dir(uid)
@@ -343,8 +343,8 @@ class CompilerSearchTests(unittest.TestCase):
 
                 with patch.object(engine, "probe", wraps=engine.probe) as probe:
                     with (patch.object(source_task, "save_result", interrupt),
-                          patch("kernalagent.agent.runner.freeze_text", interrupt),
-                          patch("kernalagent.agent.runner.save_result", interrupt),
+                          patch("kernelagent.agent.runner.freeze_text", interrupt),
+                          patch("kernelagent.agent.runner.save_result", interrupt),
                           self.assertRaises(InterruptedError)):
                         runner.run_source(*args, measure=timer)
                     if name != "summary":
@@ -399,7 +399,7 @@ class CompilerSearchTests(unittest.TestCase):
         export_source_zip(args[0])
 
     def test_hidden_scope_and_model_reservation(self):
-        from kernalagent.agent.model_api import ModelReply
+        from kernelagent.agent.model_api import ModelReply
 
         snapshots = []
         for seed in [72, 457]:
@@ -413,7 +413,7 @@ class CompilerSearchTests(unittest.TestCase):
                     requests.append(payload)
                     return ModelReply("{}", {})
 
-            with patch("kernalagent.agent.decision.ChatBackend", Backend):
+            with patch("kernelagent.agent.decision.ChatBackend", Backend):
                 runner.run_source(*args, measure=self.timer)
             result = load_object(args[0] / "summary.json")
             self.assertEqual(len(requests), 1)

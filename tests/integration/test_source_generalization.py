@@ -5,9 +5,9 @@ from pathlib import Path
 from shutil import copyfile, copytree
 from zipfile import ZipFile
 
-from kernalagent.benchmarking.experiment import save_result
-from kernalagent.benchmarking.pair import fingerprint
-from kernalagent.studies.generalization import REPEATS, suite_metrics, summarize_suite
+from kernelagent.benchmarking.experiment import save_result
+from kernelagent.benchmarking.pair import fingerprint
+from kernelagent.studies.generalization import REPEATS, suite_metrics, summarize_suite
 
 TESTS = Path(__file__).resolve().parents[1]
 

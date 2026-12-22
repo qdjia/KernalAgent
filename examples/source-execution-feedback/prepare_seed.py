@@ -6,11 +6,11 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
-from kernalagent.agent.model_api import ModelReply
-from kernalagent.evidence.portfolio import sha256
-from kernalagent.runtime.inputs import measure_entry
-from kernalagent.agent.runner import run_source_search
-from kernalagent.evidence.archive import export_source_zip
+from kernelagent.agent.model_api import ModelReply
+from kernelagent.evidence.portfolio import sha256
+from kernelagent.runtime.inputs import measure_entry
+from kernelagent.agent.runner import run_source_search
+from kernelagent.evidence.archive import export_source_zip
 
 
 class ScriptedFirstEdit:

@@ -7,14 +7,14 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from kernalagent.runtime import trials as source_task
-from kernalagent.agent.decision import CallJournal
-from kernalagent.benchmarking.experiment import load_object
-from kernalagent.agent.model_api import ModelReply, model_settings
-from kernalagent.optimization.rules import find_rewrites
-from kernalagent.agent.search import next_turn, review_podium, score, search, search_limits
-from kernalagent.runtime.trials import measure_pairs
-from kernalagent.optimization.catalog import discover_candidates
+from kernelagent.runtime import trials as source_task
+from kernelagent.agent.decision import CallJournal
+from kernelagent.benchmarking.experiment import load_object
+from kernelagent.agent.model_api import ModelReply, model_settings
+from kernelagent.optimization.rules import find_rewrites
+from kernelagent.agent.search import next_turn, review_podium, score, search, search_limits
+from kernelagent.runtime.trials import measure_pairs
+from kernelagent.optimization.catalog import discover_candidates
 
 EXAMPLES = Path(__file__).resolve().parents[2] / "examples" / "source"
 LIMITS = {"max_candidates": 2, "pair_budget": 12, "pairs_per_candidate": 6}

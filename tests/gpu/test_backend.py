@@ -8,15 +8,15 @@ from pathlib import Path
 from tests.support.compiler import cli_reply, simulated
 from unittest.mock import patch
 from uuid import uuid4
-from kernalagent.agent.search import next_turn, score
-from kernalagent.benchmarking.experiment import save_result
-from kernalagent.runtime import deployment, inductor as engine, trials as source_task
+from kernelagent.agent.search import next_turn, score
+from kernelagent.benchmarking.experiment import save_result
+from kernelagent.runtime import deployment, inductor as engine, trials as source_task
 
 
 class BackendTests(unittest.TestCase):
     @unittest.skipUnless(torch.cuda.is_available(), "CUDA required")
     def test_real_dispatch_trace_when_cuda_is_installed(self):
-        from kernalagent.runtime.inputs import profile_entry
+        from kernelagent.runtime.inputs import profile_entry
 
         def operation(x):
             return (x * x + x).clone()
@@ -60,9 +60,9 @@ class BackendTests(unittest.TestCase):
 
     @unittest.skipUnless(torch.cuda.is_available() and find_spec("triton"), "CUDA compiler required")
     def test_generated_rounding_tail_and_aliases(self):
-        from kernalagent.analysis.graph import Invocation
-        from kernalagent.optimization.fusion import emit, lower
-        from kernalagent.runtime.inputs import load_entry
+        from kernelagent.analysis.graph import Invocation
+        from kernelagent.optimization.fusion import emit, lower
+        from kernelagent.runtime.inputs import load_entry
 
         source = "def rounded(x): return (x.half().float() - x).abs()"
         x = torch.ones(5, device="cuda")
@@ -127,8 +127,8 @@ class BackendTests(unittest.TestCase):
             self.assertEqual((record["kind"], record["scenario"]), ("numeric", "visible"))
 
     def test_alternate_holdout_collision(self):
-        from kernalagent.runtime.intake import commitments
-        from kernalagent.runtime.inputs import alternatives, inputs_for, validation_case, witness_plan
+        from kernelagent.runtime.intake import commitments
+        from kernelagent.runtime.inputs import alternatives, inputs_for, validation_case, witness_plan
 
         for seeds, dtype, size in [((7, 11, 334457), "float32", 128), ((2, 3, 4), "bool", 3), ((8, 15, 42), "float32", 256)]:
             with self.subTest(dtype=dtype):
@@ -151,8 +151,8 @@ class BackendTests(unittest.TestCase):
                     witness_plan(settings, digests, sealed=plan)
 
     def test_small_domain_and_wide_signature(self):
-        from kernalagent.runtime.inputs import alternatives, inputs_for, validation_case, witness_plan
-        from kernalagent.runtime.intake import commitments
+        from kernelagent.runtime.inputs import alternatives, inputs_for, validation_case, witness_plan
+        from kernelagent.runtime.intake import commitments
 
         cases = [dict(name=name, seed=seed, args=[dict(scalar=2), dict(dtype="int64", high=1, shape=[2]),
                  dict(dtype="bool", shape=[2], layout="strided")])
@@ -179,7 +179,7 @@ class BackendTests(unittest.TestCase):
         self.assertIn("8/9", check["reason"])
 
     def test_child_transport(self):
-        from kernalagent.runtime.deployment import isolated
+        from kernelagent.runtime.deployment import isolated
 
         for output in (None, b"invalid", b"{}", b"[]"):
             def run(cmd, **kwargs):
@@ -276,7 +276,7 @@ class BackendTests(unittest.TestCase):
         self.assertEqual(check["kind"], "numeric")
 
     def test_alternates(self):
-        from kernalagent.runtime.inputs import alternatives
+        from kernelagent.runtime.inputs import alternatives
 
         def check(op, args, candidate=None, case=None):
             return source_task.check_candidate(op, candidate or op, args, dict(rtol=0, atol=0, case=case),
@@ -296,7 +296,7 @@ class BackendTests(unittest.TestCase):
         self.assertEqual(check(torch.zeros_like, (x,))["kind"], "insufficient")
 
     def test_deployment_cost(self):
-        from kernalagent.benchmarking.costs import assessment, CACHES
+        from kernelagent.benchmarking.costs import assessment, CACHES
 
         spec = dict(runtime={}, environment={}, scenarios=["a", "b"], expected_calls=100)
         row = dict(dispatches=100, inputs=["x"], first=dict(eager_ms=2,compiled_ms=50,error=0),

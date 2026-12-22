@@ -3,22 +3,22 @@ import json
 import sys
 import torch
 import unittest
-from kernalagent.agent import runner
+from kernelagent.agent import runner
 from benchmarks.intake_cases import DEV, NEGATIVE, program
 from contextlib import redirect_stdout
 from functools import partial
-from kernalagent import main
+from kernelagent import main
 from tests.support.source import SourceFixture, solve, stable_timer
 from unittest.mock import patch
 from uuid import uuid4
-from kernalagent.agent.model_api import ModelReply
-from kernalagent.analysis.inference import infer
-from kernalagent.benchmarking.experiment import load_object, save_result, save_text
-from kernalagent.runtime import intake as source_intake, trials as source_task
-from kernalagent.runtime.inputs import inputs_for, load_entry, validate_inputs
-from kernalagent.evidence.archive import export_source_zip
-from kernalagent.workbench.service import REPO
-from kernalagent.workbench.worker import run
+from kernelagent.agent.model_api import ModelReply
+from kernelagent.analysis.inference import infer
+from kernelagent.benchmarking.experiment import load_object, save_result, save_text
+from kernelagent.runtime import intake as source_intake, trials as source_task
+from kernelagent.runtime.inputs import inputs_for, load_entry, validate_inputs
+from kernelagent.evidence.archive import export_source_zip
+from kernelagent.workbench.service import REPO
+from kernelagent.workbench.worker import run
 
 
 class IntakeTests(SourceFixture, unittest.TestCase):
@@ -149,7 +149,7 @@ class IntakeTests(SourceFixture, unittest.TestCase):
         with patch.object(source_intake, "checked_call", side_effect=RuntimeError("device unavailable")):
             run(self.service.root, uid, job["attempt"])
         self.assertEqual(self.service.status(uid)["status"], "recoverable")
-        with patch("kernalagent.workbench.service.subprocess.Popen"):
+        with patch("kernelagent.workbench.service.subprocess.Popen"):
             self.service.resume(uid)
         run(self.service.root, uid, self.service.read_job(uid)["attempt"])
         self.assertEqual(self.service.status(uid)["status"], "finished")
@@ -159,7 +159,7 @@ class IntakeTests(SourceFixture, unittest.TestCase):
                 {"name": "visible", "args": [{"shape": [4, 32], "dtype": "float32", "device": "cuda"}], "seed": 2}
             ]
         }
-        with patch("kernalagent.workbench.service.subprocess.Popen"):
+        with patch("kernelagent.workbench.service.subprocess.Popen"):
             job = self.service.submit_source(
                 uuid4().hex, "op.py", program(DEV["repair"]), json.dumps(bad), "compute", "test", "rules"
             )
@@ -168,7 +168,7 @@ class IntakeTests(SourceFixture, unittest.TestCase):
         state = self.service.status(uid)
         self.assertEqual(state["status"], "failed")
         self.assertIn("reshape", state["job"]["error"])
-        with patch("kernalagent.workbench.service.subprocess.Popen") as launch:
+        with patch("kernelagent.workbench.service.subprocess.Popen") as launch:
             self.service.resume(uid)
             launch.assert_not_called()
 
@@ -178,12 +178,12 @@ class IntakeTests(SourceFixture, unittest.TestCase):
             uid = job["run_id"]
             with self.subTest(failure=failure):
                 if failure == "analysis":
-                    with patch("kernalagent.optimization.catalog.analyze", side_effect=TypeError("broken graph")):
+                    with patch("kernelagent.optimization.catalog.analyze", side_effect=TypeError("broken graph")):
                         run(self.service.root, uid, job["attempt"])
                     expected = "broken graph"
                 else:
                     with (
-                        patch("kernalagent.agent.runner.search", side_effect=SystemExit),
+                        patch("kernelagent.agent.runner.search", side_effect=SystemExit),
                         self.assertRaises(SystemExit),
                     ):
                         run(self.service.root, uid, job["attempt"])
@@ -193,7 +193,7 @@ class IntakeTests(SourceFixture, unittest.TestCase):
                     saved["result"][0]["graph"]["values"]["i0"]["stride"] = [0, 0]
                     save_result(record, saved)
                     before = record.read_bytes()
-                    with patch("kernalagent.workbench.service.subprocess.Popen"):
+                    with patch("kernelagent.workbench.service.subprocess.Popen"):
                         self.service.resume(uid)
                     run(self.service.root, uid, self.service.read_job(uid)["attempt"])
                     self.assertEqual(record.read_bytes(), before)
@@ -201,7 +201,7 @@ class IntakeTests(SourceFixture, unittest.TestCase):
                 state = self.service.status(uid)
                 self.assertEqual(state["status"], "failed")
                 self.assertIn(expected, state["job"]["error"])
-                with patch("kernalagent.workbench.service.subprocess.Popen") as launch:
+                with patch("kernelagent.workbench.service.subprocess.Popen") as launch:
                     self.service.resume(uid)
                     launch.assert_not_called()
 
@@ -256,7 +256,7 @@ class IntakeTests(SourceFixture, unittest.TestCase):
         ]:
             calls = []
             path = square if "--model-proposal" in flags else competing
-            argv = ["kernalagent", "optimize", "start", str(path), "--root", str(self.service.root), *flags.split()]
+            argv = ["kernelagent", "optimize", "start", str(path), "--root", str(self.service.root), *flags.split()]
             if flags.endswith("rules"):
                 argv.extend(["--constraints", json.dumps({k: {"shape": [4, 32]} for k in ("primary", "secondary")})])
             if path == square:
@@ -264,17 +264,17 @@ class IntakeTests(SourceFixture, unittest.TestCase):
             with (
                 self.subTest(flags=flags, invalid=invalid),
                 patch.object(sys, "argv", argv),
-                patch("kernalagent.agent.decision.ChatBackend", Backend),
+                patch("kernelagent.agent.decision.ChatBackend", Backend),
                 patch.object(runner, "run_source", partial(runner.run_source, measure=stable_timer)),
             ):
-                with patch("kernalagent.workbench.service.subprocess.Popen"), redirect_stdout(io.StringIO()) as out:
+                with patch("kernelagent.workbench.service.subprocess.Popen"), redirect_stdout(io.StringIO()) as out:
                     self.assertEqual(main(), 0)
                 job = json.loads(out.getvalue())["job"]
                 uid = job["run_id"]
                 if flags == "--assist-inputs":
                     with patch.object(source_task, "save_result", interrupt), self.assertRaises(SystemExit):
                         run(self.service.root, uid, job["attempt"])
-                    with patch("kernalagent.workbench.service.subprocess.Popen"):
+                    with patch("kernelagent.workbench.service.subprocess.Popen"):
                         self.service.resume(uid)
                 run(self.service.root, uid, self.service.read_job(uid)["attempt"])
                 state = self.service.status(uid)

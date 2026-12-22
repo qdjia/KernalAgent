@@ -5,9 +5,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from kernalagent.benchmarking.compare import comparable_runs, read_run
-from kernalagent.benchmarking.experiment import BLOCK_TIMING_METHOD, save_result
-from kernalagent.benchmarking.rounds import evaluate, load_plan, run_scenario, validate_plan
+from kernelagent.benchmarking.compare import comparable_runs, read_run
+from kernelagent.benchmarking.experiment import BLOCK_TIMING_METHOD, save_result
+from kernelagent.benchmarking.rounds import evaluate, load_plan, run_scenario, validate_plan
 
 EXAMPLES = Path(__file__).resolve().parents[2] / "examples"
 LEGACY_BASELINE = EXAMPLES / "results" / "softmax-torch-builtin.json"
@@ -71,7 +71,7 @@ class ResultTests(unittest.TestCase):
             "scenarios": [{"name": "test", "config": "softmax.json"}],
         }, EXAMPLES)
         plan["run_id"] = "test-run"
-        with patch("kernalagent.benchmarking.rounds.bench", side_effect=bench_stub):
+        with patch("kernelagent.benchmarking.rounds.bench", side_effect=bench_stub):
             result = run_scenario(plan, plan["scenarios"][0], self.directory / "test")
         a, b = plan["baseline"], plan["candidate"]
         self.assertEqual(order, [a, a, b, b] * 2 + [a, b, b, a])

@@ -7,11 +7,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from kernalagent.benchmarking.experiment import load_object, save_result
-from kernalagent.benchmarking.pair import measure_pair
+from kernelagent.benchmarking.experiment import load_object, save_result
+from kernelagent.benchmarking.pair import measure_pair
 
 try:
-    from kernalagent.agent.task import INCONCLUSIVE, TaskRunner
+    from kernelagent.agent.task import INCONCLUSIVE, TaskRunner
 except ModuleNotFoundError as error:
     if (error.name or "").startswith("langgraph"):
         raise unittest.SkipTest("task tests require the graph extra") from error

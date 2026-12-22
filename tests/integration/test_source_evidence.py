@@ -4,15 +4,15 @@ import unittest
 from pathlib import Path
 from shutil import unpack_archive
 
-from kernalagent.benchmarking.experiment import load_object, save_result, save_text
-from kernalagent.evidence.portfolio import sha256
-from kernalagent.evidence.archive import export_source_zip
-from kernalagent.evidence.artifacts import prune, recover_archive
-from kernalagent.benchmarking.pair import execution_lock
-from kernalagent.studies.calibration import summarize_runs
-from kernalagent.evidence.verify import open_source_evidence, verify_source_evidence
-from kernalagent.runtime.trials import verify_candidate_files
-from kernalagent.workbench.service import SOURCE_CALIBRATIONS, Workbench
+from kernelagent.benchmarking.experiment import load_object, save_result, save_text
+from kernelagent.evidence.portfolio import sha256
+from kernelagent.evidence.archive import export_source_zip
+from kernelagent.evidence.artifacts import prune, recover_archive
+from kernelagent.benchmarking.pair import execution_lock
+from kernelagent.studies.calibration import summarize_runs
+from kernelagent.evidence.verify import open_source_evidence, verify_source_evidence
+from kernelagent.runtime.trials import verify_candidate_files
+from kernelagent.workbench.service import SOURCE_CALIBRATIONS, Workbench
 
 PORTFOLIO = Path(__file__).resolve().parents[2] / "portfolio"
 
@@ -26,7 +26,7 @@ class SourceEvidenceTests(unittest.TestCase):
     def test_corrupt_archive_never_finishes_or_reexecutes(self):
         from unittest.mock import patch
         from zipfile import ZipFile
-        from kernalagent.workbench.worker import run
+        from kernelagent.workbench.worker import run
 
         with tempfile.TemporaryDirectory() as tmp:
             service = Workbench(Path(tmp))
@@ -42,7 +42,7 @@ class SourceEvidenceTests(unittest.TestCase):
                 package.writestr("SHA256SUMS", "abc  original.py\n")
                 package.writestr("original.py", "corrupt")
             for data in (empty, packed.read_bytes(), b"not zip", (PORTFOLIO / "compiled-chain/evidence.zip").read_bytes()):
-                with self.subTest(size=len(data)), patch("kernalagent.agent.runner.run_source", side_effect=AssertionError) as run_gpu:
+                with self.subTest(size=len(data)), patch("kernelagent.agent.runner.run_source", side_effect=AssertionError) as run_gpu:
                     packed.write_bytes(data)
                     save_result(folder / "job.json", dict(worker="finished", run_id=uid, kind="source", attempt="a"))
                     run(service.root, uid, "a", archive=True)

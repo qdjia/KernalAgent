@@ -9,14 +9,14 @@ from pathlib import Path
 from unittest.mock import patch
 from zipfile import ZipFile
 
-from kernalagent.capture.attention_input import pack_tensor
-from kernalagent.capture.replay import captured_digests, restore_capture
-from kernalagent.optimization.rules import find_rewrites, rewrite_source
-from kernalagent.runtime.inputs import check_reference, checked_call, guard, load_entry, materialize_cases, measure_entry, validate_inputs
-from kernalagent.agent.runner import run_source_search
-from kernalagent.runtime.trials import check_candidate, measure_pairs
-from kernalagent.agent.legacy import review_results
-from kernalagent.workbench.service import Workbench
+from kernelagent.capture.attention_input import pack_tensor
+from kernelagent.capture.replay import captured_digests, restore_capture
+from kernelagent.optimization.rules import find_rewrites, rewrite_source
+from kernelagent.runtime.inputs import check_reference, checked_call, guard, load_entry, materialize_cases, measure_entry, validate_inputs
+from kernelagent.agent.runner import run_source_search
+from kernelagent.runtime.trials import check_candidate, measure_pairs
+from kernelagent.agent.legacy import review_results
+from kernelagent.workbench.service import Workbench
 
 try:
     import torch
@@ -131,7 +131,7 @@ class SourceReplayTests(unittest.TestCase):
             run_id = "a" * 32
             capture = self.example()
             raw = {"scenarios": [{"name": "decode", "capture": capture}]}
-            with patch("kernalagent.workbench.service.subprocess.Popen"):
+            with patch("kernelagent.workbench.service.subprocess.Popen"):
                 job = workbench.submit_source(run_id, "fixture.py", self.SOURCE, json.dumps(raw), "forward", "test", "rules")
             folder = workbench.job_dir(run_id)
             capture["args"][2]["scalar"] = 0.002
@@ -211,7 +211,7 @@ class SourceReplayTests(unittest.TestCase):
 
 class RMSNormRuleTests(unittest.TestCase):
     def test_rms_norm_keeps_float_accumulation_and_cast_before_weight(self):
-        from kernalagent.capture.capture import ENTRY, rms_norm_adapter
+        from kernelagent.capture.capture import ENTRY, rms_norm_adapter
 
         class Upstream:
             def forward(self, hidden_states):

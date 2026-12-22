@@ -3,12 +3,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from kernalagent.agent.decision import CallJournal
-from kernalagent.agent.model_api import ModelReply, model_settings
-from kernalagent.evidence.portfolio import sha256
-from kernalagent.analysis.execution import execution_comparison, execution_facts, execution_signature, validate_execution
-from kernalagent.optimization.proposals import propose
-from kernalagent.agent.runner import run_source_search
+from kernelagent.agent.decision import CallJournal
+from kernelagent.agent.model_api import ModelReply, model_settings
+from kernelagent.evidence.portfolio import sha256
+from kernelagent.analysis.execution import execution_comparison, execution_facts, execution_signature, validate_execution
+from kernelagent.optimization.proposals import propose
+from kernelagent.agent.runner import run_source_search
 
 try:
     import torch
@@ -30,7 +30,7 @@ class SourceExecutionTests(unittest.TestCase):
     @unittest.skipUnless(torch is not None and torch.cuda.is_available(), "CUDA required")
     def test_variable_invocations_do_not_claim_a_repeated_sequence(self):
         from benchmarks.evaluate_feedback import workload
-        from kernalagent.runtime.inputs import validate_inputs
+        from kernelagent.runtime.inputs import validate_inputs
 
         source = "import torch\nturn = iter([True, False, True])\ndef compute(x):\n    return x.sin() if next(turn) else x.cos().abs()"
         raw = json.loads(workload("gate")[1])

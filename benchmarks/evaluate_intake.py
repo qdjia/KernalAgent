@@ -9,13 +9,13 @@ from uuid import uuid4
 import torch
 
 from intake_cases import DEV, BLIND, NEGATIVE, program
-from kernalagent.benchmarking.experiment import load_object, save_result
-from kernalagent.analysis.inference import resolve
-from kernalagent.runtime.intake import probe
-from kernalagent.runtime.inputs import load_entry, validate_inputs
-from kernalagent.evidence.artifacts import publish_study
-from kernalagent.workbench.service import Workbench
-from kernalagent.workbench.worker import run
+from kernelagent.benchmarking.experiment import load_object, save_result
+from kernelagent.analysis.inference import resolve
+from kernelagent.runtime.intake import probe
+from kernelagent.runtime.inputs import load_entry, validate_inputs
+from kernelagent.evidence.artifacts import publish_study
+from kernelagent.workbench.service import Workbench
+from kernelagent.workbench.worker import run
 
 
 def reference(shape):
@@ -63,7 +63,7 @@ def evaluate(root):
                     validate_inputs({"scenarios": [spec]}, syntax, fn.name)
                     row[strategy] = probe(function, path, spec)
             # This process is the worker. Avoid a second concurrent background worker.
-            with patch("kernalagent.workbench.service.subprocess.Popen"):
+            with patch("kernelagent.workbench.service.subprocess.Popen"):
                 job = service.submit_source(
                     uid, "operator.py", syntax, None, None, "measure", "rules", constraints=constraints
                 )

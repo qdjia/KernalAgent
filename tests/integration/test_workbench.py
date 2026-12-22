@@ -1,12 +1,12 @@
 import shutil
 import tempfile
 import unittest
-from kernalagent.evidence.portfolio import expanded_evidence
+from kernelagent.evidence.portfolio import expanded_evidence
 from pathlib import Path
 from unittest.mock import patch
 
-from kernalagent.evidence.archive import redact
-from kernalagent.workbench.service import (DEMO, PLANS, REPO, SOURCE_CALIBRATIONS, SOURCE_DEMOS,
+from kernelagent.evidence.archive import redact
+from kernelagent.workbench.service import (DEMO, PLANS, REPO, SOURCE_CALIBRATIONS, SOURCE_DEMOS,
                                           Workbench, preview_plan, read_results, read_round)
 
 try:
@@ -26,7 +26,7 @@ class WorkbenchTests(unittest.TestCase):
         self.assertEqual([row["name"] for row in preview_plan("softmax")["scenarios"]], ["synthetic", "resnet18"])
 
     def test_repeated_submission_reuses_run_and_does_not_spawn_again(self):
-        with tempfile.TemporaryDirectory(prefix="ka-") as folder, patch("kernalagent.workbench.service.subprocess.Popen") as spawn:
+        with tempfile.TemporaryDirectory(prefix="ka-") as folder, patch("kernelagent.workbench.service.subprocess.Popen") as spawn:
             app = Workbench(folder)
             first = app.submit("a" * 32, "attention", "Decode", "adaptive", 13)
             again = app.submit("a" * 32, "softmax", "different", "rules", 14)
@@ -69,7 +69,7 @@ class WorkbenchAppTests(unittest.TestCase):
             return data
 
         base = REPO / "examples/source/fused_softmax"
-        app = AppTest.from_file(str(REPO / "src/kernalagent/workbench/app.py"), default_timeout=30)
+        app = AppTest.from_file(str(REPO / "src/kernelagent/workbench/app.py"), default_timeout=30)
         with patch("streamlit.file_uploader", side_effect=lambda label,type:upload(base.with_suffix("." + type))):
             app.run()
             self.assertFalse(app.exception)
@@ -95,7 +95,7 @@ class WorkbenchAppTests(unittest.TestCase):
             elif entry == "chain":
                 conclusion = "推荐 Inductor 执行"
             with self.subTest(label=label):
-                app = AppTest.from_file(str(REPO / "src/kernalagent/workbench/app.py"), default_timeout=30)
+                app = AppTest.from_file(str(REPO / "src/kernelagent/workbench/app.py"), default_timeout=30)
                 app.query_params["page"] = "source"
                 app.run()
                 app.radio[0].set_value(label).run()
@@ -110,7 +110,7 @@ class WorkbenchAppTests(unittest.TestCase):
                 self.assertIn("下载源码证据 ZIP", [item.label for item in app.get("download_button")])
 
     def test_offline_demo_shows_decode_decision_and_budget_error(self):
-        app = AppTest.from_file(str(REPO / "src/kernalagent/workbench/app.py"), default_timeout=30)
+        app = AppTest.from_file(str(REPO / "src/kernelagent/workbench/app.py"), default_timeout=30)
         app.query_params["page"] = "new"
         app.run()
         self.assertFalse(app.exception)

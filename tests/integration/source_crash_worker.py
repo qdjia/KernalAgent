@@ -5,8 +5,8 @@ import sys
 from pathlib import Path
 from unittest.mock import patch
 
-from kernalagent.runtime import trials as source_task
-from kernalagent.workbench.worker import run
+from kernelagent.runtime import trials as source_task
+from kernelagent.workbench.worker import run
 
 
 def interrupt_after_commit(path, identity, produce):

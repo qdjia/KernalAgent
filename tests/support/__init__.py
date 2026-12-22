@@ -1,1 +1,1 @@
-"""KernalAgent support."""
+"""KernelAgent support."""

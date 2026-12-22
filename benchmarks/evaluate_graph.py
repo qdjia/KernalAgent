@@ -8,15 +8,15 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from intake_cases import DEV, program
-from kernalagent.benchmarking.experiment import load_object, save_result
-from kernalagent.benchmarking.pair import execution_lock
-from kernalagent.analysis.graph import analyze
-from kernalagent.optimization.rules import find_rewrites
-from kernalagent.runtime.inputs import inputs_for, load_entry, profile_entry
-from kernalagent.evidence.verify import open_source_evidence
-from kernalagent.evidence.artifacts import publish_study
-from kernalagent.workbench.service import REPO, Workbench
-from kernalagent.workbench.worker import run
+from kernelagent.benchmarking.experiment import load_object, save_result
+from kernelagent.benchmarking.pair import execution_lock
+from kernelagent.analysis.graph import analyze
+from kernelagent.optimization.rules import find_rewrites
+from kernelagent.runtime.inputs import inputs_for, load_entry, profile_entry
+from kernelagent.evidence.verify import open_source_evidence
+from kernelagent.evidence.artifacts import publish_study
+from kernelagent.workbench.service import REPO, Workbench
+from kernelagent.workbench.worker import run
 
 
 # Required structural class, prohibited classes, manually nominated ATen region.
@@ -84,7 +84,7 @@ def collect(root):
         torch.cuda.reset_peak_memory_stats()
         start = perf_counter()
         uid = uuid4().hex
-        with patch("kernalagent.workbench.service.subprocess.Popen"):
+        with patch("kernelagent.workbench.service.subprocess.Popen"):
             job = service.submit_source(
                 uid, "op.py", case["source"], None, None, "find regions", constraints=case["constraints"]
             )
@@ -190,7 +190,7 @@ def overhead(root):
     import torch
 
     results = []
-    with torch.no_grad(), execution_lock(Path.home() / ".kernalagent/gpu-benchmark.lock"):
+    with torch.no_grad(), execution_lock(Path.home() / ".kernelagent/gpu-benchmark.lock"):
         for name in ("pipeline", "weighted", "copy", "repeat"):
             with open_source_evidence(root / f"{name}.zip") as (bundle, _):
                 summary = load_object(bundle / "summary.json")

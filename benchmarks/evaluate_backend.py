@@ -5,13 +5,13 @@ from pathlib import Path
 from time import perf_counter
 from uuid import uuid4
 
-from kernalagent.benchmarking.experiment import load_object, save_result
-from kernalagent.benchmarking.pair import execution_lock, fingerprint
-from kernalagent.runtime.inductor import CONFIG, calls_per_arm, environment, prepare, validate_preparation
-from kernalagent.runtime.inputs import check_reference, checked_call, load_entry, materialize_cases, measure_entry
-from kernalagent.agent.search import score
-from kernalagent.runtime.trials import check_candidate, measure_pairs, sysinfo, verify_check, verify_measurements
-from kernalagent.evidence.verify import open_source_evidence
+from kernelagent.benchmarking.experiment import load_object, save_result
+from kernelagent.benchmarking.pair import execution_lock, fingerprint
+from kernelagent.runtime.inductor import CONFIG, calls_per_arm, environment, prepare, validate_preparation
+from kernelagent.runtime.inputs import check_reference, checked_call, load_entry, materialize_cases, measure_entry
+from kernelagent.agent.search import score
+from kernelagent.runtime.trials import check_candidate, measure_pairs, sysinfo, verify_check, verify_measurements
+from kernelagent.evidence.verify import open_source_evidence
 
 CASES = "sigmoid two chain post half reduce transformers native small strided consumers bf16".split()
 SETTINGS = dict(warmup=12, samples=21, rounds=3, block_size=8)
@@ -263,5 +263,5 @@ if __name__ == "__main__":
         sys.exit()
     import torch
 
-    with execution_lock(Path.home() / ".kernalagent/gpu-benchmark.lock"), torch.no_grad():
+    with execution_lock(Path.home() / ".kernelagent/gpu-benchmark.lock"), torch.no_grad():
         run(args.generation, args.output, args.rotation, args.group)

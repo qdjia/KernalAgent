@@ -2,11 +2,11 @@ import os
 import shutil
 import tempfile
 import unittest
-from kernalagent.evidence.portfolio import expanded_evidence
+from kernelagent.evidence.portfolio import expanded_evidence
 from pathlib import Path
 
-from kernalagent.benchmarking.pair import check_output_path
-from kernalagent.evidence.portfolio import verify_evidence
+from kernelagent.benchmarking.pair import check_output_path
+from kernelagent.evidence.portfolio import verify_evidence
 
 
 class PortfolioTests(unittest.TestCase):

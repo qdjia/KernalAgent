@@ -1,1 +1,1 @@
-"""KernalAgent integration."""
+"""KernelAgent integration."""

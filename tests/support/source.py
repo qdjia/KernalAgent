@@ -2,11 +2,11 @@ import json
 import tempfile
 from unittest.mock import patch
 from uuid import uuid4
-from kernalagent.runtime import trials as source_task
-from kernalagent.workbench.service import Workbench
+from kernelagent.runtime import trials as source_task
+from kernelagent.workbench.service import Workbench
 
 
-from kernalagent.analysis.inference import infer, resolve
+from kernelagent.analysis.inference import infer, resolve
 
 
 def solve(source, constraints=None):
@@ -39,14 +39,14 @@ class SourceFixture:
 
     def submit(self, source, mode="rules", **kwargs):
         uid = uuid4().hex
-        with patch("kernalagent.workbench.service.subprocess.Popen"):
+        with patch("kernelagent.workbench.service.subprocess.Popen"):
             job = self.service.submit_source(uid, "operator.py", source, None, None, "test", mode, **kwargs)
         folder = self.service.job_dir(uid)
         return self.service.run_dir(uid), job, folder / "source.py", folder / "inputs.json"
 
     def expert(self, source, settings, **options):
         uid = uuid4().hex
-        with patch("kernalagent.workbench.service.subprocess.Popen"):
+        with patch("kernelagent.workbench.service.subprocess.Popen"):
             job = self.service.submit_source(uid, "op.py", source, json.dumps(settings), "compute", "test",
                                              search="feedback", **options)
         folder = self.service.job_dir(uid)

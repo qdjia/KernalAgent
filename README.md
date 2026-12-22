@@ -1,4 +1,4 @@
-# KernalAgent
+# KernelAgent
 
 在 Windows 上分析 PyTorch 推理源码，用真实 GPU 测量决定是否采用补丁。提供一个可信的 Python 文件，输出热点、候选 diff、正确性结果、逐轮延迟和可离线核验的证据包。
 
@@ -13,7 +13,7 @@
 在 Windows x64 安装 Python 3.12 和 uv，在仓库根目录运行 PowerShell。只看已有案例无需 CUDA、模型权重或 API 密钥。
 
 ```powershell
-uv run --locked --extra ui kernalagent workbench
+uv run --locked --extra ui kernelagent workbench
 ```
 
 打开 [本地工作台](http://127.0.0.1:8501)。点击 **打开实测演示** 查看 Attention 任务。也可以在 **优化源码** 选择残差更新或 Normalized Blend，点击 **查看已核验的归档结果**，对比推荐和保留原实现的依据。
@@ -24,10 +24,10 @@ uv run --locked --extra ui kernalagent workbench
 
 ```powershell
 uv sync --locked --python 3.12 --extra cuda --extra graph --extra llm --extra ui
-uv run --no-sync kernalagent optimize start examples/source/fused_softmax.py
+uv run --no-sync kernelagent optimize start examples/source/fused_softmax.py
 ```
 
-在工作台用 `uv run --no-sync kernalagent workbench` 打开 **运行记录**。默认任务目录为 `results/w`。中断后点击 **续跑此任务** 或执行 `uv run --no-sync kernalagent optimize resume $id`。恢复时核对封存输入和已提交配对。
+在工作台用 `uv run --no-sync kernelagent workbench` 打开 **运行记录**。默认任务目录为 `results/w`。中断后点击 **续跑此任务** 或执行 `uv run --no-sync kernelagent optimize resume $id`。恢复时核对封存输入和已提交配对。
 
 支持单文件、同步顶层函数与直线张量计算，包括同文件 helper、字面量标量默认值、矩阵收缩、归约、广播、基本布局变换和 mask。静态预览不执行源码。多个独立入口时用 `--entry` 指定函数，或在页面选择。动态分支、复杂装饰器、依赖实例状态的类及不可解析表达式需要先提取独立入口。
 
@@ -35,18 +35,18 @@ uv run --no-sync kernalagent optimize start examples/source/fused_softmax.py
 
 ```powershell
 $src = "examples/source/projection.py"
-uv run --no-sync kernalagent optimize preview $src
-uv run --no-sync kernalagent optimize start $src --entry transform --mode rules
-uv run --no-sync kernalagent optimize start $src --constraints '{\"a\":{\"shape\":[16,48],\"dtype\":\"float16\"},\"b\":{\"shape\":[48,24],\"dtype\":\"float16\"}}'
+uv run --no-sync kernelagent optimize preview $src
+uv run --no-sync kernelagent optimize start $src --entry transform --mode rules
+uv run --no-sync kernelagent optimize start $src --constraints '{\"a\":{\"shape\":[16,48],\"dtype\":\"float16\"},\"b\":{\"shape\":[48,24],\"dtype\":\"float16\"}}'
 # 专家模式
-uv run --no-sync kernalagent optimize start examples/source/fused_softmax.py --entry probabilities --inputs examples/source/fused_softmax.json --mode rules
+uv run --no-sync kernelagent optimize start examples/source/fused_softmax.py --entry probabilities --inputs examples/source/fused_softmax.json --mode rules
 ```
 
 自动和专家模式默认 `rules`，无需 API。目标和源码只在明确启用相应模型功能时发送给配置的平台。`--assist-inputs` 只允许在有推断假设时请求一次输入建议，后续仍按所选策略搜索。`--mode planner` 允许多候选排序，`planner+reviewer` 或 `adaptive` 还允许按需复审。可以单独用 `--model-proposal` 授权补丁提案。各授权可组合，已记录的请求在续跑时复用。仅在授权发送源码时执行以下示例。
 
 ```powershell
-uv run --no-sync --env-file .env kernalagent optimize start $src --assist-inputs --goal "FP16，矩阵乘法 M=16 K=48 N=24，向量偏置"
-uv run --no-sync --env-file .env kernalagent optimize start $src --model-proposal --max-candidates 1
+uv run --no-sync --env-file .env kernelagent optimize start $src --assist-inputs --goal "FP16，矩阵乘法 M=16 K=48 N=24，向量偏置"
+uv run --no-sync --env-file .env kernelagent optimize start $src --model-proposal --max-candidates 1
 ```
 
 形状是实验假设或用户约束，张量数值由确定性种子合成。真实模型输入需使用捕获回放。worker 先以小输入试运行，默认最多 3 次（`--probes`）。试运行和三组正式输入按各自尺度推断，切片后重排会在 CPU 上有界调整自由维度，缩小规模后重新求解。矩阵乘法与 Linear 的类型约束沿保留类型的变换传播。明确指定的形状与类型不自动修改。输入与可推断中间结果的预算为可用显存的四分之一，上限 256 MiB。未知临时空间与库工作区可能使实际占用超出估算。
@@ -57,12 +57,12 @@ uv run --no-sync --env-file .env kernalagent optimize start $src --model-proposa
 
 ```powershell
 $id = "<run_id>"
-uv run --no-sync kernalagent optimize status $id
-uv run --no-sync kernalagent optimize resume $id
+uv run --no-sync kernelagent optimize status $id
+uv run --no-sync kernelagent optimize resume $id
 Expand-Archive "results/w/$id/evidence.zip" "results/view-$id"
 Get-Content -Raw -Encoding UTF8 "results/view-$id/intake.json"
-uv run --no-sync kernalagent optimize start $src --entry transform --inputs "results/view-$id/input-spec.json" --mode rules
-uv run --no-sync kernalagent optimize verify .\evidence.zip
+uv run --no-sync kernelagent optimize start $src --entry transform --inputs "results/view-$id/input-spec.json" --mode rules
+uv run --no-sync kernelagent optimize verify .\evidence.zip
 ```
 
 复跑时使用与该任务相同的源码和入口。离线核验检查清单、约束、输入身份、配对和盲测决策的一致性。确认实际张量与计算结果仍需在同一环境重放。冻结接入评测可用 `uv run --no-sync python benchmarks/evaluate_intake.py results/intake-eval` 在新目录执行，分项记录在 `metrics.json`。
@@ -74,27 +74,27 @@ uv run --no-sync kernalagent optimize verify .\evidence.zip
 独立 Worker 在源码任务完成后核验 `results/w/<run_id>/evidence.zip`，先发布归档，再移除归档覆盖且逐字节相同的运行文件。报告、原始配对、失败记录、Final 和部署结论均按原证据契约核验。任务登记、锁和进度留在工作目录。未完成的任务保留检查点。研究脚本可以继续使用展开目录。仅查看结果时用 `optimize status` 或工作台，无需手动解压。
 
 ```powershell
-uv run --no-sync kernalagent artifacts inspect --root results
-uv run --no-sync kernalagent artifacts prune --root results/w --dry-run
+uv run --no-sync kernelagent artifacts inspect --root results
+uv run --no-sync kernelagent artifacts prune --root results/w --dry-run
 ```
 
 默认仅预览。确认没有外部脚本直接读取展开文件后，才将 `--dry-run` 改为 `--apply`。清理限于指定工作台中已登记、完成、可加锁并通过核验的源码任务。跳过联接和符号链接。历史研究与模型资产请保留原目录。
 
 接入、图分析、候选生成和反馈评测先保存任务 ID、原始墙钟和峰值显存，再发布具名 ZIP。优先用硬链接，权限或文件系统受限时改用目标目录内的临时副本，核对 SHA-256 后改名。两个路径都应视为只读。发布中断可按相同命令和目录重试，已有成本记录的实验不会重测，异名内容冲突会报错。
 
-归档损坏时状态为 `invalid_evidence`。只有仍保有完整散落证据时，才可用 `uv run --no-sync kernalagent artifacts recover $id --root results/w`。核验完整替代包与运行身份后，原件保存在同目录的 `evidence.damaged`。只有损坏 ZIP 时需要从备份恢复。
+归档损坏时状态为 `invalid_evidence`。只有仍保有完整散落证据时，才可用 `uv run --no-sync kernelagent artifacts recover $id --root results/w`。核验完整替代包与运行身份后，原件保存在同目录的 `evidence.damaged`。只有损坏 ZIP 时需要从备份恢复。
 
 ## 复核计算图和优化机会
 
 自动模式和专家 JSON 都会采集可见场景的计算图。完成上面的 `projection.py` 任务后，使用它的 `$id`，或从工作台 **结果与证据 → 计算图与优化机会** 查看同一份分析。下载 ZIP 后可在没有 GPU 和模型 API 的环境复核。也可以用下列命令从默认任务目录导出。
 
 ```powershell
-uv run --no-sync kernalagent optimize graph $id
-uv run --no-sync kernalagent optimize status $id --export .\evidence.zip
+uv run --no-sync kernelagent optimize graph $id
+uv run --no-sync kernelagent optimize status $id --export .\evidence.zip
 Expand-Archive .\evidence.zip "results/diff-$id"
 Get-Content "results/diff-$id/trials/*/patch.diff"
-uv run --no-sync kernalagent optimize graph .\evidence.zip --json
-uv run --no-sync kernalagent optimize verify .\evidence.zip
+uv run --no-sync kernelagent optimize graph .\evidence.zip --json
+uv run --no-sync kernelagent optimize verify .\evidence.zip
 ```
 
 - **图的边界**。在已有 Profiler 重复执行中，TorchDispatch 按调用顺序记录实际经过的 ATen 操作、参数、来源行和张量布局。同一行的两次调用仍有各自的节点。仅分析可见输入。普通专家 JSON 可用 `--holdout 场景名` 排除本地筛选输入。遇到可变操作、未知来源或重复间依赖变化，保留原热点并注明降级原因。图或检查点不一致会终止任务，需排查原因后新建。真实中断可原目录续跑。
@@ -117,12 +117,12 @@ uv run --no-sync python benchmarks/evaluate_graph.py results/graph-eval --replay
 `--generation graph` 为默认策略，同时评估已有规则和图引导改写。`--generation local` 仅使用通用生成，`--generation rules` 仅保留已有规则。模型权限由 `--mode`、`--model-proposal`、`--assist-inputs` 分别控制。默认模型调用数为零。
 
 ```powershell
-$job = uv run --no-sync kernalagent optimize start examples/source/projection.py --generation local --max-candidates 2 --pair-budget 36 | ConvertFrom-Json
+$job = uv run --no-sync kernelagent optimize start examples/source/projection.py --generation local --max-candidates 2 --pair-budget 36 | ConvertFrom-Json
 $id = $job.job.run_id
-uv run --no-sync kernalagent optimize status $id
+uv run --no-sync kernelagent optimize status $id
 # 完成后导出到新文件。只有获推荐的任务才在 ZIP 根目录提供 candidate.py 和 patch.diff
-uv run --no-sync kernalagent optimize status $id --export "$id.zip"
-uv run --no-sync kernalagent optimize verify "$id.zip"
+uv run --no-sync kernelagent optimize status $id --export "$id.zip"
+uv run --no-sync kernelagent optimize verify "$id.zip"
 uv run --no-sync python benchmarks/evaluate_generation.py results/generation
 uv run --no-sync python benchmarks/evaluate_generation.py results/generation --replay
 ```
@@ -147,15 +147,15 @@ $env:CC = "$dir/lib/triton/runtime/tcc/tcc.exe"
 $env:TORCHINDUCTOR_CACHE_DIR = "$dir/ic"
 $env:TRITON_CACHE_DIR = "$dir/tc"
 $env:TORCHINDUCTOR_COMPILE_THREADS = '1'
-uv run --no-sync kernalagent optimize probe
-$job = uv run --no-sync kernalagent optimize start examples/source/competing_softmax.py --backend auto --expected-calls 100000 --compile-budget 1 --max-candidates 2 | ConvertFrom-Json
+uv run --no-sync kernelagent optimize probe
+$job = uv run --no-sync kernelagent optimize start examples/source/competing_softmax.py --backend auto --expected-calls 100000 --compile-budget 1 --max-candidates 2 | ConvertFrom-Json
 $id = $job.job.run_id
-uv run --no-sync kernalagent optimize status $id
+uv run --no-sync kernelagent optimize status $id
 # 等待 finished。可在工作台按同一 ID 查看，或在中断后运行 optimize resume $id
-uv run --no-sync kernalagent optimize status $id --export "$id.zip"
-uv run --no-sync kernalagent optimize verify "$id.zip"
+uv run --no-sync kernelagent optimize status $id --export "$id.zip"
+uv run --no-sync kernelagent optimize verify "$id.zip"
 # 仅当 ZIP 含 deployment.json 且信任其中的源码时执行
-uv run --no-sync kernalagent optimize rebuild "$id.zip"
+uv run --no-sync kernelagent optimize rebuild "$id.zip"
 ```
 
 `auto` 根据可见活动选择图生成、完整入口编译与已有源码候选。单次调用或未观察到多 kernel 链时跳过编译候选。`inductor` 只考虑 Inductor，`triton` 只尝试图生成。参照均为原始 Eager，默认进入 feedback，也可选 staged。需要自动输入或独立的 visible、selection、final 合成输入。模型授权不变，编译搜索中的模型提案只在 auto 中作为 Eager 候选参与。编译预算限制逻辑方案数，默认 1，设 0 禁止探测及编译。每个方案仍占候选名额。能力探测至多一次，各形状验证和恢复重建单列成本，无硬超时。
@@ -197,14 +197,14 @@ def compute(x):
     b = x.abs() + x.abs()
     return a - b
 '@ | Set-Content -Encoding ascii results/repeats.py
-$job = uv run --no-sync kernalagent optimize start results/repeats.py --search feedback --execution-feedback --max-candidates 2 --pair-budget 36 | ConvertFrom-Json
+$job = uv run --no-sync kernelagent optimize start results/repeats.py --search feedback --execution-feedback --max-candidates 2 --pair-budget 36 | ConvertFrom-Json
 $id = $job.job.run_id
-uv run --no-sync kernalagent optimize status $id
+uv run --no-sync kernelagent optimize status $id
 # 仅中断后运行
-uv run --no-sync kernalagent optimize resume $id
+uv run --no-sync kernelagent optimize resume $id
 # 完成后查看搜索历程、导出并离线复算
-uv run --no-sync kernalagent optimize status $id --export "results/$id.zip"
-uv run --no-sync kernalagent optimize verify "results/$id.zip"
+uv run --no-sync kernelagent optimize status $id --export "results/$id.zip"
+uv run --no-sync kernelagent optimize verify "results/$id.zip"
 ```
 
 工作台在「优化源码」选择搜索协议。结果页和 `status` 共用搜索历程。分阶段契约 5 会参考较早的 Visible 记录，优先扩展已测得收益的独立区域，降低同一区域已失败方向的优先级。契约 4 按原策略恢复和复算。`trials/NN/attempt.json` 记录可见试验，`feedback.json` 绑定候选 AST、诊断与计时，下一轮 `choice.json` 引用事实 ID。`freeze.json` 封存入围名单、决策与预留，`screen.json` 保存本地筛选。Selection 和 Final 不回流到搜索。
@@ -227,12 +227,12 @@ import torch
 def boost(x):
     return (x.sigmoid() * x + x) * 0.5
 '@ | Set-Content -Encoding ascii "$env:TEMP/boost.py"
-$job = uv run --no-sync kernalagent optimize start "$env:TEMP/boost.py" --backend triton --max-candidates 1 --expected-calls 100000 | ConvertFrom-Json
+$job = uv run --no-sync kernelagent optimize start "$env:TEMP/boost.py" --backend triton --max-candidates 1 --expected-calls 100000 | ConvertFrom-Json
 $id = $job.job.run_id
-uv run --no-sync kernalagent optimize status $id
+uv run --no-sync kernelagent optimize status $id
 # finished 后导出
-uv run --no-sync kernalagent optimize status $id --export "results/$id.zip"
-uv run --no-sync kernalagent optimize verify "results/$id.zip"
+uv run --no-sync kernelagent optimize status $id --export "results/$id.zip"
+uv run --no-sync kernelagent optimize verify "results/$id.zip"
 ```
 
 契约 10 使用完整的 Visible Graph V2 和实测 GPU 活动。对单一入口、同形状连续 CUDA FP16/FP32 张量、单一新张量返回值，按依赖顺序生成加减乘除、取负、绝对值、ReLU、sigmoid、SiLU、exp 和显式精度转换的组合。用 FP32 算术，每个半精度节点结果舍入回 FP16，禁止乘加收缩。固定 256 元素一块，尾块掩码，按调用时形状分配输出。动态分支、随机或原地操作、广播、非连续输入、归约和矩阵运算不在生成范围内。自动推断若产生广播输入，可用等形约束或独立三组输入指定实际工作负载。
@@ -253,7 +253,7 @@ uv run --no-sync python -m benchmarks.evaluate_triton results/triton-study --rep
 
 ```powershell
 uv run --locked --extra cuda --extra compiler python -m benchmarks.triton_reference results/triton.json
-uv run --no-sync kernalagent optimize verify portfolio/compiled-chain/evidence.zip
+uv run --no-sync kernelagent optimize verify portfolio/compiled-chain/evidence.zip
 ```
 
 人工参考核只处理同设备、同形状、连续的 CUDA FP32 或 FP16 向量。FP32 计算 `sigmoid(x) * x + residual` 后转回原 dtype。三组两两对照各自执行 A/A 和交替 A/B。报告区分缓存状态、JIT 或缓存查询、首次同步调用与预热后 CUDA Events。按每组的质量和判定读取结果，不能跨组拼接基线。该参考核不参与自动推荐。
@@ -269,14 +269,14 @@ uv run --no-sync kernalagent optimize verify portfolio/compiled-chain/evidence.z
 3. 先核对结构、shape、dtype、布局、数值和输入变更。通过后用无追踪 CUDA Events 测量预热后的完整入口。块采样按调用次数均摊，分别做同实现 A/A 和交替顺序 A/B。全部场景通过收益门槛才推荐。
 4. 计划任务由 LangGraph 和 SQLite 记录待执行动作与检查点。Planner 和 Reviewer 只能在合法动作内选择。程序核对证据、预算和最终判定。`rules` 模式无需模型。
 
-使用兼容 API 时，在本地 `.env` 配置 `KERNALAGENT_BASE_URL`、`KERNALAGENT_API_KEY`、`KERNALAGENT_PLANNER_MODEL` 和 `KERNALAGENT_REVIEWER_MODEL`，建议使用 HTTPS。运行 `uv run --no-sync --env-file .env kernalagent workbench`。仅向获准接收源码的服务发送提案。
+使用兼容 API 时，在本地 `.env` 配置 `KERNELAGENT_BASE_URL`、`KERNELAGENT_API_KEY`、`KERNELAGENT_PLANNER_MODEL` 和 `KERNELAGENT_REVIEWER_MODEL`，建议使用 HTTPS。运行 `uv run --no-sync --env-file .env kernelagent workbench`。仅向获准接收源码的服务发送提案。
 
 ## 判断当前测量能否支持推荐
 
 新任务的 `optimize status`、工作台结果页和 `summary.json` 共用同一结论。展开“测量质量与归因”，可按候选和场景查看 `quality.issues`。历史归档按原协议核验，旧 Profiler 范围不能补算成新口径。
 
 - `profile.json` 与模型 `survey.json` 使用 Kineto CPU 标注范围。按线程包含关系和启动相关 ID 关联设备活动，`activity_ids` 索引同一 trace 的 `activities`。CPU 总时间含子调用，self 扣除子区间。CUDA 标注和 Runtime API 不计为 kernel。设备累计活动含 kernel、复制和置零，按追踪调用总数累计。阶段占比只比较同一 trace 中的子集。嵌套范围不能相加，多流重叠时累计活动可能大于首尾跨度。无法关联时显示空值或限制原因。
-- 正式计时使用当前流上无追踪的 CUDA Events，块耗时除以调用次数。预热、输入恢复和 Decode 缓存准备在区间外。主机提交包含入队和事件记录，同步墙钟还含等待。任务墙钟另含初始化、检查、调度等。可用 `uv run --no-sync kernalagent optimize profile-timing <解包目录> --output-dir results/trace` 分别观察。不同采样范围不能直接相减推算调度开销。
+- 正式计时使用当前流上无追踪的 CUDA Events，块耗时除以调用次数。预热、输入恢复和 Decode 缓存准备在区间外。主机提交包含入队和事件记录，同步墙钟还含等待。任务墙钟另含初始化、检查、调度等。可用 `uv run --no-sync kernelagent optimize profile-timing <解包目录> --output-dir results/trace` 分别观察。不同采样范围不能直接相减推算调度开销。
 - 先保留原 A/A 最大绝对差的两倍作为经验门槛，A/B 中位差须跨过门槛且各轮同向。新增质量检查只比较同一实现。每侧至少 5 个样本，比较首尾各三分之一窗口（至少 3 个）、A/A 两侧，以及同实现至少 4 批时首尾批次中位数窗口（至少 2 批）。高低比超过 1.5 且差值超过两侧较大 MAD 的 3 倍时标为漂移。双门槛用于识别幅度大且高于局部散布的变化。单个超过中位数 3 倍的尖峰单列，所有样本保留。小样本、预热过渡或中段短暂变化可能难以区分。这些阈值没有统计显著性保证。
 - 样本不足或漂移阻止推荐，源码搜索停止后续候选，配对 Agent 排除该对照的补测。质量合格但收益不明确时，仍可按原预算补测。规则模式无需联网。
 
@@ -286,10 +286,10 @@ uv run --no-sync kernalagent optimize verify portfolio/compiled-chain/evidence.z
 
 ```powershell
 $study = "results/study-$([guid]::NewGuid().ToString('N'))"
-uv run --no-sync python -m kernalagent.studies.model_transfer survey $model --output "$study.json"
-uv run --no-sync python -m kernalagent.studies.model_transfer plan "$study.json" $study --decode-only --calibrate
-uv run --no-sync python -m kernalagent.studies.model_transfer run $model $study
-uv run --no-sync python -m kernalagent.studies.model_transfer verify $study
+uv run --no-sync python -m kernelagent.studies.model_transfer survey $model --output "$study.json"
+uv run --no-sync python -m kernelagent.studies.model_transfer plan "$study.json" $study --decode-only --calibrate
+uv run --no-sync python -m kernelagent.studies.model_transfer run $model $study
+uv run --no-sync python -m kernelagent.studies.model_transfer verify $study
 ```
 
 省略 `--calibrate` 使用完整配对调度。新诊断从缓存长度区分 Prefill 和 Decode。固定 token 与 greedy 独立重建缓存。新 logits 记录非有限计数与逐元素最大容差余量 `max(abs(actual-expected)-atol-rtol*abs(expected))`，应不大于零。旧包只有保存的通过标志和最大绝对误差，离线不能重做逐元素比较。
@@ -307,7 +307,7 @@ Windows 下若临时目录包含非 ASCII 字符，Kineto 会在当前可写工�
 ```powershell
 $old = "results/replay-$([guid]::NewGuid().ToString('N'))"
 Expand-Archive portfolio/model-transfer/evidence.zip $old
-uv run --no-sync python -m kernalagent.studies.model_transfer replay $old
+uv run --no-sync python -m kernelagent.studies.model_transfer replay $old
 ```
 
 ## RTX 4060 Laptop 实测
@@ -324,12 +324,12 @@ uv run --no-sync python -m kernalagent.studies.model_transfer replay $old
 ## 复现与测试
 
 ```powershell
-uv run --no-sync kernalagent evidence verify portfolio/attention
-uv run --no-sync kernalagent compare examples/results/softmax-torch-builtin.json examples/results/softmax-torch-eager.json
+uv run --no-sync kernelagent evidence verify portfolio/attention
+uv run --no-sync kernelagent compare examples/results/softmax-torch-builtin.json examples/results/softmax-torch-eager.json
 uv run --no-sync python -m unittest discover -s tests
 ```
 
-[作品集与复算命令](portfolio/README.md) 包含源码 ZIP 核验、独立复测、真实输入采集和历史研究入口。使用 `kernalagent --help` 查看 `bench`、`compare`、`pair`、`experiment`、`task` 等命令。`profile` 采集需要 Nsight Systems，`import-profile` 和 `report` 可离线分析已有记录。
+[作品集与复算命令](portfolio/README.md) 包含源码 ZIP 核验、独立复测、真实输入采集和历史研究入口。使用 `kernelagent --help` 查看 `bench`、`compare`、`pair`、`experiment`、`task` 等命令。`profile` 采集需要 Nsight Systems，`import-profile` 和 `report` 可离线分析已有记录。
 
 ### 从固定权重采集并运行
 
@@ -343,8 +343,8 @@ foreach ($name in @('config.json','tokenizer.json','tokenizer_config.json','spec
     curl.exe -fL --retry 1 -o "$model/$name" "https://www.modelscope.cn/api/v1/models/HuggingFaceTB/SmolLM2-135M-Instruct/repo?Revision=$revision&FilePath=$name"
     if ($LASTEXITCODE -ne 0) { throw "Download failed for $name" }
 }
-uv run --no-sync kernalagent attention capture $model --output-dir results/at2
-uv run --no-sync kernalagent attention plan results/at2 --output results/at2/plan.json
+uv run --no-sync kernelagent attention capture $model --output-dir results/at2
+uv run --no-sync kernelagent attention plan results/at2 --output results/at2/plan.json
 ```
 
 ### 性能实验与贡献约定

@@ -3,13 +3,13 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from kernalagent.analysis.activity import attribute, read_trace
-from kernalagent.studies.model_transfer import preflight
-from kernalagent.agent.facts import INCONCLUSIVE
-from kernalagent.benchmarking.quality import measurement_quality, qualify, resolution
-from kernalagent.studies.calibration import gpu_snapshot
-from kernalagent.runtime.trials import paired_statistics
-from kernalagent.agent.task import decision_actions
+from kernelagent.analysis.activity import attribute, read_trace
+from kernelagent.studies.model_transfer import preflight
+from kernelagent.agent.facts import INCONCLUSIVE
+from kernelagent.benchmarking.quality import measurement_quality, qualify, resolution
+from kernelagent.studies.calibration import gpu_snapshot
+from kernelagent.runtime.trials import paired_statistics
+from kernelagent.agent.task import decision_actions
 
 
 def pair(name, left, right, phase="aa"):
@@ -36,13 +36,13 @@ class QualityTests(unittest.TestCase):
             self.assertEqual(paired_statistics([aa, ab], quality=True)["verdict"], verdict)
 
     def test_unstable_blocks_even_apparent_gain(self):
-        from kernalagent.agent.search import score
+        from kernelagent.agent.search import score
         row = qualify({"verdict": "候选更快", "speedup": 4, "rounds": 2}, [pair("x", [1]*9, [3]*9)])
         self.assertEqual(score({"x": {"passed": True}}, {"x": row}), (None, "measurement_unstable"))
         finish, = decision_actions({"run_id": "p", "scenarios": [{"name": "x"}]}, Path(), {"x": {"a": row}}, [], 1)
         self.assertEqual(finish["parameters"]["stop_reason"], "measurement_unreliable")
         self.assertEqual(row["verdict"], INCONCLUSIVE)
-        from kernalagent.agent.decision import DecisionContext, decide
+        from kernelagent.agent.decision import DecisionContext, decide
 
         row.update(candidate="b", median_delta_ms=3, threshold_ms=.1, median_speedup=4)
         refs = {i: {"scenario": "x", "comparison": "a", "phase": phase, "correctness_passed": True}
@@ -80,7 +80,7 @@ class QualityTests(unittest.TestCase):
                 self.assertEqual(sample.call_count, len(expected) * 2)
 
     def test_missing_telemetry_does_not_block(self):
-        with patch("kernalagent.studies.calibration.subprocess.check_output", side_effect=FileNotFoundError("absent")):
+        with patch("kernelagent.studies.calibration.subprocess.check_output", side_effect=FileNotFoundError("absent")):
             self.assertIn("unavailable", gpu_snapshot())
 
 
@@ -107,7 +107,7 @@ class ActivityTests(unittest.TestCase):
     def test_cpu_only_capture_on_profiler_startup_failure(self):
         from contextlib import nullcontext
         from types import SimpleNamespace
-        from kernalagent.analysis.activity import capture_trace
+        from kernelagent.analysis.activity import capture_trace
         profiler = SimpleNamespace(ProfilerActivity=SimpleNamespace(CPU=1, CUDA=2),
                                    profile=Mock(side_effect=[OSError("disabled"), nullcontext("cpu")]))
         fake = SimpleNamespace(profiler=profiler, cuda=SimpleNamespace(is_available=lambda: True))

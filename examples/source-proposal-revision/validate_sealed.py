@@ -6,12 +6,12 @@ from pathlib import Path
 
 import torch
 
-from kernalagent.benchmarking.experiment import load_object
-from kernalagent.benchmarking.pair import execution_lock
-from kernalagent.evidence.portfolio import sha256
-from kernalagent.runtime.inputs import load_entry, materialize_cases, validate_inputs
-from kernalagent.runtime.trials import check_candidate
-from kernalagent.evidence.verify import verify_source_evidence
+from kernelagent.benchmarking.experiment import load_object
+from kernelagent.benchmarking.pair import execution_lock
+from kernelagent.evidence.portfolio import sha256
+from kernelagent.runtime.inputs import load_entry, materialize_cases, validate_inputs
+from kernelagent.runtime.trials import check_candidate
+from kernelagent.evidence.verify import verify_source_evidence
 
 
 def main():
@@ -32,7 +32,7 @@ def main():
     settings = validate_inputs(raw, source, entry)
     baseline = load_entry(source, original, entry)
     proposed = load_entry(candidate.read_bytes().decode(), candidate, entry)
-    with execution_lock(Path.home() / ".kernalagent/gpu-benchmark.lock"), torch.no_grad():
+    with execution_lock(Path.home() / ".kernelagent/gpu-benchmark.lock"), torch.no_grad():
         cases, _ = materialize_cases(settings, raw, include_references=False)
         checks = {case["name"]: {"arguments": case["args"], "input_digests": digests,
                                  **check_candidate(baseline, proposed, inputs, settings)} for case, inputs, digests in cases}

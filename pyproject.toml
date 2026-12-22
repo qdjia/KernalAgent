@@ -1,5 +1,5 @@
 [project]
-name = "kernalagent"
+name = "kernelagent"
 version = "0.1.0"
 description = "Reproducible GPU inference operator benchmarks"
 readme = "README.md"
@@ -26,7 +26,7 @@ ui = [
 ]
 
 [project.scripts]
-kernalagent = "kernalagent:main"
+kernelagent = "kernelagent:main"
 
 [tool.uv.sources]
 torch = { index = "pytorch-cu128" }

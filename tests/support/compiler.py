@@ -3,10 +3,10 @@ import json
 import subprocess
 import sys
 from contextlib import redirect_stderr, redirect_stdout
-from kernalagent import main
+from kernelagent import main
 from pathlib import Path
 from unittest.mock import patch
-from kernalagent.runtime import inductor as engine, trials as source_task
+from kernelagent.runtime import inductor as engine, trials as source_task
 
 
 def cli_reply(action, reply, *args):

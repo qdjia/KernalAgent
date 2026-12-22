@@ -4,9 +4,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from kernalagent.studies.calibration import timing_trace_metrics
-from kernalagent.runtime.trials import measure_pairs
-from kernalagent.studies.timing_study import select_block
+from kernelagent.studies.calibration import timing_trace_metrics
+from kernelagent.runtime.trials import measure_pairs
+from kernelagent.studies.timing_study import select_block
 
 
 class SourceTimingStudyTests(unittest.TestCase):
@@ -33,9 +33,9 @@ class SourceTimingStudyTests(unittest.TestCase):
         def event(name, category, start, duration):
             return {"name": name, "cat": category, "ph": "X", "ts": start, "dur": duration, "pid": 1, "tid": 1}
 
-        events = [event("kernalagent.block", "user_annotation", 0, 18),
-                  event("kernalagent.submit_block", "user_annotation", 1, 8),
-                  event("kernalagent.submit_block", "gpu_user_annotation", 2, 14),
+        events = [event("kernelagent.block", "user_annotation", 0, 18),
+                  event("kernelagent.submit_block", "user_annotation", 1, 8),
+                  event("kernelagent.submit_block", "gpu_user_annotation", 2, 14),
                   event("kernel_a", "kernel", 2, 3), event("kernel_b", "kernel", 10, 6)]
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "trace.json.gz"

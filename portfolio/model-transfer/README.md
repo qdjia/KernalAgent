@@ -49,10 +49,10 @@
 ```powershell
 $model = 'results/model-assets/smol'
 $study = 'results/model-transfer'
-uv run --locked --extra cuda --extra llm python -m kernalagent.studies.model_transfer survey $model --output results/model-transfer-survey.json
-uv run --locked --extra cuda --extra llm python -m kernalagent.studies.model_transfer plan results/model-transfer-survey.json $study --decode-only
-uv run --locked --extra cuda --extra llm python -m kernalagent.studies.model_transfer run $model $study
-uv run --offline --locked python -m kernalagent.studies.model_transfer verify $study
+uv run --locked --extra cuda --extra llm python -m kernelagent.studies.model_transfer survey $model --output results/model-transfer-survey.json
+uv run --locked --extra cuda --extra llm python -m kernelagent.studies.model_transfer plan results/model-transfer-survey.json $study --decode-only
+uv run --locked --extra cuda --extra llm python -m kernelagent.studies.model_transfer run $model $study
+uv run --offline --locked python -m kernelagent.studies.model_transfer verify $study
 ```
 
 复算发布的结果只需基本 uv 环境。解压后的目录可放在仓库外。核验读取 SHA-256、封存原始算子包、配对原始样本及计划，并重新计算逐次判定和跨进程结论。
@@ -60,5 +60,5 @@ uv run --offline --locked python -m kernalagent.studies.model_transfer verify $s
 ```powershell
 $study = Join-Path $env:TEMP ('kr-model-' + [guid]::NewGuid().ToString('N').Substring(0,8))
 Expand-Archive portfolio/model-transfer/evidence.zip $study
-uv run --offline --locked python -m kernalagent.studies.model_transfer verify $study
+uv run --offline --locked python -m kernelagent.studies.model_transfer verify $study
 ```

@@ -6,15 +6,15 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from kernalagent.benchmarking.experiment import load_object, save_result, save_text
-from kernalagent.capture.attention_input import describe
-from kernalagent.studies.model_transfer import (LOGIT_TOLERANCE, guarded_model, input_identity, logit_check, make_guarded,
+from kernelagent.benchmarking.experiment import load_object, save_result, save_text
+from kernelagent.capture.attention_input import describe
+from kernelagent.studies.model_transfer import (LOGIT_TOLERANCE, guarded_model, input_identity, logit_check, make_guarded,
                                         run_transfer, transfer_manifest, verify_diagnosis, verify_errors, verify_transfer,
                                         verify_workload)
-from kernalagent.benchmarking.pair import fingerprint
-from kernalagent.runtime.trials import FASTER
-from kernalagent.agent.search import score
-from kernalagent.runtime.trials import check_candidate
+from kernelagent.benchmarking.pair import fingerprint
+from kernelagent.runtime.trials import FASTER
+from kernelagent.agent.search import score
+from kernelagent.runtime.trials import check_candidate
 
 try:
     import torch
@@ -28,7 +28,7 @@ ARCHIVE = Path(__file__).resolve().parents[2] / "portfolio/model-transfer/eviden
 class ModelTransferTests(unittest.TestCase):
     @unittest.skipUnless(torch is not None and torch.cuda.is_available(), "CUDA required")
     def test_cuda_prepared_sample_starts_from_a_fresh_state(self):
-        from kernalagent.benchmarking.timing import measure
+        from kernelagent.benchmarking.timing import measure
 
         token = torch.zeros(1, device="cuda")
         states = []
@@ -94,7 +94,7 @@ class ModelTransferTests(unittest.TestCase):
             save_result(root / "plan.json", plan)
             save_result(root / "diagnosis.json", {"plan_sha256": fingerprint(plan), "validation": {
                 "primary": {"passed": False}}})
-            with patch("kernalagent.studies.model_transfer.subprocess.run") as worker:
+            with patch("kernelagent.studies.model_transfer.subprocess.run") as worker:
                 with self.assertRaisesRegex(ValueError, "diagnostics failed"):
                     run_transfer(root, root)
             self.assertFalse((root / "runs").exists())
@@ -153,7 +153,7 @@ class ModelTransferTests(unittest.TestCase):
                            ("input_sha256", input_identity(plan, "primary", held["ids"], held["mask"], held["consumed_tokens"]))):
             with self.subTest(key=key), self.assertRaisesRegex(ValueError, "identity|prompt"):
                 verify_workload(plan, {**held, key: value}, "held_out", greedy=True)
-        with tempfile.TemporaryDirectory() as temp, patch("kernalagent.studies.model_transfer.subprocess.run") as worker:
+        with tempfile.TemporaryDirectory() as temp, patch("kernelagent.studies.model_transfer.subprocess.run") as worker:
             root = Path(temp)
             # A restored diagnostic must be checked before any new worker starts.
             held["ids"][-1] += 1

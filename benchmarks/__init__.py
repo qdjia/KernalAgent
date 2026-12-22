@@ -1,1 +1,1 @@
-"""KernalAgent benchmarks."""
+"""KernelAgent benchmarks."""

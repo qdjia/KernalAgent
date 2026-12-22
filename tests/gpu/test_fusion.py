@@ -11,12 +11,12 @@ from uuid import uuid4
 
 import torch
 
-from kernalagent.agent.runner import run_source
-from kernalagent.benchmarking.experiment import load_object
-from kernalagent.evidence.archive import export_source_zip
-from kernalagent.runtime import trials
-from kernalagent.runtime.triton import Direct
-from kernalagent.workbench.service import Workbench
+from kernelagent.agent.runner import run_source
+from kernelagent.benchmarking.experiment import load_object
+from kernelagent.evidence.archive import export_source_zip
+from kernelagent.runtime import trials
+from kernelagent.runtime.triton import Direct
+from kernelagent.workbench.service import Workbench
 
 
 def worker(root, uid, stage):
@@ -62,7 +62,7 @@ class FusionTests(unittest.TestCase):
             with self.subTest(backend=backend), tempfile.TemporaryDirectory() as root:
                 uid = uuid4().hex
                 service = Workbench(root)
-                with patch("kernalagent.workbench.service.subprocess.Popen"):
+                with patch("kernelagent.workbench.service.subprocess.Popen"):
                     service.submit_source(uid, "op.py", source, json.dumps(spec), "mix", "test", backend=backend,
                                           max_candidates=1, compile_budget=1)
                 cmd = [sys.executable, "-m", "tests.gpu.test_fusion", root, uid]

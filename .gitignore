@@ -4,6 +4,10 @@ __pycache__/
 .venv/
 .pytest_cache/
 .ruff_cache/
+.mypy_cache/
+.coverage
+.coverage.*
+htmlcov/
 build/
 dist/
 wheels/
@@ -28,10 +32,26 @@ wheels/
 /.cache/
 /portfolio/_drafts/
 *.safetensors
-/*.pt
-/*.pth
+*.pt
+*.pth
+*.log
+
+# Keep published evidence and regression fixtures available to Git.
+*.zip
+!/portfolio/**/*.zip
+!/tests/fixtures/**/*.zip
+
+# Local Triton and TorchInductor caches and compiled GPU binaries
+.triton/
+torchinductor_*/
+/ic/
+/tc/
+*.cubin
+*.fatbin
+*.pyd
 
 # Worker state and profiler exports. Published evidence may contain SQLite files.
+.jobs/
 /*.db
 /*.sqlite*
 checkpoints.sqlite3
@@ -39,5 +59,9 @@ journal.sqlite3
 *.sqlite3-wal
 *.sqlite3-shm
 /profile-*/
-/*.nsys-rep
+*.nsys-rep
+*.qdrep
+*.ncu-rep
+*.pt.trace.json
+*.pt.trace.json.gz
 /examples/nsight/

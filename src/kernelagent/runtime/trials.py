@@ -70,7 +70,13 @@ def pair_schedule(name, rounds, *, aa_roles=("baseline", "candidate"), compare=T
 
 
 def trial_pairs(trial):
-    return [pair for result in trial["measurements"].values() for pair in result["pairs"]] + trial.get("discarded_pairs", [])
+    return ([pair for result in trial["measurements"].values() for pair in result["pairs"]]
+            + trial.get("discarded_pairs", []) + trial.get("direct", {}).get("pairs", []))
+
+
+def arm_record(binding, index, name, artifact, graphs, dispatches, samples):
+    identity = dict(backend=name, artifact=artifact, graphs=graphs, dispatches=dispatches)
+    return dict(identity, receipt=fingerprint([binding, index, identity, samples]))
 
 
 def measure_pairs(directory, name, functions, inputs, settings, context, progress, *, measure=measure_entry, binding=None,
@@ -84,7 +90,17 @@ def measure_pairs(directory, name, functions, inputs, settings, context, progres
             obj = compiled if "candidate" in order else None
             started = perf_counter()
             execution = {}
-            if obj is not None:
+            arms = []
+            if binding and "arms" in binding:
+                samples = []
+                for role in order:
+                    arm = functions[role]
+                    before = arm.calls
+                    values = measure(arm.fn, inputs, settings)
+                    samples.append(values)
+                    arms.append(arm_record([binding, pair_id], len(arms), arm.kernel.__name__,
+                                           arm.last_binary, arm.graphs, arm.calls-before, values))
+            elif obj is not None:
                 before = obj.calls
                 costs = {"warmup_ms": 0.0}
                 samples = [measure(functions[role] if role == "baseline" else obj.fn, inputs, settings, costs=costs)
@@ -98,13 +114,15 @@ def measure_pairs(directory, name, functions, inputs, settings, context, progres
                       "medians_ms": [median(row) for row in samples]}
             if execution:
                 result["execution"] = execution
+            if arms:
+                result["arms"] = arms
             if binding is not None:
                 result.update(binding=binding, gpu_wall_ms=(perf_counter() - started) * 1000)
             return result
 
         path = directory / "pairs" / f"{filename}.json"
         record, cached_pair = cached(path, fingerprint([context, pair_id, order]), benchmark)
-        if cached_pair and binding is not None and "samples" in settings:
+        if binding is not None and "samples" in settings and (cached_pair or "arms" in binding):
             verify_pair_record(record, pair_id, phase, order, binding, settings["samples"])
         rounds.append({**record, "evidence": path.relative_to(directory).as_posix()})
         reused += int(cached_pair)
@@ -278,6 +296,12 @@ def verify_pair_record(pair, pair_id, phase, order, binding, samples):
     elif "execution" in pair:
         raise ValueError("unexpected compiler counters")
     verify_pair_samples(pair, samples, pair_id)
+    if "arms" in binding:
+        expected = [arm_record([binding, pair_id], j, binding["arms"][role]["symbol"],
+                               binding["arms"][role]["binary"], 1, binding["calls_per_arm"], pair["samples_ms"][j])
+                    for j, role in enumerate(order)]
+        if fingerprint(pair.get("arms")) != fingerprint(expected):
+            raise ValueError("direct kernel dispatch or samples differ")
 
 
 def verify_bound_pair(bundle, name, pair, scheduled, binding, samples):

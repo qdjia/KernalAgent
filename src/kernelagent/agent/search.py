@@ -2,12 +2,14 @@ import math
 from statistics import median
 from time import perf_counter
 from kernelagent.agent.decision import audit_call, call_metrics, public_audit
-from kernelagent.agent.feedback import adapt, observation, public_history
+from kernelagent.agent.feedback import MEASURED_OUTCOMES, adapt, observation, public_history, schedule_revision
 from kernelagent.analysis.execution import validate_execution
 from kernelagent.benchmarking.pair import fingerprint
 from kernelagent.optimization.catalog import validate_request
+from kernelagent.optimization.fusion import revise
 from kernelagent.optimization.proposals import CONTEXT_LIMIT, CONTEXT_REJECTION, proposal_decision
 from kernelagent.runtime import inductor as engine
+from kernelagent.runtime.contrast import compare
 from kernelagent.runtime.trials import all_faster, cached, read_checkpoint, trial_pairs
 
 
@@ -267,7 +269,8 @@ def review_podium(ranked, goal, mode, settings, journal, backend):
 
 def search(directory, catalog, limits, settings, goal, context, journal, attempt, progress, *,
            backend=None, propose_candidate=None, proposal_plan=None, verify_restored=None,
-           plan=None, source=None, trace=None, replay=False, model_evidence=None):
+           plan=None, source=None, trace=None, replay=False, model_evidence=None,
+           settings_for_pairs=None, comparison_inputs=None, restarts=None, started_at=None):
     """Run and replay the same schedule. Once frozen, only local screening can advance."""
     attempts, choices, history, items = [], [], [], []
     policy = (plan or {}).get("search")
@@ -275,7 +278,10 @@ def search(directory, catalog, limits, settings, goal, context, journal, attempt
     proposals = bool(proposal_plan or propose_candidate)
     freeze_path = directory / "freeze.json"
     frozen = freeze_path.exists()
-    if policy and not frozen and (replay or (directory / "check-final.json").exists() or any(directory.glob("trials/*/screen.json"))
+    final_done = (directory / "check-final.json").exists()
+    winner_path = directory / "check-winner.json"
+    screened = final_done or winner_path.exists()
+    if policy and not frozen and (replay or screened or any(directory.glob("trials/*/screen.json"))
                                   or any(directory.glob("trials/*/check-selection.json"))):
         raise ValueError("missing frozen visible decisions before screening")
 
@@ -293,19 +299,47 @@ def search(directory, catalog, limits, settings, goal, context, journal, attempt
 
     traced = False
     reserved = 0
+    tuning = (plan or {}).get("compiler", {}).get("kernel_search")
+    revision = direct = None
     while True:
         options, model_turn, budget, stop = next_turn(catalog, attempts, limits, proposals, reserved)
+        started = perf_counter()
+        if tuning and items and items[-1].get("implementation") == "triton":
+            if items[-1].get("parent"):
+                # A revision never creates a third configuration.
+                stop = attempts[-1]["outcome"]
+                if stop in MEASURED_OUTCOMES:
+                    progress("direct_comparison", items[-1]["id"], attempts)
+                    direct = compare(directory, plan, settings_for_pairs, attempts[-2:],
+                                     live=lambda: comparison_inputs(attempts),
+                                     closed=frozen or replay, restarts=restarts)
+                    attempts[-1]["direct"] = direct
+                    budget -= len(direct["pairs"])
+                    stop = ("direct_restart_failed" if "failure" in direct else
+                            "revision_complete" if direct["quality"]["status"] == "stable" else "measurement_unstable")
+                break
+            revision = schedule_revision(items[-1], history[-1], plan["compiler"], limits, attempts, budget)
+            if revision["next_block"]:
+                generation_start = perf_counter()
+                options = [revise(items[-1], revision["next_block"])]
+                generation_ms = (perf_counter()-generation_start)*1000
+                stop, model_turn = None, False
+            elif stop:
+                stop = revision["reason"]
         if stop:
             break
         number = len(attempts) + 1
         folder = directory / "trials" / f"{number:02d}"
         closed = frozen or (directory / "trials" / f"{number+1:02d}").exists()
         identity = [context, number, budget, [row["candidate_id"] for row in attempts]]
-        started = perf_counter()
         if policy:
             first = options[0]["id"]
             reason = "static_order"
-            if adaptive and history:
+            if options[0].get("strategy") == "change_block":
+                reason = revision["reason"]
+            elif tuning and options[0].get("implementation") == "triton":
+                reason = "fuse_visible_chain"
+            elif adaptive and history:
                 options, reason = adapt(source, catalog, options, history, model_turn, legacy=plan["contract"] == 4)
             leaders = podium(attempts)
             decision = dict(action=reason, static_first=first, available=budget, reserved=reserved,
@@ -328,6 +362,8 @@ def search(directory, catalog, limits, settings, goal, context, journal, attempt
                                 history=history if adaptive else ())
             if policy:
                 action["decision"] = decision
+            if options[0].get("strategy") == "change_block":
+                action["generation_ms"] = generation_ms
             return action
 
         decision_ms = (perf_counter() - started) * 1000
@@ -335,6 +371,8 @@ def search(directory, catalog, limits, settings, goal, context, journal, attempt
         if policy and action["decision"] != decision:
             raise ValueError("decision differs from preceding visible evidence or budget")
         candidate = checked_choice(action, options, model_turn, settings["mode"], number, proposal_plan)
+        if candidate.get("strategy") == "change_block" and not 0 <= action["generation_ms"] < math.inf:
+            raise ValueError("invalid revision generation cost")
         progress("checking", candidate["id"], attempts)
         if model_turn:
             candidate = candidate | {"proposal": action["proposal"], "keep": action.get("keep_original")}
@@ -382,7 +420,8 @@ def search(directory, catalog, limits, settings, goal, context, journal, attempt
             f"{i+1:02d}" for i in range(len(attempts))}:
         raise ValueError("unexpected trial outside visible search")
     progress("reviewing", None, attempts)
-    ranked = podium(attempts)
+    denied = stop in ("direct_restart_failed", "measurement_unstable")
+    ranked = [] if denied else podium(attempts)
 
     def review_visible():
         hidden = settings.get("holdouts")
@@ -410,6 +449,10 @@ def search(directory, catalog, limits, settings, goal, context, journal, attempt
         freeze = dict(search=policy, stop=stop, reserved=reserved, available=budget,
                       shortlist=shortlist, facts=[r["id"] for r in history],
                       decisions=fingerprint(choices), review=fingerprint(review))
+        if tuning:
+            freeze.update(revision=revision, comparison=fingerprint(direct))
+            if (directory / "check-direct.json").exists() != bool(direct and "failure" not in direct):
+                raise ValueError("unexpected direct comparison evidence")
         seal = fingerprint([context, freeze])
         locked, _ = stage(freeze_path, seal, lambda: freeze)
         if locked != freeze:
@@ -426,7 +469,7 @@ def search(directory, catalog, limits, settings, goal, context, journal, attempt
             progress("screening", item["id"], attempts)
             screen, restored = stage(path, fingerprint([seal, item["id"]]),
                                      lambda: attempt(folder, item, lambda step: progress(step, item["id"], attempts), screen=True),
-                                     closed=(directory / "check-final.json").exists())
+                                     closed=screened)
             if restored:
                 verify_restored(folder, item, screen, screen=True)
             checks = trial["correctness"] | screen["correctness"]
@@ -441,9 +484,21 @@ def search(directory, catalog, limits, settings, goal, context, journal, attempt
                 unstable = outcome
         budget += unspent
         ranked = [] if unstable or not shortlist else podium(attempts)
+        if direct and ranked and ranked[0] is attempts[-1] and attempts[-2] in ranked and not all_faster({"direct": direct}):
+            ranked = [t for t in ranked if t is not attempts[-1]]
         if unstable:
             stop = unstable
         extra.update(freeze=freeze, released=unspent, feedback=history)
     winner = ranked[0] if ranked and not review["withheld"] else None
+    if tuning:
+        selected = winner["candidate_id"] if winner else None
+        lock = dict(selected=selected, screening=fingerprint(attempts), stop=stop)
+        sealed, _ = stage(winner_path, fingerprint([context, lock]),
+                          lambda: dict(lock, wall_ms=(perf_counter()-started_at)*1000 if started_at else None),
+                          closed=final_done)
+        wall = sealed["wall_ms"]
+        if sealed != dict(lock, wall_ms=wall) or wall is not None and not 0 <= wall < math.inf:
+            raise ValueError("winner changed after screening")
+        extra.update(frozen_winner=selected, search_wall_ms=wall)
     return {"attempts": attempts, "choices": choices, "review": review, "stop": stop, "remaining_budget": budget,
             "selected": winner["candidate_id"] if winner else None, **extra}

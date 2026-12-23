@@ -9,6 +9,12 @@ def symbol(candidate_id):
         return "_ka_" + candidate_id.removeprefix("triton-")
 
 
+def launch_block(name):
+    # Older symbols contain only the hexadecimal program digest.
+    _, marker, suffix = name.removeprefix("_ka_").rpartition("_b")
+    return int(suffix) if marker else None
+
+
 class Direct:
     """Observe the generated wrapper's real non-warmup launches, including timed calls."""
 
@@ -20,9 +26,13 @@ class Direct:
         self.expected = None
         self.mismatch = False
         self.kernel = fn.__globals__[name]
+        block = launch_block(name)
+        self.block = CONFIG["block"] if block is None else block
         run = type(self.kernel).run
 
         def observe(*args, **kwargs):
+            if args[-1] != self.block or kwargs["enable_fp_fusion"]:
+                raise ValueError("Triton launch differs from frozen schedule")
             binary = run(self.kernel, *args, **kwargs)
             if not kwargs["warmup"] and binary.name == name:
                 self.calls += 1
@@ -49,7 +59,7 @@ class Direct:
         start = perf_counter()
         try:
             knobs.compilation.listener = lambda **kw: hits.append(kw["cache_hit"])
-            binary = self.kernel.warmup(*args, out, n, CONFIG["block"], grid=grid, enable_fp_fusion=False)
+            binary = self.kernel.warmup(*args, out, n, self.block, grid=grid, enable_fp_fusion=False)
         except CompilationError as exc:
             raise RuntimeError("Triton compilation failed") from exc
         finally:

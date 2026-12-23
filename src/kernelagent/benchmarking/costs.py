@@ -37,6 +37,20 @@ def estimate(base, candidate, expected, *, eager_first, compiled_first, wrapper)
                 candidate_total_ms=float(setup + first_c + (expected-1)*c) if expected else None)
 
 
+def research_break_even(summary):
+    """Equal calls per shape. Search wall time already includes search-side JIT and pairs."""
+    wall = summary["search_wall_ms"]
+    fresh = summary.get("deployment", {}).get("fresh_process")
+    if wall is None or not fresh or "estimate" not in fresh:
+        return None
+    model = fresh["estimate"]
+    if model["break_even_calls"] is None:
+        return None
+    rows = fresh["observed"]["rows"].values()
+    margin = sum(row["remaining"]["eager_ms"] - row["remaining"]["compiled_ms"] for row in rows) / (CALLS - 1)
+    return max(1, math.ceil((wall + model["extra_ms"]) / margin)) if margin > 0 else None
+
+
 def assessment(record, spec, digests, *, contract=9):
     if not isinstance(record, dict):
         raise ValueError("missing deployment evidence")

@@ -4,7 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import BadZipFile, ZipFile
 from zlib import error as ZlibError
-from kernelagent.agent.search import CONTRACT, score, search, search_costs, search_limits, visible_score
+from kernelagent.agent.search import score, search, search_costs, search_limits, visible_score
 from kernelagent.analysis.execution import execution_facts, private_scenarios, validate_execution
 from kernelagent.benchmarking.experiment import load_object
 from kernelagent.benchmarking.pair import fingerprint
@@ -96,6 +96,8 @@ def verify_source_evidence(bundle):
 
 def verify_trial(bundle, trial, item, syntax, code, filename, plan, context, inputs, cases, pair_names, restarts=None):
     folder, candidate = trial["folder"], trial["candidate_id"]
+    if "direct" in trial:
+        raise ValueError("direct comparison must be sealed separately from the trial")
     if verify_candidate_files(bundle / folder, syntax, code, filename) != trial["candidate_sha256"]:
         raise ValueError(f"source trial candidate fingerprint differs: {folder}")
     measurements, checks = trial["measurements"], trial["correctness"]
@@ -156,7 +158,7 @@ def verify_search(bundle, summary, names, *, publishing=False):
     context = fingerprint(plan)
     if "run_id" in plan and plan["run_id"] != summary["run_id"]:
         raise ValueError("run_id differs from sealed plan")
-    if type(plan["contract"]) is not int or plan["contract"] not in (2, CONTRACT, 4, 5, 6, 7, 8, 9, 10, 11) or plan["contract"] != summary.get("contract", 2):
+    if type(plan["contract"]) is not int or plan["contract"] not in range(2, 13) or plan["contract"] != summary.get("contract", 2):
         raise ValueError("search correctness contract differs")
     if any(plan[key] != summary[key] for key in ("source_sha256", "inputs_sha256", "entry", "runtime", "limits")):
         raise ValueError("source search plan differs from summary")
@@ -277,11 +279,14 @@ def verify_search(bundle, summary, names, *, publishing=False):
 
     replayed = search(bundle, catalog, limits, {"mode": plan["mode"]}, plan["goal"], context, None,
                       None, lambda *_: None, proposal_plan=proposal_plan, verify_restored=verify_saved,
+                      settings_for_pairs=inputs, restarts=restarts,
                       plan=plan, source=syntax, replay=True, model_evidence=(facts, layouts) if proposal_plan else None)
     if any(fingerprint(summary.get(key)) != fingerprint(value) for key, value in replayed.items() if key != "selected"):
         raise ValueError("search summary differs from replayed decisions, feedback or costs")
     if staged:
         cases["selection"] = plan["input_digests"]["selection"]
+    if plan["contract"] >= 12:
+        pair_names.update(p["evidence"] for t in replayed["attempts"] for p in t.get("direct", {}).get("pairs", []))
     review = replayed["review"]
     winner = next((t for t in attempts if t["candidate_id"] == replayed["selected"]), None)
     if ("final" in inputs) != ("input_digests" in plan) or ("intake" in summary) != ("intake_sha256" in plan):
@@ -301,7 +306,7 @@ def verify_search(bundle, summary, names, *, publishing=False):
         raise ValueError("deployment veto differs from process evidence")
     descriptor = decision.get("deployment")
     if (summary["recommended"] != bool(winner) or summary["selected"] != (winner["candidate_id"] if winner else None) or
-            summary["completed_pairs"] != len(pair_names) or pair_names != {name for name in names if "/pairs/" in name} or
+            summary["completed_pairs"] != len(pair_names) or pair_names != {name for name in names if "/pairs/" in name or name.startswith("pairs/")} or
             summary["costs"] != search_costs(attempts, summary["choices"], review, summary.get("intake"))):
         raise ValueError("final source search decision or cost differs")
     if set(restarts) != set(bundle.glob("trials/*/restart-*.json")):

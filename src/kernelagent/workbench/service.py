@@ -118,7 +118,7 @@ class Workbench:
     def submit_source(self, run_id, filename, source, inputs, entry, goal, mode=None, *, max_candidates=2, pair_budget=None,
                       model_proposal=False, holdouts=(), proposal_from=None, proposal_strategy="contextual", execution_feedback=False,
                       constraints=None, probes=3, assist=False, seed=71, generation="graph", search="static",
-                      backend="eager", expected_calls=None, compile_budget=1):
+                      backend="eager", expected_calls=None, compile_budget=1, kernel_search=None):
         from kernelagent.analysis.graph import VERSION
         from kernelagent.optimization.rules import validate_source_filename
         from kernelagent.runtime.inputs import validate_inputs
@@ -167,6 +167,8 @@ class Workbench:
         proposal = None
         if search not in ("static", "staged", "feedback"):
             raise ValueError("unknown search policy")
+        if kernel_search and backend not in ("auto", "triton"):
+            raise ValueError("kernel search requires --backend auto or triton")
         if backend != "eager":
             if proposal_from or backend in ("inductor", "triton") and model_proposal:
                 raise ValueError("use auto for live proposals and eager for frozen proposal replay")
@@ -218,7 +220,8 @@ class Workbench:
         if backend != "eager":
             from kernelagent.runtime.inductor import policy
 
-            job["compiler"] = policy(backend, expected_calls, compile_budget, version=6 if backend in ("auto", "triton") else 4)
+            version = 7 if kernel_search else 6 if backend in ("auto", "triton") else 4
+            job["compiler"] = policy(backend, expected_calls, compile_budget, version=version, kernel_search=kernel_search)
         if search != "static":
             job.update(search=search, trace_feedback=execution_feedback)
         if not proposal_from:
@@ -295,6 +298,8 @@ class Workbench:
         progress = load_object(directory / "progress.json") if (directory / "progress.json").is_file() else {}
         pattern = "trials/*/pairs/*.json" if job.get("search_version") == 2 else "pairs/*.json"
         committed = sum(1 for _ in directory.glob(pattern))
+        if job.get("search_version") == 2:
+            committed += sum(1 for _ in directory.glob("pairs/direct-*.json"))
         packed = directory / "evidence.zip"
         if packed.is_file() or (not running and (directory / "summary.json").is_file()):
             if packed.is_file():
@@ -317,6 +322,10 @@ class Workbench:
                     from kernelagent.runtime.inductor import cost_notes
 
                     progress["deployment_notes"] = list(cost_notes(summary))
+                if summary["contract"] >= 12:
+                    progress.update(frozen_winner=summary["frozen_winner"], kernel_trials=[
+                        dict(candidate_id=f["candidate_id"], block=f["block"], visible=f.get("timing"),
+                             passed=f["check"]["passed"]) for f in summary["feedback"] if "block" in f])
             if "freeze" in summary:
                 from kernelagent.analysis.graph_report import timeline
 

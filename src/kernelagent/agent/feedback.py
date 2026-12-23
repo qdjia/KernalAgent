@@ -7,6 +7,55 @@ from kernelagent.benchmarking.pair import fingerprint
 from kernelagent.analysis.execution import execution_facts, same_execution
 from kernelagent.optimization.generation import apply_edits, ast_id
 
+MEASURED_OUTCOMES = ("passed", "within_noise", "regression", "not_amortized")
+
+
+def schedule_revision(parent, fact, policy, limits, attempts, available):
+    """Only a committed Visible observation may open one more launch configuration."""
+    block = parent["program"]["config"]["block"]
+    n = parent["elements"]
+    grid = (n + block - 1) // block
+    strategy = policy["kernel_search"]
+    need = limits["pairs_per_candidate"] * 3 // 2  # visible, direct, possible screening
+    decision = dict(parent=parent["id"], evidence=fact["id"], block=block, grid=grid, elements=n,
+                    policy=strategy, available=available, required=need, next_block=None)
+    outcome = fact["outcome"]
+    if outcome not in MEASURED_OUTCOMES:
+        reason = outcome
+    elif strategy == "single":
+        reason = "single_shot"
+    elif len(attempts) >= limits["max_candidates"]:
+        reason = "candidate_limit"
+    elif sum("economics" in t for t in attempts) >= policy["limit"]:
+        reason = "compile_budget"
+    elif available < need:
+        reason = "pair_budget"
+    elif strategy == "fixed":
+        reason = "fixed_order"
+        decision["next_block"] = 512
+    else:
+        row = fact["timing"]
+        calls = policy["expected_calls"]
+        # Upper bound even if a revision took zero time. Prior work is a proxy
+        # for the next experiment's cost, never a target to recover.
+        check = fact["check"]["execution"]
+        proxy = check["elapsed_ms"] + sum(p["gpu_wall_ms"] for p in attempts[-1]["measurements"]["visible"]["pairs"])
+        headroom = min(row["candidate_ms"], row["baseline_ms"])
+        decision.update(cost_proxy_ms=proxy, headroom_ms=headroom)
+        if calls is not None and calls * headroom <= proxy:
+            reason = "insufficient_horizon"
+        elif headroom <= row["threshold_ms"]:
+            reason = "below_resolution"
+        elif grid == 1 or outcome == "passed" and row["speedup"] >= 4:
+            reason = "retain_no_clear_target"
+        elif grid < 256:
+            reason = "explore_more_programs"
+            decision["next_block"] = 128
+        else:
+            reason = "explore_fewer_programs"
+            decision["next_block"] = 512
+    return dict(decision, reason=reason)
+
 
 def combine(source, left, right, known, *, legacy=False):
     """Compose two independent, already bound CSE sites on original UTF-8 coordinates."""
@@ -93,6 +142,8 @@ def observation(item, choice, trial, code, trace):
                outcome=trial["outcome"], check=trial["correctness"].get("visible"))
     if "economics" in trial:
         row.update(backend="triton" if item.get("implementation") == "triton" else "inductor", economics=trial["economics"].get("visible"))
+    if "elements" in item:
+        row.update(block=item["program"]["config"]["block"], parent=item.get("parent"))
     if proposal:
         row["edit"] = {k: proposal[k] for k in ("start_line", "end_line", "replacement")}
     elif not code:

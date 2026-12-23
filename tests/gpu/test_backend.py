@@ -5,6 +5,7 @@ import torch
 import unittest
 from importlib.util import find_spec
 from pathlib import Path
+from tests.gpu import isolated_profile
 from tests.support.compiler import cli_reply, simulated
 from unittest.mock import patch
 from uuid import uuid4
@@ -15,6 +16,7 @@ from kernelagent.runtime import deployment, inductor as engine, trials as source
 
 class BackendTests(unittest.TestCase):
     @unittest.skipUnless(torch.cuda.is_available(), "CUDA required")
+    @isolated_profile
     def test_real_dispatch_trace_when_cuda_is_installed(self):
         from kernelagent.runtime.inputs import profile_entry
 
@@ -339,6 +341,7 @@ class BackendTests(unittest.TestCase):
                 self.assertEqual(result["passed"], reason is None)
 
     @unittest.skipUnless(torch.cuda.is_available(), "CUDA required")
+    @isolated_profile
     def test_failed_first_call_and_unconfirmed_dispatch(self):
         def fail(x):
             raise RuntimeError("first call")
@@ -351,3 +354,7 @@ class BackendTests(unittest.TestCase):
                 check, _ = engine.prepare(op, op, (torch.arange(64., device="cuda"),), dict(rtol=0,atol=0), "id")
                 self.assertEqual(check["kind"], kind)
                 engine.validate_preparation(check, "id")
+
+
+if __name__ == "__main__":
+    unittest.main()

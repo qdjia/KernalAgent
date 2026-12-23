@@ -5,9 +5,10 @@ from unittest.mock import patch
 
 from benchmarks import evaluate_triton as study
 from kernelagent.agent.search import next_turn
-
+from kernelagent.agent.feedback import schedule_revision
+from kernelagent.benchmarking.costs import research_break_even
 from kernelagent.benchmarking.pair import fingerprint
-from kernelagent.optimization.fusion import emit, lower
+from kernelagent.optimization.fusion import SCHEDULED, configured, emit, lower, revise
 from kernelagent.runtime import inductor as engine
 
 
@@ -43,6 +44,62 @@ class LoweringTests(unittest.TestCase):
         for expr in ("left.add_(right)", "torch.rand_like(left)", "left if left.ndim else right", "left[:, 1:]"):
             with self.subTest(expr=expr), self.assertRaises(ValueError):
                 lower(self.source.replace("right - left", expr), "op", self.graph)
+
+    def test_block_is_part_of_executable_identity(self):
+        program = lower(self.source, "op", self.graph, config=SCHEDULED)
+        base = configured({}, program)
+        variants = [base, revise(base, 128), revise(base, 512)]
+        for field in ("id", "source_sha256"):
+            self.assertEqual(len({item[field] for item in variants}), 3)
+        for item in variants:
+            block = item["program"]["config"]["block"]
+            code = emit(item["program"])
+            self.assertIn(engine.symbol(item["id"]), code)
+            self.assertIn(f"triton.cdiv(n, {block})", code)
+            self.assertIn(f"out, n, {block}, enable_fp_fusion=False", code)
+            self.assertEqual(item["program"]["steps"], program["steps"])
+        for block in (256, 256.0, 0, 384, 1024):
+            with self.subTest(block=block), self.assertRaises(ValueError):
+                revise(base, block)
+
+    def test_feedback_changes_action_with_identical_plan(self):
+        parent = dict(id="first", program=dict(config=SCHEDULED), elements=32001)
+        policy = engine.policy("triton", 10000, 2, version=7, kernel_search="feedback")
+        limits = dict(max_candidates=2, pairs_per_candidate=18)
+        attempts = [dict(economics={}, measurements=dict(visible=dict(pairs=[dict(gpu_wall_ms=25)])))]
+        timing = dict(speedup=1.1, candidate_ms=.2, baseline_ms=.22, threshold_ms=.01)
+        fact = dict(id="visible-id", check=dict(execution=dict(elapsed_ms=40)), timing=timing)
+        for outcome, delta, expected in (
+            ("passed", {}, 128), ("passed", dict(candidate_ms=.05, speedup=4.4), None),
+            ("within_noise", dict(threshold_ms=.25), None), ("within_noise", dict(threshold_ms=.03), 128),
+            ("regression", dict(candidate_ms=.5, speedup=.44), 128),
+            ("measurement_unstable", {}, None), ("correctness_failed", {}, None),
+            ("restart_failed", {}, None), ("not_amortized", dict(candidate_ms=.005), None),
+        ):
+            with self.subTest(outcome=outcome, delta=delta):
+                measured = dict(fact, outcome=outcome, timing=timing | delta)
+                choice = schedule_revision(parent, measured, policy, limits, attempts, 27)
+                self.assertEqual(choice["next_block"], expected)
+                self.assertEqual(choice["evidence"], "visible-id")
+        measured = dict(fact, outcome="passed")
+        for budget, cap, limit, reason in [(26,2,2,"pair_budget"), (27,1,2,"candidate_limit"), (27,2,1,"compile_budget")]:
+            decision = schedule_revision(parent, measured, dict(policy, limit=limit),
+                                         dict(limits, max_candidates=cap), attempts, budget)
+            self.assertEqual(decision["reason"], reason)
+        for size, strategy, expected in [(32001,"fixed",512), (100000,"feedback",512), (129,"feedback",None),
+                                         (32001,"single",None)]:
+            choice = schedule_revision(dict(parent, elements=size), measured, dict(policy, kernel_search=strategy),
+                                       limits, attempts, 27)
+            self.assertEqual(choice["next_block"], expected)
+
+    def test_search_wall_adds_once_only_to_deployment(self):
+        fresh = dict(estimate=dict(extra_ms=10, break_even_calls=10),
+                     observed=dict(rows=dict(visible=dict(remaining=dict(eager_ms=198, compiled_ms=99)))))
+        row = dict(search_wall_ms=120, deployment=dict(fresh_process=fresh))
+        self.assertEqual(research_break_even(row), 130)
+        self.assertIsNone(research_break_even(dict(row, search_wall_ms=None)))
+        fresh["estimate"]["break_even_calls"] = None
+        self.assertIsNone(research_break_even(row))
 
     def test_explicit_unavailable_never_runs_another_backend(self):
         config = engine.policy("triton", 1000, 1, version=5)

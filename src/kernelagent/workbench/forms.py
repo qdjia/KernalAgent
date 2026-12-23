@@ -94,6 +94,10 @@ def show_source_form(workbench):
     backend = st.radio("候选执行后端", ["eager", "auto", "inductor", "triton"], horizontal=True,
                        help="auto 考虑图生成、源码改写与编译。triton 只测试从计算图生成的逐元素融合实现。参照始终为 Eager。")
     compile_budget, calls = 1, None
+    kernel_search = None
+    if backend in ("auto", "triton"):
+        kernel_search = st.radio("Triton 调度", ["single", "fixed", "feedback"], horizontal=True,
+                                 help="首轮 256。修订需要两个候选、两个编译方案和五组场景配对，含一次直接比较。")
     if backend != "eager":
         left, right = st.columns(2)
         compile_budget = left.number_input("最多编译方案", 0, 16, 1)
@@ -123,6 +127,10 @@ def show_source_form(workbench):
             positions = "、".join(f"{row.rule} 第 {row.first}–{row.last} 行" for row in regions)
             st.caption(f"静态匹配 {len(regions)} 处 {positions}。每个完整候选需 {limits['pairs_per_candidate']} 对，总预算 {limits['pair_budget']} 对。"
                        "启动后结合实际热点确认候选。")
+            if kernel_search in ("fixed", "feedback"):
+                full = limits["pairs_per_candidate"] * 5 // 2
+                if min(attempts, compile_budget) < 2 or limits["pair_budget"] < full:
+                    st.info(f"若首轮通过，完整修订和直接对照需要至少 2 个候选、2 个编译方案和 {full} 对。当前预算可能提前停止。")
             for case in spec["scenarios"]:
                 if record := case.get("capture"):
                     st.caption(f"{case['name']} · {record['workload']['model']} · {case['args'][0].get('shape', '标量')}")
@@ -133,6 +141,7 @@ def show_source_form(workbench):
         try:
             job = workbench.submit_source(st.query_params["draft"], filename, syntax, inputs_text, entry, goal, mode,
                                           backend=backend, compile_budget=compile_budget, expected_calls=calls,
+                                          kernel_search=kernel_search,
                                           max_candidates=attempts, pair_budget=limits["pair_budget"], model_proposal=model_proposal,
                                           constraints=constraints, assist=assist, generation=generation, search=search, execution_feedback=trace,
                                           holdouts=[item.strip() for item in holdouts.split(",") if item.strip()])

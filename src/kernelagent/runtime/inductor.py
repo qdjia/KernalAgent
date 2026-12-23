@@ -9,21 +9,26 @@ from time import perf_counter
 from types import ModuleType
 from kernelagent.analysis.activity import capture_trace, read_trace
 from kernelagent.analysis.graph import valid_time
-from kernelagent.benchmarking.costs import assessment, cache_state, estimate
+from kernelagent.benchmarking.costs import assessment, cache_state, estimate, research_break_even
 from kernelagent.benchmarking.pair import fingerprint
 from kernelagent.optimization import fusion
 from kernelagent.runtime.inputs import MAX_WITNESSES, witness_indices
-from kernelagent.runtime.triton import Direct, symbol
+from kernelagent.runtime.triton import Direct, launch_block, symbol
 
 CONFIG = dict(backend="inductor", mode="default", fullgraph=True, dynamic=False)
 
 
-def policy(request, expected_calls, limit, *, version=4):
+def policy(request, expected_calls, limit, *, version=4, kernel_search=None):
     backends = ("auto", "inductor", "triton") if version >= 5 else ("auto", "inductor")
     if request not in backends or type(limit) is not int or not 0 <= limit <= 16:
         raise ValueError("expected auto/inductor/triton and a compile budget of 0..16 plans")
     if expected_calls is not None and (type(expected_calls) is not int or expected_calls < 1):
         raise ValueError("expected calls must be a positive integer per scenario")
+    if version == 7:
+        if request not in ("triton", "auto") or kernel_search not in ("single", "fixed", "feedback"):
+            raise ValueError("kernel search requires auto or triton and a valid strategy")
+        return dict(version=version, request=request, expected_calls=expected_calls, limit=limit,
+                    config=fusion.SCHEDULED if request == "triton" else CONFIG, kernel_search=kernel_search)
     config = fusion.CURRENT if version >= 6 else fusion.CONFIG
     return dict(version=version, request=request, expected_calls=expected_calls, limit=limit,
                 config=config if request == "triton" else CONFIG)
@@ -111,6 +116,8 @@ def prepare(base, candidate, args, settings, identity):
         if kernel:
             phase = "compile"
             record.update(compiled.warmup(args))
+            if launch_block(kernel) is not None:
+                record["block"] = compiled.block
         record["wrapper_ms"] = (perf_counter() - start) * 1000
         phase = "compile"
 
@@ -229,6 +236,7 @@ def validate_preparation(check, identity, *, case=None, legacy=False, kernel=Non
                     or check["cross_call_error"] != max(w["error"] for w in rows)):
                 raise ValueError("missing or inconsistent alternate-input evidence")
         if kernel and (record["activity"] != [kernel] or record["kernels"] != 1
+                       or record.get("block") != launch_block(kernel)
                        or record["cache"] not in ("disk", "memory", "compiled")
                        or not valid_time(record["jit_ms"]) or record["jit_ms"] > record["wrapper_ms"]
                        or len(bytes.fromhex(record["binary"])) != 32):
@@ -290,7 +298,7 @@ def probe_plan(plan):
 def check_policy(plan, catalog, visible):
     config = plan["compiler"]
     expected = policy(config["request"], config["expected_calls"], config["limit"],
-                      version=plan["contract"] - 5)
+                      version=plan["contract"] - 5, kernel_search=config.get("kernel_search"))
     if fingerprint(config) != fingerprint(expected):
         raise ValueError("unknown execution policy")
     capability = plan["probe"]
@@ -439,6 +447,8 @@ def deployment_decision(plan, winner, process):
                       symbol=symbol(winner["candidate_id"]), invocation="entry(*inputs) under torch.no_grad()")
         if binaries := expected_binaries(plan, winner):
             result["binaries"] = binaries
+        if plan["contract"] >= 12:
+            result["config"] = dict(fusion.SCHEDULED, block=launch_block(result["symbol"]))
     if plan["contract"] >= 7:
         fresh = assessment(process, result, plan["input_digests"], contract=plan["contract"])
         if fresh["scope"] == "rejected":
@@ -451,6 +461,27 @@ def cost_notes(summary):
     probe = summary["compiler"]["probe"]
     probe = probe.get("inductor", probe)
     catalog = summary["selection"]
+    if "search_wall_ms" in summary:
+        costs = summary["compiler"]
+        wall = summary["search_wall_ms"]
+        duration = f"{wall:.1f} ms" if wall is not None else "跨进程总时长未知"
+        yield (f"搜索至冻结 {duration} · 含生成 {costs['generation_ms']:.2f} ms 和配对墙钟 "
+               f"{summary['costs']['gpu_wall_ms']:.1f} ms · 停止 {summary['stop']} · Final {summary['final_validation']['status']}")
+        if revision := summary["freeze"]["revision"]:
+            yield (f"假设 · 将可见链的 {catalog['compiler']['visible_kernels']} 次启动融合为一次，减少中间写回。"
+                   "数值失败、路径不符、波动覆盖收益均不能确认优化。")
+            yield (f"{revision['policy']} · {revision['parent']} · {revision['grid']} 个程序 · "
+                   f"BLOCK {revision['block']} → {revision['next_block'] or '停止'} · {revision['reason']} · "
+                   f"可用 {revision['available']} 对，修订至多需 {revision['required']} 对")
+        for trial in summary["attempts"]:
+            if direct := trial.get("direct"):
+                if "failure" in direct:
+                    yield f"直接比较恢复失败 · {direct['failure']['kind']}"
+                else:
+                    yield (f"首轮 / 修订直接配对 · {direct['speedup']:.4f}× · {direct['quality']['status']} · "
+                           f"{direct['verdict']} · A/A {direct['threshold_ms']*1000:.3f} µs")
+        if n := costs["research_break_even"]:
+            yield f"同缓存估算，计入搜索与新进程部署后每场景需 {n} 次持平。"
     if not probe["passed"]:
         if not catalog["compiler"].get("backends") or catalog["compiler"]["excluded"]:
             yield f"未启用编译 · {probe['reason']}"
@@ -463,7 +494,7 @@ def cost_notes(summary):
     for item in catalog["eligible"]:
         if item.get("implementation") == "triton":
             ops = " → ".join(step[0] for step in item["program"]["steps"])
-            yield f"Triton 图生成 · {ops} · BLOCK={fusion.CONFIG['block']} · 生成 {catalog['compiler']['generation_ms']:.2f} ms"
+            yield f"Triton 图生成 · {ops} · BLOCK={item['program']['config']['block']} · 生成 {catalog['compiler']['generation_ms']:.2f} ms"
     for trial in summary["attempts"]:
         if symbol(trial["candidate_id"]):
             for label, check in trial["correctness"].items():
@@ -545,10 +576,16 @@ def accounting(plan, summary, restarts):
     checks.extend(restarts)
     records = [c["execution"] for c in checks]
     pairs = [pair for trial in attempts for pair in trial_pairs(trial)]
-    return dict(policy=plan["compiler"], probe=plan["probe"], plans=len(attempts), prepares=len(checks),
+    result = dict(policy=plan["compiler"], probe=plan["probe"], plans=len(attempts), prepares=len(checks),
                 confirmed=sum(c["passed"] for c in checks), restarts=len(restarts),
                 fx_cache_hits=sum(sum(r["cache_hits"]) for r in records),
                 prepare_ms=sum(r["elapsed_ms"] for r in records), pairs=len(pairs),
                 warmup_ms=sum(p["execution"]["warmup_ms"] for p in pairs if "execution" in p),
                 recompiled=sum(r["graphs"] > 1 for r in records),
                 path_changed=sum(t["outcome"] == "measurement_path_changed" for t in attempts))
+    if plan["contract"] >= 12:
+        result.update(generation_ms=summary["selection"]["compiler"]["generation_ms"]
+                      + sum(c.get("generation_ms", 0) for c in summary["choices"]),
+                      direct_pairs=sum(len(t.get("direct", {}).get("pairs", [])) for t in attempts),
+                      research_break_even=research_break_even(summary))
+    return result

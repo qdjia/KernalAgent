@@ -76,7 +76,7 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
         if "compiler" in job:
             if not (staged and independent):
                 raise ValueError("compiled search requires independent staged inputs")
-            if job["compiler"]["version"] not in (3, 4, 5, 6):
+            if job["compiler"]["version"] not in (3, 4, 5, 6, 7):
                 raise ValueError("legacy compile checks are replay-only; submit a new run")
             conditions.update(contract=job["compiler"]["version"] + 5, compiler=job["compiler"],
                               alternates=witness_plan(inputs_settings, conditions["input_digests"]))
@@ -93,6 +93,7 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
             raise ValueError("missing profile for stored candidate catalog")
         seed = revision_seed(directory / "seed.zip", proposal_plan, conditions) if proposal_plan and proposal_plan.get("revision_seed") else None
         present = {path.relative_to(directory).as_posix() for path in directory.glob("trials/*/pairs/*.json")}
+        present.update("pairs/" + p.name for p in (directory / "pairs").glob("direct-*.json"))
         committed = set(present)
 
         def progress(stage, current=None, attempts=()):
@@ -232,6 +233,16 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
                 for _, inputs, _ in cases:
                     recheck_legacy(candidate, inputs)
 
+        launches = {}
+
+        def comparison_inputs(attempts):
+            def on_pair(pair_id, reused):
+                committed.add("pairs/" + pair_id.split("/")[1] + ".json")
+                progress("direct_comparison", attempts[-1]["candidate_id"], attempts)
+
+            cases, _ = materialize()
+            return baseline, launches, cases[0][1], on_pair, measure
+
         def attempt(folder, item, update, screen=False):
             if "proposal" in item and item["proposal"] is None:
                 return rejected_trial(item["id"], folder.relative_to(directory).as_posix(), keep=item["keep"])
@@ -308,6 +319,8 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
                                                                compiled=obj)
                     for pair in measurements[case["name"]]["pairs"]:
                         pair["evidence"] = (folder / pair["evidence"]).relative_to(directory).as_posix()
+                    if kernel and not screen and obj is not None:
+                        launches[item["id"]] = obj
             return {"candidate_id": item["id"], "candidate_sha256": code_hash, "filename": job["filename"],
                     "folder": folder.relative_to(directory).as_posix(),
                     "correctness": checks, "measurements": measurements, **engine.evaluate(checks, measurements, conditions, score, failure),
@@ -316,6 +329,8 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
         result = search(directory, catalog, limits, model, job["goal"], context, journal, attempt, progress,
                         backend=backend, propose_candidate=propose_candidate, proposal_plan=proposal_plan,
                         verify_restored=verify_restored, plan=conditions, source=source,
+                        settings_for_pairs=inputs_settings, comparison_inputs=comparison_inputs,
+                        started_at=None if stored_plan else started,
                         model_evidence=(facts, layouts) if proposal_plan else None,
                         trace=lambda folder: execution_comparison(
                             {"baseline": directory / "original.py", "candidate": folder / "candidate.py"},

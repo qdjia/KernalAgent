@@ -1,5 +1,6 @@
 """Run Kineto in fresh workers, including the restart at a committed GPU pair."""
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -12,10 +13,11 @@ from uuid import uuid4
 import torch
 
 from kernelagent.agent.runner import run_source
-from kernelagent.benchmarking.experiment import load_object
+from kernelagent.benchmarking.experiment import load_object, save_result
+from kernelagent.benchmarking.pair import fingerprint
 from kernelagent.evidence.archive import export_source_zip
 from kernelagent.optimization.fusion import emit, lower
-from kernelagent.runtime import trials
+from kernelagent.runtime import deployment, inductor, trials
 from kernelagent.runtime.inputs import load_entry
 from kernelagent.runtime.triton import Direct
 from kernelagent.workbench.service import Workbench
@@ -28,6 +30,33 @@ def worker(root, uid, stage):
     folder = service.job_dir(uid)
     args = service.run_dir(uid), job, folder / "source.py", folder / "inputs.json"
     write = trials.save_result
+
+    if stage.startswith("schedule/"):
+        # Real compilation and launches, synthetic times to force both screens and Final.
+        boundary = stage.removeprefix("schedule/")
+
+        def timed(fn, inputs, settings, **kwargs):
+            for _ in range(inductor.calls_per_arm(settings)):
+                fn(*inputs)
+            torch.cuda.synchronize()
+            ms = 4 if fn.__code__.co_filename.endswith("original.py") else (
+                1 if any(k.endswith("_b128") for k in fn.__globals__) else 2)
+            return [ms] * settings["samples"]
+
+        def crash(path, record):
+            write(path, record)
+            if path.relative_to(args[0]).as_posix() == boundary:
+                raise InterruptedError
+
+        with patch.object(trials, "save_result", crash), patch.object(
+                deployment, "launch", return_value=dict(failure="unavailable", kind="no_cuda", stage="setup")):
+            try:
+                run_source(*args, measure=timed)
+            except InterruptedError:
+                return
+            if boundary != "finish":
+                raise AssertionError(f"missed boundary {boundary}")
+        return
 
     def interrupt(path, data):
         write(path, data)
@@ -54,6 +83,74 @@ def worker(root, uid, stage):
 
 @unittest.skipUnless(torch.cuda.is_available() and find_spec("triton"), "CUDA and Triton required")
 class FusionTests(unittest.TestCase):
+    def test_feedback_schedule_crash_sequence(self):
+        source = "def op(x): return (x.sigmoid() * x + x) * 0.5\n"
+        scenes = [dict(name=name, seed=n, args=[dict(shape=[n,129], dtype="float16", device="cuda")])
+                  for name,n in (("visible",257), ("selection",241), ("final",111))]
+        settings = dict(scenarios=scenes[:2], final=scenes[2], warmup=2, samples=5, block_size=2, rounds=2)
+        with tempfile.TemporaryDirectory() as tmp:
+            service = Workbench(tmp)
+            uid = uuid4().hex
+            with patch("kernelagent.workbench.service.subprocess.Popen"):
+                service.submit_source(uid, "op.py", source, json.dumps(settings), "op", "test", backend="triton",
+                                      kernel_search="feedback", max_candidates=2, compile_budget=2, pair_budget=30)
+            root = service.run_dir(uid)
+            saved = {}
+            for phase in ("trials/01/choice.json", "trials/01/check-visible.json",
+                          "trials/01/pairs/visible-ab-compare-1.json", "trials/01/feedback.json",
+                          "trials/02/choice.json", "trials/02/check-visible.json",
+                          "trials/02/pairs/visible-aa-candidate-1.json", "pairs/direct-ab-compare-1.json",
+                          "freeze.json", "check-winner.json", "check-final.json", "finish"):
+                subprocess.run([sys.executable, "-m", "tests.gpu.test_fusion", tmp, uid, "schedule/"+phase], check=True)
+                for path, record in saved.items():
+                    self.assertEqual((path.stat().st_mtime_ns, path.read_bytes()), record)
+                if phase != "finish":
+                    path = root / phase
+                    saved[path] = path.stat().st_mtime_ns, path.read_bytes()
+                if phase == "pairs/direct-ab-compare-1.json":
+                    # Fork the same committed prefix. A failed reload must veto even the parent.
+                    with tempfile.TemporaryDirectory() as branch:
+                        shutil.copytree(tmp, branch, dirs_exist_ok=True)
+                        fork = Workbench(branch).run_dir(uid)
+                        for restart in ("fault", "resume"):
+                            subprocess.run([sys.executable, "-m", "tests.gpu.test_fusion", branch, uid, restart], check=True)
+                            rejected = load_object(fork / "summary.json")
+                            self.assertEqual(rejected["stop"], "direct_restart_failed")
+                            self.assertEqual(rejected["completed_pairs"], 17)
+                            self.assertEqual(rejected["remaining_budget"], 13)
+                            self.assertFalse(rejected["recommended"])
+                            self.assertEqual(rejected["attempts"][-1]["direct"]["failure"]["kind"], "numeric")
+                        export_source_zip(fork)
+            summary = load_object(root / "summary.json")
+            self.assertEqual(summary["completed_pairs"], 30)
+            self.assertEqual(summary["remaining_budget"], 0)
+            self.assertEqual(summary["compiler"]["plans"], 2)
+            self.assertEqual(summary["compiler"]["direct_pairs"], 6)
+            self.assertEqual(summary["deployment"]["config"]["block"], 128)
+            self.assertEqual(summary["selected"], summary["frozen_winner"])
+            self.assertTrue(summary["selected"].endswith("_b128"))
+            self.assertIsNone(summary["search_wall_ms"])
+            export_source_zip(root)
+            for name, key in (("trials/02/choice.json", "decision"), ("trials/02/check-visible.json", "execution"),
+                              ("check-direct.json", "pairs"), ("check-winner.json", "selected")):
+                path = root/name
+                original = path.read_bytes()
+                data = load_object(path)
+                value = data["result"][key]
+                if key == "execution":
+                    value["block"] = 256
+                elif key == "decision":
+                    value["parent"] = "other"
+                elif key == "pairs":
+                    value[-1]["arms"][0]["artifact"] = "00"*32
+                else:
+                    data["result"][key] = summary["attempts"][0]["candidate_id"]
+                data["sha256"] = fingerprint(data["result"])
+                save_result(path, data)
+                with self.subTest(name=name), self.assertRaises(ValueError):
+                    export_source_zip(root)
+                path.write_bytes(original)
+
     @isolated_profile
     def test_entry_and_argument_namespace(self):
         from kernelagent.runtime.inputs import profile_entry

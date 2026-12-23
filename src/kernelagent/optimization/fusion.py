@@ -11,6 +11,8 @@ from kernelagent.optimization.rules import parse_entry
 CONFIG = dict(backend="triton", generator=1, block=256, enable_fp_fusion=False,
               precision="fp32 arithmetic, round at every ATen half result")
 CURRENT = dict(CONFIG, generator=2)
+SCHEDULED = dict(CURRENT, generator=3)
+BLOCKS = (128, 256, 512)
 TYPES = {"torch.float16": "float16", "torch.float32": "float32"}
 BINARY = {"add": "+", "sub": "-", "mul": "*", "div": "/"}
 UNARY = {"neg", "abs", "relu", "sigmoid", "exp", "silu", "_to_copy"}
@@ -100,6 +102,16 @@ def expression(op, operands):
             "_to_copy": x}[op]
 
 
+def program_key(plan):
+    key = fingerprint(plan)[:16]
+    if plan["config"]["generator"] >= 3:
+        block = plan["config"]["block"]
+        if type(block) is not int or block not in BLOCKS:
+            raise ValueError("unsupported Triton block")
+        key += f"_b{block}"
+    return key
+
+
 def emit(plan):
     """Only identifiers from the parsed signature and validated DAG operands enter the source."""
     count = len(plan["arguments"])
@@ -107,7 +119,7 @@ def emit(plan):
     pointers = ", ".join(f"p{i}" for i in range(count))
     params = ", ".join(plan["arguments"])
     types = ", ".join(f"torch.{d}" for d in plan["dtypes"])
-    symbol = "_ka_" + fingerprint(plan)[:16]
+    symbol = "_ka_" + program_key(plan)
     body = [f"    v{i} = tl.load(p{i} + idx, mask, other=0.).to(tl.float32)" for i in range(count)]
     for i, (op, operands, dtype) in enumerate(plan["steps"], count):
         value = expression(op, operands)
@@ -168,11 +180,31 @@ def _launch(*xs):
 
 
 def fusion_candidate(source, plan, visible, original):
-    config = CURRENT if plan["compiler"]["version"] >= 6 else CONFIG
+    version = plan["compiler"]["version"]
+    config = SCHEDULED if version >= 7 else CURRENT if version >= 6 else CONFIG
     program = lower(source, plan["entry"], visible[0]["graph"], config=config)
+    if version >= 7:
+        graph = visible[0]["graph"]
+        original = dict(original, elements=math.prod(graph["values"]["i0"]["shape"]),
+                        test=dict(intermediates=len(program["steps"])-1, target_kernels=1,
+                                  require="correct dispatch, stable paired full-entry gain beyond A/A and amortization",
+                                  max_pairs=plan["limits"]["pairs_per_candidate"], compile_plans=1))
+    return configured(original, program)
+
+
+def configured(original, program):
     digest = hashlib.sha256(emit(program).encode()).hexdigest()
-    return dict(original, id="triton-" + fingerprint(program)[:16], origin="graph_generation",
+    return dict(original, id="triton-" + program_key(program), origin="graph_generation",
                 implementation="triton", strategy="pointwise_fusion", program=program,
                 source_sha256=digest, direct_inputs=False,
                 hypothesis="Fuse the visible chain into one launch without intermediate tensor stores",
                 risk="Preserve each cast, output layout, pointwise rounding and independent storage")
+
+
+def revise(parent, block):
+    program = parent["program"]
+    if block == program["config"]["block"]:
+        raise ValueError("duplicate kernel configuration")
+    revised = configured(parent, dict(program, config=dict(program["config"], block=block)))
+    return dict(revised, parent=parent["id"], strategy="change_block",
+                hypothesis="Change program count at fixed arithmetic; require a stable direct paired gain")

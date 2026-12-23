@@ -139,6 +139,8 @@ def parser():
     source_start.add_argument("--backend", choices=("eager", "auto", "inductor", "triton"), default="eager")
     source_start.add_argument("--expected-calls", type=int, help="invocations per input specialization")
     source_start.add_argument("--compile-budget", type=int, default=1, help="maximum compiled plans")
+    source_start.add_argument("--kernel-search", choices=("single", "fixed", "feedback"),
+                              help="Triton schedule policy, one optional revision with a direct comparison")
     source_start.add_argument("source", type=Path)
     source_start.add_argument("--entry")
     source_start.add_argument("--constraints", type=json.loads, help="JSON mapping of parameter names to shape, dtype or scalar")

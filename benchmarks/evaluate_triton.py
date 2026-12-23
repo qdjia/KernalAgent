@@ -15,7 +15,7 @@ from kernelagent.benchmarking.pair import execution_lock, fingerprint
 from kernelagent.evidence.verify import open_source_evidence
 from kernelagent.runtime import inductor as engine
 from kernelagent.runtime.inputs import inputs_for, load_entry, measure_entry, validation_case
-from kernelagent.runtime.trials import (measure_pairs, paired_statistics, pair_schedule, sysinfo,
+from kernelagent.runtime.trials import (arm_record, measure_pairs, paired_statistics, pair_schedule, sysinfo,
                                         verify_check, verify_pair_record, verify_pair_samples)
 from kernelagent.workbench.service import Workbench
 from kernelagent.workbench.worker import run
@@ -98,12 +98,6 @@ def backend_exclusions(plan, summary, spec):
         return dict.fromkeys(("inductor", "triton"), plan["probe"]["kind"])
     return {"inductor": engine.unavailable(env),
             "triton": engine.direct_unavailable(env) or (None if spec["symbol"] else summary["selection"]["reason"])}
-
-
-def arm_record(binding, index, name, artifact, graphs, dispatches, samples):
-    # Seal the actual role and its ordered samples together at the measurement boundary.
-    identity = dict(backend=name, artifact=artifact, graphs=graphs, dispatches=dispatches)
-    return dict(identity, receipt=fingerprint([binding, index, identity, samples]))
 
 
 def contrast(folder, summary):
@@ -235,7 +229,7 @@ def verify_direct(direct, plan, summary):
     return results
 
 
-def run_case(root, label, task):
+def run_case(root, label, task, budget=BUDGET):
     import torch
 
     with TemporaryDirectory(dir=root) as tmp:
@@ -243,7 +237,7 @@ def run_case(root, label, task):
         uid = uuid4().hex
         with patch("kernelagent.workbench.service.subprocess.Popen"):
             job = work.submit_source(uid, "op.py", task["source"], json.dumps(task["settings"]), task["entry"],
-                                     "Fuse a pointwise chain", backend="triton", **BUDGET)
+                                     "Fuse a pointwise chain", backend="triton", **budget)
         run(Path(tmp), uid, job["attempt"], archive=True)
         state = work.read_job(uid)
         if state["worker"] != "finished":

@@ -17,6 +17,7 @@ from kernelagent.analysis.graph import analyze, references
 from kernelagent.runtime.inputs import inputs_for, load_entry, profile_entry
 from kernelagent.evidence.archive import export_source_zip
 from kernelagent.workbench.service import Workbench
+from tests.gpu import isolated_profile
 
 
 class ActivityTests(unittest.TestCase):
@@ -142,6 +143,7 @@ class GraphTests(unittest.TestCase):
         self.assertTrue(any("锚点" in note for note in scene["limitations"]))
         self.assertFalse(scene["opportunities"])
 
+    @isolated_profile
     def test_view_copy_and_mutation_degradation(self):
         graph, scene, _ = self.profile("return x.permute(1,0)")
         self.assertEqual(graph["values"]["n1.0"]["stride"], [1, 32])
@@ -319,3 +321,7 @@ class GraphTests(unittest.TestCase):
                     save_result(root / name, record)
                 with self.subTest(group=group, field=key), self.assertRaises(ValueError):
                     export_source_zip(root)
+
+
+if __name__ == "__main__":
+    unittest.main()

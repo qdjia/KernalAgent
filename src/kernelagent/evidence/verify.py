@@ -124,7 +124,7 @@ def verify_trial(bundle, trial, item, syntax, code, filename, plan, context, inp
                 verify_check(case, restart, inputs)
             if restarts is not None:
                 restarts.update(records)
-            if engine.restart_failure(records) != failure:
+            if engine.restart_failure(records, check["execution"].get("binary") if plan["contract"] >= 11 else None) != failure:
                 raise ValueError("trial contradicts sealed runtime rebuild")
         if not failure and label not in measurements:
             continue
@@ -156,7 +156,7 @@ def verify_search(bundle, summary, names, *, publishing=False):
     context = fingerprint(plan)
     if "run_id" in plan and plan["run_id"] != summary["run_id"]:
         raise ValueError("run_id differs from sealed plan")
-    if type(plan["contract"]) is not int or plan["contract"] not in (2, CONTRACT, 4, 5, 6, 7, 8, 9, 10) or plan["contract"] != summary.get("contract", 2):
+    if type(plan["contract"]) is not int or plan["contract"] not in (2, CONTRACT, 4, 5, 6, 7, 8, 9, 10, 11) or plan["contract"] != summary.get("contract", 2):
         raise ValueError("search correctness contract differs")
     if any(plan[key] != summary[key] for key in ("source_sha256", "inputs_sha256", "entry", "runtime", "limits")):
         raise ValueError("source search plan differs from summary")

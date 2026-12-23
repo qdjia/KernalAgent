@@ -235,7 +235,9 @@ uv run --no-sync kernelagent optimize status $id --export "results/$id.zip"
 uv run --no-sync kernelagent optimize verify "results/$id.zip"
 ```
 
-契约 10 使用完整的 Visible Graph V2 和实测 GPU 活动。对单一入口、同形状连续 CUDA FP16/FP32 张量、单一新张量返回值，按依赖顺序生成加减乘除、取负、绝对值、ReLU、sigmoid、SiLU、exp 和显式精度转换的组合。用 FP32 算术，每个半精度节点结果舍入回 FP16，禁止乘加收缩。固定 256 元素一块，尾块掩码，按调用时形状分配输出。动态分支、随机或原地操作、广播、非连续输入、归约和矩阵运算不在生成范围内。自动推断若产生广播输入，可用等形约束或独立三组输入指定实际工作负载。
+契约 11 使用完整的 Visible Graph V2 和实测 GPU 活动。对单一入口、同形状连续 CUDA FP16/FP32 张量、单一新张量返回值，按依赖顺序生成加减乘除、取负、绝对值、ReLU、sigmoid、SiLU、exp 和显式精度转换的组合。用 FP32 算术，每个半精度节点结果舍入回 FP16，禁止乘加收缩。固定 256 元素一块，尾块掩码，按调用时形状分配输出。动态分支、随机或原地操作、广播、非连续输入、归约和矩阵运算不在生成范围内。自动推断若产生广播输入，可用等形约束或独立三组输入指定实际工作负载。
+
+`auto` 分别记录 Inductor 探测和直接 Triton 可用性。单个实现编译失败时仍可在剩余预算内尝试其他合法方案，测量不稳定则停止。生成器 v2 隔离入口名、参数名与内部名称。恢复与部署按场景核对实际启动的 Triton 二进制摘要。旧归档沿用原生成器与验证范围。
 
 代码由确定性生成器产生，无需模型。准备检查记录 JIT 缓存、编译产物哈希和独立追踪的同名 GPU 活动。正式测量检查分派次数与二进制身份。成本中的包装时间已包含 JIT。只有通过独立验收的实现才在归档根目录提供 `candidate.py` 和 `deployment.json`。用 `optimize rebuild` 在匹配环境中重建可信的推荐包。离线 `verify` 从冻结图复算生成代码和判定，不运行用户源码。
 
@@ -243,9 +245,14 @@ uv run --no-sync kernelagent optimize verify "results/$id.zip"
 # 选用尚不存在的目录
 uv run --no-sync python -m benchmarks.evaluate_triton results/triton-study
 uv run --no-sync python -m benchmarks.evaluate_triton results/triton-study --replay
+# 小型复验，使用 gate、amber 和 FP16 的 zip
+uv run --no-sync python -m benchmarks.evaluate_triton results/triton-audit --audit
+uv run --no-sync python -m benchmarks.evaluate_triton results/triton-audit --audit --replay
 ```
 
 固定 4 个开发正例、5 个泛化正例与 4 个反例。每例独立进程，最多一个候选、18 对测量。每份 ZIP 可独立核验。`control.json` 另存公开 gate 的三组同输入直接对照样本，回放重算 A/A 门槛和配对判定。此诊断不参与候选选择。相对 Eager 的推荐只适用于对应负载及调用成本假设。
+
+直接对照 v2 依据冻结计划和后端准备结果核对预期组。每次测量绑定左右实现、调用次数、输入、顺序与原始样本。Inductor 记录生成代码摘要，Triton 记录 JIT 产物摘要。缺组或身份不符时拒绝复算。旧对照只展示历史比值，缺少双侧执行身份。离线检查能发现记录之间的矛盾，无法证明采集机器可信。
 
 ### 手写 Triton 可行性对照
 

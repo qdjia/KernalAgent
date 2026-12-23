@@ -16,6 +16,13 @@ from kernelagent.runtime.inputs import (OutputMismatch, checked_call, compare_re
                                         validation_case, witness_plan)
 
 
+def rebuilt_binary_matches(summary, name, check):
+    if "binaries" not in summary["deployment"]:
+        return True
+    frozen = summary["final_validation"]["check"] if name == "final" else summary["correctness"][name]
+    return check["execution"]["binary"] == frozen["execution"]["binary"]
+
+
 def rebuild(archive):
     """Explicit trusted execution only. Offline verification does not load any entry."""
     import torch
@@ -51,8 +58,11 @@ def rebuild(archive):
             check, _ = prepare(base, candidate, args, config, fingerprint([spec, digests]))
             if not check["passed"]:
                 return dict(failure="validation", scenario=name, kind=check["kind"])
+            if not rebuilt_binary_matches(summary, name, check):
+                return dict(failure="execution", kind="binary_mismatch", scenario=name)
             results[name] = check
-        process = launch(folder, spec["entry"], settings, plan=plan, kernel=kernel, digest=spec["source_sha256"])
+        process = launch(folder, spec["entry"], settings, plan=plan, kernel=kernel, digest=spec["source_sha256"],
+                         binaries=spec.get("binaries"))
         if "failure" in process:
             return process
         fresh = assessment(process, spec, plan["input_digests"])
@@ -132,6 +142,8 @@ def validate_reply(action, request, result, plan):
         spec = dict(scenarios=names, runtime=plan["runtime"], environment=plan["environment"], expected_calls=None)
         if request.get("kernel"):
             spec.update(symbol=request["kernel"])
+            if request.get("binaries") is not None:
+                spec["binaries"] = request["binaries"]
         assessment(result, spec, digests)
     elif action == "rebuild":
         from kernelagent.evidence.verify import open_source_evidence
@@ -156,15 +168,17 @@ def validate_reply(action, request, result, plan):
             validate_preparation(check, fingerprint([spec, plan["input_digests"][name]]), case=validation_case(plan, case),
                                  kernel=symbol(spec["candidate_id"]))
             verify_check(case, check, settings)
+            if not rebuilt_binary_matches(summary, name, check):
+                raise ValueError("rebuilt Triton binary differs")
         fresh = result["fresh_process"]
         if "failure" in fresh["observed"] or fresh != assessment(fresh["observed"], spec, plan["input_digests"]):
             raise ValueError("invalid rebuild deployment")
 
 
-def launch(folder, entry, settings, *, candidate=None, plan=None, kernel=None, digest=None):
+def launch(folder, entry, settings, *, candidate=None, plan=None, kernel=None, digest=None, binaries=None):
     # The parent alone uses the frozen plan. Never pass Final to the deployment workload.
     return isolated("measure", dict(original=str((folder / "original.py").resolve()),
-                    candidate=str((candidate or folder / "candidate.py").resolve()), entry=entry, kernel=kernel, digest=digest,
+                    candidate=str((candidate or folder / "candidate.py").resolve()), entry=entry, kernel=kernel, digest=digest, binaries=binaries,
                     settings={k: settings[k] for k in ("scenarios", "rtol", "atol")}), plan=plan)
 
 
@@ -176,7 +190,7 @@ def entries(original, candidate, entry, kernel, digest):
             load_entry(code.decode(), candidate, entry, kernel=kernel))
 
 
-def measure(original, candidate, entry, settings, kernel=None, digest=None):
+def measure(original, candidate, entry, settings, kernel=None, digest=None, binaries=None):
     import torch
     from kernelagent.runtime.inductor import Compiled, environment
     from kernelagent.runtime.trials import sysinfo
@@ -221,6 +235,8 @@ def measure(original, candidate, entry, settings, kernel=None, digest=None):
                 label, stage, position = case["name"], "inputs", None
                 args, digests = inputs_for(case)
                 row = rows[label] = dict(inputs=digests)
+                if binaries is not None:
+                    compiled.expected = binaries[label]
                 before = compiled.calls
                 graphs = compiled.graphs
                 for name, positions in (("first", SAMPLED[:1]), ("remaining", SAMPLED[1:])):
@@ -238,6 +254,10 @@ def measure(original, candidate, entry, settings, kernel=None, digest=None):
                         if compiled.graphs - graphs not in (0, 1):
                             return dict(failure="execution", kind="recompiled", stage=stage, scenario=label)
                         graphs = compiled.graphs
+                if binaries is not None:
+                    if compiled.mismatch:
+                        return dict(failure="execution", kind="binary_mismatch", stage=stage, scenario=label)
+                    row["binary"] = compiled.last_binary
                 row["dispatches"] = compiled.calls - before
                 if row["dispatches"] != CALLS or compiled.graphs != graphs or not 1 <= graphs <= len(rows):
                     return dict(failure="execution", kind="dispatch", stage=stage, scenario=label,
@@ -254,11 +274,15 @@ def measure(original, candidate, entry, settings, kernel=None, digest=None):
                 if digests != rows[label]["inputs"]:
                     return dict(failure="execution", kind="input_mismatch", stage=stage, scenario=label)
                 reference = checked_call(base, args)
+                if binaries is not None:
+                    compiled.expected = binaries[label]
                 before = compiled.calls
                 maximum = 0.0
                 for position in range(1, CALLS + 1):
                     output = checked_call(compiled.fn, args)
                     maximum = max(maximum, compare_result(reference, output, settings)["max_abs_error"])
+                if binaries is not None and compiled.mismatch:
+                    return dict(failure="execution", kind="binary_mismatch", stage=stage, scenario=label)
                 count = compiled.calls - before
                 if count != CALLS or compiled.graphs != graphs:
                     return dict(failure="execution", kind="dispatch", stage=stage, scenario=label,

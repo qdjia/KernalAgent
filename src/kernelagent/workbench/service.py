@@ -218,7 +218,7 @@ class Workbench:
         if backend != "eager":
             from kernelagent.runtime.inductor import policy
 
-            job["compiler"] = policy(backend, expected_calls, compile_budget, version=5 if backend in ("auto", "triton") else 4)
+            job["compiler"] = policy(backend, expected_calls, compile_budget, version=6 if backend in ("auto", "triton") else 4)
         if search != "static":
             job.update(search=search, trace_feedback=execution_feedback)
         if not proposal_from:

@@ -126,10 +126,27 @@ def next_turn(catalog, attempts, limits, proposals, reserved=0):
     remaining = [r for r in catalog["eligible"] if r["id"] not in tried]
     if "compiler" in catalog:
         compiled = [t for t in attempts if "economics" in t]
-        if len(compiled) >= catalog["compiler"]["limit"] or any(
-                t["outcome"] == "passed" or t["correctness"]["visible"].get("kind") in ("compile", "graph_break", "unconfirmed")
-                for t in compiled):
-            remaining = [r for r in remaining if "implementation" not in r]
+        exhausted = len(compiled) >= catalog["compiler"]["limit"]
+        independent = "backends" in catalog["compiler"]
+        blocked = set()
+        if independent:
+            semantic = {"numeric", "layout", "alias", "structure", "mutation", "dtype", "shape",
+                        "device", "offset", "stride", "rng", "scalar", "exact", "nonfinite"}
+            invalid = {t["candidate_sha256"] for t in attempts
+                       if t["correctness"].get("visible", {}).get("kind") in semantic or t.get("restart_failure")}
+            remaining = [r for r in remaining if r.get("source_sha256") not in invalid]
+        for trial in compiled:
+            if exhausted or trial["outcome"] == "passed":
+                exhausted = True
+                break
+            kind = trial["correctness"]["visible"].get("kind")
+            if kind in (("no_cuda",) if independent else ("compile", "graph_break", "unconfirmed")):
+                exhausted = True
+                break
+            if independent and kind in ("toolchain", "dll_load", "backend_missing", "no_compile_api", "triton_missing"):
+                blocked.add(trial["candidate_id"].split("-", 1)[0])
+        remaining = [r for r in remaining if "implementation" not in r
+                     or not exhausted and r["id"].split("-", 1)[0] not in blocked]
     last = attempts[-1]["outcome"] if attempts else ""
     pure_model = proposals and not catalog.get("mixed")
     if last.startswith("measurement_"):

@@ -24,7 +24,9 @@ def policy(request, expected_calls, limit, *, version=4):
         raise ValueError("expected auto/inductor/triton and a compile budget of 0..16 plans")
     if expected_calls is not None and (type(expected_calls) is not int or expected_calls < 1):
         raise ValueError("expected calls must be a positive integer per scenario")
-    return dict(version=version, request=request, expected_calls=expected_calls, limit=limit, config=fusion.CONFIG if request == "triton" else CONFIG)
+    config = fusion.CURRENT if version >= 6 else fusion.CONFIG
+    return dict(version=version, request=request, expected_calls=expected_calls, limit=limit,
+                config=config if request == "triton" else CONFIG)
 
 
 def environment():
@@ -188,11 +190,11 @@ def diagnostics():
 
 
 def probe(env):
-    import torch
-
     reason = unavailable(env)
     if reason:
         return {"passed": False, "kind": reason, "reason": reason}
+
+    import torch
 
     def op(x, y):
         return torch.sigmoid(x) * y + x
@@ -263,13 +265,26 @@ def exclusion(plan, catalog, visible):
     return None
 
 
-def probe_plan(plan):
-    env = plan["environment"]
-    if plan["compiler"]["request"] != "triton":
-        return probe(env)
-    # Direct JIT is proved by the actual generated launch, never by an Inductor probe.
-    reason = "no_cuda" if not env["cuda"] else None if env["triton"] else "triton_missing"
+def direct_unavailable(env):
+    if not env["cuda"]:
+        return "no_cuda"
+    if not env["triton"]:
+        return "triton_missing"
+
+
+def direct_capability(env):
+    # Availability alone never proves JIT or dispatch.
+    reason = direct_unavailable(env)
     return dict(passed=False, kind=reason, reason=reason) if reason else dict(passed=True, stage="available")
+
+
+def probe_plan(plan):
+    env, config = plan["environment"], plan["compiler"]
+    if config["request"] == "triton":
+        return direct_capability(env)
+    if config["request"] == "auto" and config["version"] >= 6:
+        return dict(inductor=probe(env), triton=direct_capability(env))
+    return probe(env)
 
 
 def check_policy(plan, catalog, visible):
@@ -283,9 +298,13 @@ def check_policy(plan, catalog, visible):
     if plan["contract"] >= 7 and bool(plan["environment"]) != (reason is None):
         raise ValueError("unexpected compiler environment for probe decision")
     if not reason and config["request"] == "triton":
-        if capability != probe_plan(plan):
+        if capability != direct_capability(plan["environment"]):
             raise ValueError("invalid Triton capability record")
         return
+    if not reason and config["version"] >= 6 and config["request"] == "auto":
+        if set(capability) != {"triton", "inductor"} or capability["triton"] != direct_capability(plan["environment"]):
+            raise ValueError("invalid independent capability records")
+        capability = capability["inductor"]
     reason = reason or unavailable(plan["environment"])
     if reason:
         if capability != dict(passed=False, kind=reason, reason=reason):
@@ -299,24 +318,26 @@ def expand(catalog, plan, visible, source=None):
     config = plan["compiler"]
     direct = config["request"] == "triton"
     forced = config["request"] != "auto"
-    fusion_reason = None
     eager = catalog["eligible"]
     compiled = []
     hot = [row for profile in visible for row in profile["rows"] if row["cuda_us"]]
     kernels = visible_kernels(catalog)
-    reason = plan["probe"].get("kind")
+    capability = plan["probe"]
+    reason = capability.get("inductor", capability).get("kind")
     if config["version"] == 1 and not reason and not hot:
         reason = "no visible GPU evidence"
     if config["version"] == 1 and not reason and not forced and (kernels < 2 or config["expected_calls"] == 1):
         reason = "single invocation or no observed multi-kernel chain"
-    if not reason:
+    independent = config["version"] >= 6
+    fusion_reason = capability.get("triton", capability).get("kind") if independent else reason
+    if not reason or not fusion_reason:
         original = dict(id="original", source_sha256=plan["source_sha256"], origin="original",
                         lines=[min(r["line"] or 1 for r in hot), max(r["line"] or 1 for r in hot)],
                         opportunities=[r["id"] for scene in catalog["analysis"].values() for r in scene["opportunities"]][:3],
                         top_hotspots=[{k:r[k] for k in ("id","line","operator","cuda_us")} for r in hot[:3]],
                         evidence=[r["id"] for r in hot], cuda_us_by_case={
                             p["name"]: sum(r["cuda_us"] or 0 for r in p["rows"]) for p in visible})
-        if config["version"] >= 5 and (direct or not forced):
+        if config["version"] >= 5 and not fusion_reason and (direct or not forced):
             if kernels < 2 or not all(scene["complete"] for scene in catalog["analysis"].values()):
                 fusion_reason = "requires a complete multi-kernel graph"
             else:
@@ -324,17 +345,24 @@ def expand(catalog, plan, visible, source=None):
                     compiled.append(fusion.fusion_candidate(source, plan, visible, original))
                 except ValueError as exc:
                     fusion_reason = str(exc)
-        for item in ([] if direct else [original, *eager]):
+        for item in ([] if direct or reason else [original, *eager]):
             if item["origin"] == "model_generation":
                 continue
             compiled.append(dict(item, id="inductor-" + item["id"], implementation=item["id"],
                                  strategy="compile_fullgraph", direct_inputs=False,
                                  hypothesis="Test whole-entry fusion and intermediate storage reduction",
                                  risk="Preserve layout, aliases, precision and repeated-call semantics"))
+    inductor_reason = reason
+    if compiled:
+        reason = None
     catalog["eligible"] = compiled if forced else compiled[:1] + eager + compiled[1:]
     catalog["compiler"] = dict(limit=config["limit"], visible_kernels=kernels, excluded=reason)
+    if independent:
+        backends = {"inductor": inductor_reason, "triton": fusion_reason}
+        catalog["compiler"]["backends"] = {name: reason for name, reason in backends.items()
+                                          if not forced or name == config["request"]}
     if config["version"] >= 5:
-        catalog["compiler"].update(fusion_excluded=reason or fusion_reason, generation_ms=0)
+        catalog["compiler"].update(fusion_excluded=fusion_reason, generation_ms=0)
     catalog["selected"] = next((r["id"] for r in catalog["eligible"]), None)
     catalog["reason"] = reason or "full-graph Inductor plans ranked by visible kernel evidence"
     if direct or compiled and compiled[0]["implementation"] == "triton":
@@ -391,6 +419,11 @@ def evaluate(checks, measurements, plan, score, restart_failure=None):
     return dict(score=value, outcome=outcome, economics=costs)
 
 
+def expected_binaries(plan, winner):
+    if plan["contract"] >= 11 and symbol(winner["candidate_id"]):
+        return {name: check["execution"]["binary"] for name, check in winner["correctness"].items()}
+
+
 def deployment_decision(plan, winner, process):
     """Only a post-Final compiled winner needs a deployment disposition."""
     if not winner or "economics" not in winner:
@@ -402,7 +435,10 @@ def deployment_decision(plan, winner, process):
                 invocation="torch.compile(entry, **config) under torch.no_grad()", scenarios=list(winner["correctness"]),
                 inputs_sha256=plan["inputs_sha256"], economics=winner["economics"])
     if symbol(winner["candidate_id"]):
-        result.update(config=fusion.CONFIG, symbol=symbol(winner["candidate_id"]), invocation="entry(*inputs) under torch.no_grad()")
+        result.update(config=fusion.CURRENT if plan["contract"] >= 11 else fusion.CONFIG,
+                      symbol=symbol(winner["candidate_id"]), invocation="entry(*inputs) under torch.no_grad()")
+        if binaries := expected_binaries(plan, winner):
+            result["binaries"] = binaries
     if plan["contract"] >= 7:
         fresh = assessment(process, result, plan["input_digests"], contract=plan["contract"])
         if fresh["scope"] == "rejected":
@@ -413,10 +449,13 @@ def deployment_decision(plan, winner, process):
 
 def cost_notes(summary):
     probe = summary["compiler"]["probe"]
-    if not probe["passed"]:
-        yield f"未启用编译 · {probe['reason']}"
-        return
+    probe = probe.get("inductor", probe)
     catalog = summary["selection"]
+    if not probe["passed"]:
+        if not catalog["compiler"].get("backends") or catalog["compiler"]["excluded"]:
+            yield f"未启用编译 · {probe['reason']}"
+            return
+        yield f"Inductor 未启用 · {probe['reason']}"
     if "execution" in probe:
         yield f"能力探测 {probe['execution']['elapsed_ms']:.2f} ms，单列为搜索开销。"
     if reason := catalog["compiler"].get("fusion_excluded"):
@@ -475,9 +514,11 @@ def restart_records(folder, case, identity, *, legacy=False, kernel=None):
         yield path, check
 
 
-def restart_failure(records):
+def restart_failure(records, binary=None):
     # Only an explicit transient environment failure may be retried.
     for path, check in records:
+        if binary and check["passed"] and check["execution"]["binary"] != binary:
+            return dict(evidence=path.name, kind="binary_mismatch")
         if not check["passed"] and check["kind"] not in {"toolchain", "dll_load", "timeout", "oom"}:
             return dict(evidence=path.name, kind=check["kind"])
 

@@ -70,10 +70,14 @@ def assessment(record, spec, digests, *, contract=9):
     if validated and set(record) - ({"symbol"} if kernel else set()) != {"runtime", "environment", "caches", "calls", "sampled", "wrapper_ms",
                                      "cache_hits", "graphs", "rows"}:
         raise ValueError("unexpected deployment fields")
+    fields = {"inputs", "first", "remaining", "dispatches", "validation"}
+    if "binaries" in spec:
+        fields.add("binary")
     for name, row in rows.items():
         if validated:
             validation = row["validation"]
-            if (set(row) != {"inputs", "first", "remaining", "dispatches", "validation"}
+            if (set(row) != fields
+                    or "binaries" in spec and row.get("binary") != spec["binaries"][name]
                     or set(validation) != {"calls", "max_abs_error", "elapsed_ms"}
                     or any(set(row[k]) != {"eager_ms", "compiled_ms", "error"} for k in ("first", "remaining"))
                     or record["sampled"] != list(SAMPLED) or any(type(i) is not int for i in record["sampled"])

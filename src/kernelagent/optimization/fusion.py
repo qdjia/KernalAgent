@@ -3,23 +3,26 @@
 import ast
 import hashlib
 import math
+import re
 
 from kernelagent.benchmarking.pair import fingerprint
 from kernelagent.optimization.rules import parse_entry
 
 CONFIG = dict(backend="triton", generator=1, block=256, enable_fp_fusion=False,
               precision="fp32 arithmetic, round at every ATen half result")
+CURRENT = dict(CONFIG, generator=2)
 TYPES = {"torch.float16": "float16", "torch.float32": "float32"}
 BINARY = {"add": "+", "sub": "-", "mul": "*", "div": "/"}
 UNARY = {"neg", "abs", "relu", "sigmoid", "exp", "silu", "_to_copy"}
 
 
-def lower(source, entry, graph):
+def lower(source, entry, graph, *, config=CURRENT):
     """Reject shape-dependent constants and control flow even if one trace looks straight-line."""
     _, fn = parse_entry(source, entry)
     names = [a.arg for a in (*fn.args.posonlyargs, *fn.args.args)]
-    if ("_launch" in names or fn.args.defaults or fn.args.posonlyargs or len(names) != len(graph["inputs"])
-            or entry in {"torch", "triton", "tl", "libdevice", "_launch", "_prepare"}
+    legacy_collision = config["generator"] == 1 and (
+        "_launch" in names or entry in {"torch", "triton", "tl", "libdevice", "_launch", "_prepare"})
+    if (legacy_collision or fn.args.defaults or fn.args.posonlyargs or len(names) != len(graph["inputs"])
             or any(isinstance(n, (ast.If, ast.IfExp, ast.For, ast.While, ast.BoolOp, ast.Compare, ast.Subscript,
                                   ast.comprehension, ast.Try, ast.With, ast.Match, ast.NamedExpr, ast.Lambda))
                    for n in ast.walk(fn))):
@@ -82,7 +85,7 @@ def lower(source, entry, graph):
     if len(steps) < 2 or graph["returns"] != {"ref": graph["nodes"][-1]["outputs"][0]}:
         raise ValueError("requires a chain ending in one fresh tensor")
     return dict(entry=entry, arguments=names, dtypes=[TYPES[values[k]["dtype"]] for k in inputs],
-                steps=steps, config=CONFIG)
+                steps=steps, config=config)
 
 
 def expression(op, operands):
@@ -113,11 +116,10 @@ def emit(plan):
         body.append(f"    v{i} = {value}")
     body.append(f"    tl.store(out + idx, v{i}, mask)")
     operations = "\n".join(body)
-    return f'''import torch
-import triton
-import triton.language as tl
-from triton.language.extra.cuda import libdevice
-
+    entry = plan["entry"]
+    if entry == symbol:
+        raise ValueError("entry conflicts with its kernel symbol")
+    body = f'''
 
 @triton.jit
 def {symbol}({pointers}, out, n, BLOCK: tl.constexpr):
@@ -142,15 +144,32 @@ def _launch(*xs):
     with torch.cuda.device(out.device):
         {symbol}[grid](*xs, out, n, {block}, enable_fp_fusion=False)
     return out
-
-
-def {plan["entry"]}({params}):
-    return _launch({params})
 '''
+    # Only rename our own identifiers, before inserting the user signature.
+    imports = {"torch": "import torch", "triton": "import triton", "tl": "import triton.language",
+               "libdevice": "from triton.language.extra.cuda import libdevice"}
+    aliases = {}
+    if plan["config"]["generator"] >= 2:
+        for name in ("any", "zip", "ValueError"):
+            if name == entry:
+                imports[name] = f"from builtins import {name}"
+        for name in (*imports, "_prepare", "_launch"):
+            private = name
+            while private == entry or (name == "_launch" and private in plan["arguments"]):
+                private += "_"
+            aliases[name] = private
+        body = re.sub(r"\b\w+\b", lambda match: aliases.get(match[0], match[0]), body)
+    header = []
+    for name, statement in imports.items():
+        alias = aliases.get(name, name)
+        header.append(statement + (f" as {alias}" if name == "tl" or alias != name else ""))
+    launch = aliases.get("_launch", "_launch")
+    return "\n".join(header) + "\n" + body + f"\n\ndef {entry}({params}):\n    return {launch}({params})\n"
 
 
 def fusion_candidate(source, plan, visible, original):
-    program = lower(source, plan["entry"], visible[0]["graph"])
+    config = CURRENT if plan["compiler"]["version"] >= 6 else CONFIG
+    program = lower(source, plan["entry"], visible[0]["graph"], config=config)
     digest = hashlib.sha256(emit(program).encode()).hexdigest()
     return dict(original, id="triton-" + fingerprint(program)[:16], origin="graph_generation",
                 implementation="triton", strategy="pointwise_fusion", program=program,

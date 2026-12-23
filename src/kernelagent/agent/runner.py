@@ -76,7 +76,7 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
         if "compiler" in job:
             if not (staged and independent):
                 raise ValueError("compiled search requires independent staged inputs")
-            if job["compiler"]["version"] not in (3, 4, 5):
+            if job["compiler"]["version"] not in (3, 4, 5, 6):
                 raise ValueError("legacy compile checks are replay-only; submit a new run")
             conditions.update(contract=job["compiler"]["version"] + 5, compiler=job["compiler"],
                               alternates=witness_plan(inputs_settings, conditions["input_digests"]))
@@ -278,13 +278,15 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
                                            checks[case["name"]], inputs_settings)
 
                     if compiled and obj is None:
-                        failure = engine.restart_failure(engine.restart_records(folder, validation, check_id, kernel=kernel))
+                        binary = check["execution"].get("binary") if conditions["contract"] >= 11 else None
+                        records = engine.restart_records(folder, validation, check_id, kernel=kernel)
+                        failure = engine.restart_failure(records, binary)
                         schedule = list(pair_schedule(case["name"], inputs_settings["rounds"]))
                         if not failure and any("candidate" in roles and not (folder / "pairs" / f"{key}.json").exists()
                                                for key, _, roles in schedule):
                             restart = build()
                             record = engine.record_restart(folder, validation, restart, check_id, kernel=kernel)
-                            failure = engine.restart_failure([record])
+                            failure = engine.restart_failure([record], binary)
                             if not restart["passed"] and not failure:
                                 raise RuntimeError("runtime environment unavailable: " + restart["reason"])
                         if failure:
@@ -342,7 +344,8 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
                 raise ValueError("missing deployment evidence for published result")
             process, _ = cached(process_path, process_id, lambda: deployment.launch(
                 directory, job["entry"], inputs_settings, candidate=candidate_path, plan=conditions,
-                kernel=engine.symbol(winner["candidate_id"]), digest=winner["candidate_sha256"]))
+                kernel=engine.symbol(winner["candidate_id"]), digest=winner["candidate_sha256"],
+                binaries=engine.expected_binaries(conditions, winner)))
         winner, decision = engine.deployment_decision(conditions, winner, process)
         result.update(decision, selected=winner["candidate_id"] if winner else None)
         names = {path.relative_to(directory).as_posix() for path in directory.rglob("*") if path.is_file()}

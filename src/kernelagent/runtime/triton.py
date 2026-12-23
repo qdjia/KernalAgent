@@ -17,6 +17,8 @@ class Direct:
         self.calls = 0
         self.cached = []  # no FX graphs
         self.hashes = set()
+        self.expected = None
+        self.mismatch = False
         self.kernel = fn.__globals__[name]
         run = type(self.kernel).run
 
@@ -25,6 +27,9 @@ class Direct:
             if not kwargs["warmup"] and binary.name == name:
                 self.calls += 1
                 self.hashes.add(binary.hash)
+                self.last_binary = binary.hash
+                if self.expected and binary.hash != self.expected:
+                    self.mismatch = True
             return binary
 
         self.kernel.run = observe
@@ -37,7 +42,8 @@ class Direct:
         from triton import knobs
         from triton.compiler.errors import CompilationError
 
-        out, n, grid = self.fn.__globals__["_prepare"](*args)
+        prepare = "_prepare_" if self.fn.__name__ == "_prepare" else "_prepare"
+        out, n, grid = self.fn.__globals__[prepare](*args)
         hits = []
         previous = knobs.compilation.listener
         start = perf_counter()

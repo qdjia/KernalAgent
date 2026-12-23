@@ -10,6 +10,7 @@ from tests.support.compiler import cli_reply, simulated
 from unittest.mock import patch
 from uuid import uuid4
 from kernelagent.agent.search import next_turn, score
+from kernelagent.benchmarking.costs import estimate
 from kernelagent.benchmarking.experiment import save_result
 from kernelagent.runtime import deployment, inductor as engine, trials as source_task
 
@@ -224,7 +225,7 @@ class BackendTests(unittest.TestCase):
             self.assertEqual(result["outcome"], "passed" if n > 50000 else "not_amortized")
             self.assertAlmostEqual(result["economics"]["visible"]["candidate_total_ms"], 2000.06+(n-1)*.06)
         self.assertEqual(decide(100, cost=None)["outcome"], "insufficient")
-        self.assertIsNone(engine.estimate(1, 1, 1, eager_first=1, compiled_first=1, wrapper=0)["profitable_calls"])
+        self.assertIsNone(estimate(1, 1, 1, eager_first=1, compiled_first=1, wrapper=0)["profitable_calls"])
         for change, expected in [({"n":100}, "not_amortized"), ({"cost":5000}, "not_amortized"),
                                  ({"latency":.12}, "regression"), ({"latency":.099}, "within_noise"),
                                  ({"graphs":2}, "measurement_path_changed"), ({"passed":False}, "correctness_failed"),

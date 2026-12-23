@@ -1,15 +1,19 @@
 """The lowering and the evidence contract need no compiler or device."""
 import unittest
 from copy import deepcopy
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from benchmarks import evaluate_triton as study
-from kernelagent.agent.search import next_turn
+from kernelagent.agent.search import next_turn, search_budget
 from kernelagent.agent.feedback import schedule_revision
 from kernelagent.benchmarking.costs import research_break_even
 from kernelagent.benchmarking.pair import fingerprint
+from kernelagent.evidence.verify import verify_cost_scope
 from kernelagent.optimization.fusion import SCHEDULED, configured, emit, lower, revise
 from kernelagent.runtime import inductor as engine
+from kernelagent.runtime.trials import calibrate_timing
 
 
 class LoweringTests(unittest.TestCase):
@@ -82,6 +86,13 @@ class LoweringTests(unittest.TestCase):
                 self.assertEqual(choice["next_block"], expected)
                 self.assertEqual(choice["evidence"], "visible-id")
         measured = dict(fact, outcome="passed")
+        for size, calls, reason in ((4099, 10000, "explore_underfilled_grid"),
+                                    (4099, None, "unknown_horizon"), (4099, 10, "insufficient_horizon"),
+                                    (127, 10000, "no_grid_shortfall"), (32001, 10000, "no_grid_shortfall")):
+            choice = schedule_revision(dict(parent, elements=size), measured, dict(policy, version=8, expected_calls=calls),
+                                       limits, attempts, 27, sm_count=24)
+            self.assertEqual(choice["reason"], reason)
+            self.assertEqual(choice["next_block"], 128 if reason == "explore_underfilled_grid" else None)
         for budget, cap, limit, reason in [(26,2,2,"pair_budget"), (27,1,2,"candidate_limit"), (27,2,1,"compile_budget")]:
             decision = schedule_revision(parent, measured, dict(policy, limit=limit),
                                          dict(limits, max_candidates=cap), attempts, budget)
@@ -98,8 +109,61 @@ class LoweringTests(unittest.TestCase):
         row = dict(search_wall_ms=120, deployment=dict(fresh_process=fresh))
         self.assertEqual(research_break_even(row), 130)
         self.assertIsNone(research_break_even(dict(row, search_wall_ms=None)))
+        fresh["scope"] = "initialized_only"
+        self.assertIsNone(research_break_even(dict(row, contract=13)))
+        fresh["scope"] = "same_cache_estimate"
+        self.assertEqual(research_break_even(dict(row, contract=13)), 130)
         fresh["estimate"]["break_even_calls"] = None
         self.assertIsNone(research_break_even(row))
+
+    def test_search_caps(self):
+        settings = dict(rounds=3, scenarios=[{}, {}])
+        for mode, pairs, plans, expected in (
+            ("single", None, None, (36, 1, False)), ("feedback", None, None, (45, 2, False)),
+            ("fixed", None, None, (45, 2, False)), ("feedback", 29, None, (29, 2, True)),
+            ("feedback", 0, 1, (0, 1, True)), ("feedback", None, 1, (36, 1, True)),
+        ):
+            limits, cap, warning = search_budget(settings, 2, pairs, plans, mode)
+            self.assertEqual((limits["pair_budget"], cap, bool(warning)), expected)
+
+    def test_visible_baseline_pilot_replays_ordered_prefix(self):
+        original, visible = object(), object()
+        settings = dict(block_size=16, samples=25, warmup=3)
+        for selected, blocks in ((16, [16]), (64, [16, 64]), (None, [16, 64])):
+            calls = []
+
+            def measure(fn, args, timing):
+                self.assertIs(fn, original)
+                self.assertIs(args, visible)
+                block = timing["block_size"]
+                calls.append(block)
+                return [1.0 if block == selected or len(calls) % 2 else 3.0] * timing["samples"]
+
+            with self.subTest(selected=selected), TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                pilot = calibrate_timing(root, settings, "plan", original, visible, measure=measure)
+                self.assertEqual(pilot["selected"], selected)
+                self.assertEqual(calls, [block for block in blocks for _ in range(4)])
+                self.assertEqual(pilot, calibrate_timing(root, settings, "plan"))
+                with self.assertRaises(ValueError):
+                    calibrate_timing(root, dict(settings, warmup=4), "plan")
+
+    def test_serial_time_bounds_and_restart(self):
+        pair = dict(gpu_wall_ms=10, binding=dict(scenario="visible"), evidence="pair")
+        trial = dict(measurements=dict(visible=dict(pairs=[pair])), correctness={})
+        record = dict(search_wall_ms=12, elapsed_current_process_ms=13, completed_pairs=1, reused_pairs=0,
+                      attempts=[trial], costs=dict(gpu_wall_ms=10), final_validation={},
+                      selection=dict(analysis_ms=0), compiler=dict(generation_ms=2), process_scope="continuous",
+                      reused_sha256=fingerprint([]))
+        plan = dict(contract=13, probe={})
+        verify_cost_scope(record, plan, {})
+        for field, bad in (("search_wall_ms", .001), ("search_wall_ms", 11), ("elapsed_current_process_ms", 11),
+                           ("reused_pairs", 40000), ("reused_pairs", False), ("completed_pairs", True)):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                verify_cost_scope(record | {field: bad}, plan, {})
+        resumed = dict(record, elapsed_current_process_ms=1, reused_pairs=1, reused_sha256=fingerprint(["pair"]))
+        verify_cost_scope(dict(resumed, process_scope="after_winner"), plan, {})
+        verify_cost_scope(dict(resumed, process_scope="resumed", search_wall_ms=None), plan, {})
 
     def test_explicit_unavailable_never_runs_another_backend(self):
         config = engine.policy("triton", 1000, 1, version=5)

@@ -1,6 +1,6 @@
 from kernelagent.analysis.graph_report import candidates, graph_lines, graph_report, timeline
 from kernelagent.benchmarking.experiment import load_object, save_text
-from kernelagent.runtime import inductor as engine
+from kernelagent.runtime.triton import symbol
 from kernelagent.runtime.trials import trial_pairs
 
 
@@ -65,6 +65,86 @@ def decision_reason(summary):
     return "no attempted candidate passed all acceptance gates"
 
 
+def cost_notes(summary):
+    if pilot := summary.get("pilot"):
+        yield (f"Visible Eager 预校准 · {pilot['pairs']} 对 A/A · {pilot['wall_ms']:.2f} ms（计入搜索）"
+               f" · 每样本调用次数 {pilot['selected'] or '无可信配置，停止'}")
+    probe = summary["compiler"]["probe"]
+    probe = probe.get("inductor", probe)
+    catalog = summary["selection"]
+    if "search_wall_ms" in summary:
+        costs = summary["compiler"]
+        wall = summary["search_wall_ms"]
+        duration = f"{wall:.1f} ms" if wall is not None else "跨进程总时长未知"
+        yield (f"搜索至冻结 {duration} · 含生成 {costs['generation_ms']:.2f} ms 和配对墙钟 "
+               f"{summary['costs']['gpu_wall_ms']:.1f} ms · 停止 {summary['stop']} · Final {summary['final_validation']['status']}")
+        if revision := summary["freeze"]["revision"]:
+            yield (f"假设 · 将可见链的 {catalog['compiler']['visible_kernels']} 次启动融合为一次，减少中间写回。"
+                   "数值失败、路径不符、波动覆盖收益均不能确认优化。")
+            yield (f"{revision['policy']} · {revision['parent']} · {revision['grid']} 个程序 · "
+                   f"BLOCK {revision['block']} → {revision['next_block'] or '停止'} · {revision['reason']} · "
+                   f"可用 {revision['available']} 对，修订至多需 {revision['required']} 对")
+        for trial in summary["attempts"]:
+            if direct := trial.get("direct"):
+                if "failure" in direct:
+                    yield f"直接比较恢复失败 · {direct['failure']['kind']}"
+                else:
+                    yield (f"首轮 / 修订直接配对 · {direct['speedup']:.4f}× · {direct['quality']['status']} · "
+                           f"{direct['verdict']} · A/A {direct['threshold_ms']*1000:.3f} µs")
+        if n := costs["research_break_even"]:
+            yield f"同缓存估算，计入搜索与新进程部署后每场景需 {n} 次持平。"
+    if not probe["passed"]:
+        if not catalog["compiler"].get("backends") or catalog["compiler"]["excluded"]:
+            yield f"未启用编译 · {probe['reason']}"
+            return
+        yield f"Inductor 未启用 · {probe['reason']}"
+    if "execution" in probe:
+        yield f"能力探测 {probe['execution']['elapsed_ms']:.2f} ms，单列为搜索开销。"
+    if reason := catalog["compiler"].get("fusion_excluded"):
+        yield f"Triton 未入选 · {reason}"
+    for item in catalog["eligible"]:
+        if item.get("implementation") == "triton":
+            ops = " → ".join(step[0] for step in item["program"]["steps"])
+            yield f"Triton 图生成 · {ops} · BLOCK={item['program']['config']['block']} · 生成 {catalog['compiler']['generation_ms']:.2f} ms"
+    for trial in summary["attempts"]:
+        if symbol(trial["candidate_id"]):
+            for label, check in trial["correctness"].items():
+                info = check["execution"]
+                if check["passed"]:
+                    yield (f"{label} · Triton 校验通过 · {info['activity'][0]} · {info['cache']} · "
+                           f"JIT {info['jit_ms']:.2f} ms（计入准备），首发 {info['first_ms']:.3f} ms")
+                else:
+                    yield f"{label} · Triton 未通过 · {check['reason']}"
+    if not summary.get("deployment"):
+        return
+    spec = summary["deployment"]
+    backend = spec["config"]["backend"].capitalize()
+    fresh = spec["fresh_process"]
+    raw = fresh["observed"]
+    if "failure" in raw:
+        yield f"新进程未确认（{raw['failure']}）。仅适用于已初始化进程。"
+        return
+    if "sampled" in raw:
+        yield f"计时序列抽查第 {raw['sampled']} 次输出，未覆盖其他瞬态错误。以下连续验证在计时后独立执行，不计入摊销。"
+        for label, row in raw["rows"].items():
+            check = row["validation"]
+            yield (f"{label} 连续验证 {check['calls']} 次，最大绝对误差 {check['max_abs_error']:.6g}，"
+                   f"验证墙钟 {check['elapsed_ms']:.2f} ms。")
+    yield (f"新进程实测，每场景 {raw['calls']} 次合计，Eager {fresh['eager_ms']:.2f} ms，"
+           f"{backend} {fresh['compiled_ms']:.2f} ms，含一次包装 {raw['wrapper_ms']:.2f} ms。"
+           f"编译缓存 / Triton 缓存 {raw['caches']['TORCHINDUCTOR_CACHE_DIR']} / {raw['caches']['TRITON_CACHE_DIR']}，"
+           + (f"FX 命中 {sum(raw['cache_hits'])}/{raw['graphs']}。" if raw['cache_hits'] else f"启动 {raw['symbol']}。"))
+    model = fresh["estimate"]
+    if summary["contract"] >= 13 and "unknown" in raw["caches"].values():
+        yield "新进程缓存状态未确认，不估算回本次数。"
+        return
+    yield (f"相同缓存及负载下估计，每场景持平所需次数 {model['break_even_calls'] or '无'}，"
+           f"严格获益所需次数 {model['profitable_calls'] or '无'}。")
+    if n := spec["expected_calls"]:
+        yield (f"每场景 {n} 次，新进程估算 Eager {model['baseline_total_ms']:.2f} ms，"
+               f"{backend} {model['candidate_total_ms']:.2f} ms。")
+
+
 def search_report(directory, summary):
     stop = f"停止原因 `{summary['stop']}`。剩余 {summary['remaining_budget']}"
     compiler = summary.get("compiler")
@@ -105,7 +185,7 @@ def search_report(directory, summary):
                     if cost and "profitable_calls" in cost:
                         lines[-1] += f" · 已初始化进程严格获益从 {cost['profitable_calls']} 次开始"
         if summary["contract"] >= 7:
-            lines.extend(engine.cost_notes(summary))
+            lines.extend(cost_notes(summary))
     if freeze := summary.get("freeze"):
         lines.extend(["", f"### 搜索历程 · {freeze['search']}", ""])
         for row in timeline(summary):

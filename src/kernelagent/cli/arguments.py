@@ -138,7 +138,9 @@ def parser():
     rebuild.add_argument("archive", type=Path)
     source_start.add_argument("--backend", choices=("eager", "auto", "inductor", "triton"), default="eager")
     source_start.add_argument("--expected-calls", type=int, help="invocations per input specialization")
-    source_start.add_argument("--compile-budget", type=int, default=1, help="maximum compiled plans")
+    source_start.add_argument("--compile-budget", type=int, help="default 1 plan, 2 for fixed or feedback revision")
+    source_start.add_argument("--calibrate", action="store_true",
+                              help="Triton only: up to four extra Visible Eager A/A pairs before search")
     source_start.add_argument("--kernel-search", choices=("single", "fixed", "feedback"),
                               help="Triton schedule policy, one optional revision with a direct comparison")
     source_start.add_argument("source", type=Path)
@@ -155,7 +157,7 @@ def parser():
     source_start.add_argument("--generation", choices=("graph", "rules", "local"), default="graph",
                               help="graph combines existing rules and generated edits; model access is separate")
     source_start.add_argument("--max-candidates", type=int, default=2)
-    source_start.add_argument("--pair-budget", type=int, help="defaults to a full comparison for each allowed attempt")
+    source_start.add_argument("--pair-budget", type=int, help="full trials plus one direct comparison for revision policies")
     source_start.add_argument("--run-id")
     proposal_options = source_start.add_mutually_exclusive_group()
     proposal_options.add_argument("--model-proposal", action="store_true", help="request a local PyTorch patch from the configured planner")

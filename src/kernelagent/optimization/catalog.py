@@ -165,5 +165,5 @@ def validate_request(plan, catalog, source, action, choices, history, facts, lay
 def profile_identity(plan):
     # Compiler capability is decided from the completed visible profile.
     if plan["contract"] >= 7:
-        plan = {k: v for k, v in plan.items() if k not in ("environment", "probe")}
+        plan = {k: v for k, v in plan.items() if k not in ("environment", "probe", "pilot")}
     return fingerprint(plan)

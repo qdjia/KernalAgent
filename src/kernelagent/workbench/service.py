@@ -118,12 +118,12 @@ class Workbench:
     def submit_source(self, run_id, filename, source, inputs, entry, goal, mode=None, *, max_candidates=2, pair_budget=None,
                       model_proposal=False, holdouts=(), proposal_from=None, proposal_strategy="contextual", execution_feedback=False,
                       constraints=None, probes=3, assist=False, seed=71, generation="graph", search="static",
-                      backend="eager", expected_calls=None, compile_budget=1, kernel_search=None):
+                      backend="eager", expected_calls=None, compile_budget=None, kernel_search=None, calibrate=False):
         from kernelagent.analysis.graph import VERSION
         from kernelagent.optimization.rules import validate_source_filename
         from kernelagent.runtime.inputs import validate_inputs
         from kernelagent.capture.replay import MAX_INPUT_SPEC
-        from kernelagent.agent.search import search_limits
+        from kernelagent.agent.search import search_budget
 
         folder = self.job_dir(run_id)
         if (folder / "job.json").exists():
@@ -167,6 +167,10 @@ class Workbench:
         proposal = None
         if search not in ("static", "staged", "feedback"):
             raise ValueError("unknown search policy")
+        if calibrate:
+            if backend != "triton":
+                raise ValueError("timing calibration requires --backend triton")
+            kernel_search = kernel_search or "single"
         if kernel_search and backend not in ("auto", "triton"):
             raise ValueError("kernel search requires --backend auto or triton")
         if backend != "eager":
@@ -174,7 +178,7 @@ class Workbench:
                 raise ValueError("use auto for live proposals and eager for frozen proposal replay")
             if search == "static":
                 search = "feedback"
-        elif expected_calls is not None or compile_budget != 1:
+        elif expected_calls is not None or compile_budget not in (None, 1):
             raise ValueError("execution budgets require --backend auto, inductor or triton")
         if search != "static" and (proposal_from or not intake and "final" not in parsed):
             raise ValueError("staged search requires automatic inputs or visible, selection and final, without replay")
@@ -213,15 +217,18 @@ class Workbench:
                         "strategy": proposal_strategy}
             if execution_feedback and search == "static":
                 proposal["execution_feedback"] = True
-        limits = search_limits(parsed, max_candidates, pair_budget)
+        limits, compile_budget, warning = search_budget(parsed, max_candidates, pair_budget, compile_budget, kernel_search)
         job = {"run_id": run_id, "kind": "source", "filename": filename, "entry": entry, "goal": goal.strip(),
                "mode": mode, "graph_version": VERSION, "search_version": 2, "quality_version": 1, "budget": limits["pair_budget"], "max_candidates": max_candidates,
                "pairs_per_candidate": limits["pairs_per_candidate"], "source_sha256": source_hash, "inputs_sha256": inputs_hash}
         if backend != "eager":
             from kernelagent.runtime.inductor import policy
 
-            version = 7 if kernel_search else 6 if backend in ("auto", "triton") else 4
-            job["compiler"] = policy(backend, expected_calls, compile_budget, version=version, kernel_search=kernel_search)
+            version = 8 if kernel_search else 6 if backend in ("auto", "triton") else 4
+            job["compiler"] = policy(backend, expected_calls, compile_budget, version=version,
+                                     kernel_search=kernel_search, calibrate=calibrate)
+            if warning:
+                job["budget_warning"] = warning
         if search != "static":
             job.update(search=search, trace_feedback=execution_feedback)
         if not proposal_from:
@@ -319,7 +326,7 @@ class Workbench:
             if "compiler" in summary:
                 progress.update(compiler=summary["compiler"], deployment=summary.get("deployment"))
                 if summary["contract"] >= 7:
-                    from kernelagent.runtime.inductor import cost_notes
+                    from kernelagent.evidence.report import cost_notes
 
                     progress["deployment_notes"] = list(cost_notes(summary))
                 if summary["contract"] >= 12:

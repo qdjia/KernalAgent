@@ -87,6 +87,8 @@ class WorkbenchAppTests(unittest.TestCase):
         self.assertIn("z",app.dataframe[0].value["参数"].values)
         next(r for r in app.radio if r.label == "候选执行后端").set_value("triton").run()
         next(r for r in app.radio if r.label == "Triton 调度").set_value("feedback").run()
+        self.assertTrue(any("总预算 45 对" in item.value for item in app.caption))
+        next(n for n in app.number_input if n.label == "最多编译方案").set_value(1).run()
         self.assertTrue(any("45 对" in item.value for item in app.info))
         next(n for n in app.number_input if n.label == "最多编译方案").set_value(2)
         next(t for t in app.text_input if t.label == "配对预算").set_value("45").run()

@@ -12,6 +12,7 @@ from uuid import uuid4
 
 import torch
 
+from benchmarks.evaluate_schedule import summarize
 from kernelagent.agent.runner import run_source
 from kernelagent.benchmarking.experiment import load_object, save_result
 from kernelagent.benchmarking.pair import fingerprint
@@ -86,17 +87,17 @@ class FusionTests(unittest.TestCase):
     def test_feedback_schedule_crash_sequence(self):
         source = "def op(x): return (x.sigmoid() * x + x) * 0.5\n"
         scenes = [dict(name=name, seed=n, args=[dict(shape=[n,129], dtype="float16", device="cuda")])
-                  for name,n in (("visible",257), ("selection",241), ("final",111))]
+                  for name,n in (("visible",31), ("selection",241), ("final",111))]
         settings = dict(scenarios=scenes[:2], final=scenes[2], warmup=2, samples=5, block_size=2, rounds=2)
         with tempfile.TemporaryDirectory() as tmp:
             service = Workbench(tmp)
             uid = uuid4().hex
             with patch("kernelagent.workbench.service.subprocess.Popen"):
                 service.submit_source(uid, "op.py", source, json.dumps(settings), "op", "test", backend="triton",
-                                      kernel_search="feedback", max_candidates=2, compile_budget=2, pair_budget=30)
+                                      kernel_search="feedback", expected_calls=1000000, calibrate=True)
             root = service.run_dir(uid)
             saved = {}
-            for phase in ("trials/01/choice.json", "trials/01/check-visible.json",
+            for phase in ("pairs/pilot-2-aa-baseline-1.json", "trials/01/choice.json", "trials/01/check-visible.json",
                           "trials/01/pairs/visible-ab-compare-1.json", "trials/01/feedback.json",
                           "trials/02/choice.json", "trials/02/check-visible.json",
                           "trials/02/pairs/visible-aa-candidate-1.json", "pairs/direct-ab-compare-1.json",
@@ -131,6 +132,19 @@ class FusionTests(unittest.TestCase):
             self.assertTrue(summary["selected"].endswith("_b128"))
             self.assertIsNone(summary["search_wall_ms"])
             export_source_zip(root)
+            self.assertEqual(summary["pilot"]["pairs"], 2)
+            self.assertEqual(summary["process_scope"], "after_winner")
+            records = [("op", 0, "feedback", True, summary),
+                       ("op", 1, "feedback", True, dict(summary, search_wall_ms=1234))]
+            totals = summarize(records)["feedback"]
+            self.assertEqual((totals["known_search"], totals["unknown_search"], totals["pairs"]), (1, 1, 60))
+            self.assertIsNone(totals["search_ms"])
+            self.assertEqual(totals["known_search_ms"], 1234)
+            for count in (False, 29, 40000):
+                save_result(root / "summary.json", dict(summary, reused_pairs=count))
+                with self.subTest(count=count), self.assertRaises(ValueError):
+                    export_source_zip(root)
+            save_result(root / "summary.json", summary)
             for name, key in (("trials/02/choice.json", "decision"), ("trials/02/check-visible.json", "execution"),
                               ("check-direct.json", "pairs"), ("check-winner.json", "selected")):
                 path = root/name

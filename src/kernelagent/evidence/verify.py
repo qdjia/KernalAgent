@@ -6,6 +6,7 @@ from zipfile import BadZipFile, ZipFile
 from zlib import error as ZlibError
 from kernelagent.agent.search import score, search, search_costs, search_limits, visible_score
 from kernelagent.analysis.execution import execution_facts, private_scenarios, validate_execution
+from kernelagent.analysis.graph import valid_time
 from kernelagent.benchmarking.experiment import load_object
 from kernelagent.benchmarking.pair import fingerprint
 from kernelagent.capture.replay import captured_digests
@@ -19,7 +20,7 @@ from kernelagent.optimization.proposals import (apply_proposal, context_record, 
 from kernelagent.optimization.rules import find_rewrites, rewrite_source
 from kernelagent.runtime import inductor as engine
 from kernelagent.runtime.inputs import validate_inputs, validation_case, witness_plan
-from kernelagent.runtime.trials import (all_faster, legacy_context, pair_schedule, paired_statistics,
+from kernelagent.runtime.trials import (all_faster, calibrate_timing, legacy_context, pair_schedule, paired_statistics, trial_pairs,
                                         read_checkpoint, verify_bound_pair, verify_candidate_files,
                                         verify_check, verify_measurements, verify_pair_samples)
 
@@ -150,6 +151,60 @@ def verify_trial(bundle, trial, item, syntax, code, filename, plan, context, inp
         raise ValueError(f"source trial verdict differs: {folder}")
 
 
+def verify_cost_scope(summary, plan, restarts):
+    """Compare only serial, non-overlapping intervals. Final runs after the winner lock."""
+    wall, elapsed = summary["search_wall_ms"], summary["elapsed_current_process_ms"]
+    reused, count = summary["reused_pairs"], summary["completed_pairs"]
+    if (type(count) is not int or type(reused) is not int or not 0 <= reused <= count or not valid_time(elapsed)
+            or wall is not None and not valid_time(wall)):
+        raise ValueError("invalid search time or reused pair count")
+    trials = summary["attempts"]
+    pairs = [p for t in trials for p in trial_pairs(t)]
+    # Selection is executed in trial order, after every Visible and direct pair.
+    pairs.sort(key=lambda p: p["binding"]["scenario"] == "selection")
+    if plan["contract"] >= 13:
+        scope = summary["process_scope"]
+        prefix = sorted(p["evidence"] for p in pairs[:reused])
+        if (summary["reused_sha256"] != fingerprint(prefix)
+                or scope not in ("continuous", "resumed", "after_winner")
+                or scope == "continuous" and (reused or wall is None)
+                or scope == "resumed" and wall is not None
+                or scope == "after_winner" and reused != count):
+            raise ValueError("process scope differs from committed pair prefix")
+    else:
+        # v12 did not identify publication after a restart. All pairs may predate it.
+        scope = "continuous" if wall is not None and not reused and count else "unknown"
+    # One microsecond covers rounding of millisecond perf_counter differences.
+    tol = 0.001
+    final = summary["final_validation"]
+    final_ms = final["elapsed_ms"] if "check" in final else 0
+    if not valid_time(final_ms) or final_ms + tol < final.get("check", {}).get("execution", {}).get("elapsed_ms", 0):
+        raise ValueError("final validation time below its preparation cost")
+    if elapsed + tol < sum(p["gpu_wall_ms"] for p in pairs[reused:]):
+        raise ValueError("process time below newly measured pair cost")
+    if wall is None:
+        return
+    if restarts or reused not in (0, count):
+        raise ValueError("continuous search conflicts with a restart")
+    checks = [c for t in trials for c in t["correctness"].values() if "execution" in c]
+    probe = plan["probe"]
+    probe_ms = probe.get("inductor", probe).get("execution", {}).get("elapsed_ms", 0)
+    serial = (summary["costs"]["gpu_wall_ms"] + plan.get("pilot", {}).get("wall_ms", 0)
+              + sum(c["execution"]["elapsed_ms"] for c in checks)
+              + probe_ms + summary["selection"]["analysis_ms"] + summary["compiler"]["generation_ms"])
+    if wall + tol < serial:
+        raise ValueError("search wall time below serial preparation and measurement costs")
+    if scope == "continuous":
+        # Child first/remaining calls precede its separate continuous validation.
+        fresh = summary.get("deployment", {}).get("fresh_process")
+        deployment_ms = 0
+        if fresh and "estimate" in fresh:
+            deployment_ms = fresh["eager_ms"] + fresh["compiled_ms"] + sum(
+                row["validation"]["elapsed_ms"] for row in fresh["observed"]["rows"].values())
+        if elapsed + tol < wall + final_ms + deployment_ms:
+            raise ValueError("process time below search, final validation and deployment")
+
+
 def verify_search(bundle, summary, names, *, publishing=False):
     def sealed(name, identity=None):
         return read_checkpoint(bundle / name, identity)
@@ -158,7 +213,7 @@ def verify_search(bundle, summary, names, *, publishing=False):
     context = fingerprint(plan)
     if "run_id" in plan and plan["run_id"] != summary["run_id"]:
         raise ValueError("run_id differs from sealed plan")
-    if type(plan["contract"]) is not int or plan["contract"] not in range(2, 13) or plan["contract"] != summary.get("contract", 2):
+    if type(plan["contract"]) is not int or plan["contract"] not in range(2, 14) or plan["contract"] != summary.get("contract", 2):
         raise ValueError("search correctness contract differs")
     if any(plan[key] != summary[key] for key in ("source_sha256", "inputs_sha256", "entry", "runtime", "limits")):
         raise ValueError("source search plan differs from summary")
@@ -166,7 +221,7 @@ def verify_search(bundle, summary, names, *, publishing=False):
             or "compiler" not in plan and any("/restart-" in name for name in names)):
         raise ValueError("missing compiler plan or probe")
     if "compiler" in plan:
-        base = {k: v for k, v in plan.items() if k != "probe"}
+        base = {k: v for k, v in plan.items() if k not in ("probe", "pilot")}
         if sealed("probe.json", fingerprint(base)) != plan["probe"]:
             raise ValueError("probe differs from plan")
     staged = plan.get("search")
@@ -208,6 +263,16 @@ def verify_search(bundle, summary, names, *, publishing=False):
     if "alternates" in plan:
         witness_plan(inputs, plan["input_digests"], sealed=plan["alternates"])
     validated_inputs = validate_inputs(load_object(bundle / "input-spec.json"), syntax, summary["entry"])
+    pilot_files = {name for name in names if name.startswith("pairs/pilot-")}
+    if plan.get("compiler", {}).get("calibrate") and catalog["eligible"]:
+        pilot = calibrate_timing(bundle, validated_inputs, fingerprint({k:v for k,v in plan.items() if k != "pilot"}))
+        if (fingerprint(pilot) != fingerprint(plan["pilot"]) or pilot != summary["pilot"]
+                or len(pilot_files) != pilot["pairs"]):
+            raise ValueError("timing calibration differs from visible baseline")
+        if pilot["selected"]:
+            validated_inputs["block_size"] = pilot["selected"]
+    elif pilot_files or "pilot" in plan or "pilot" in summary:
+        raise ValueError("unexpected calibration")
     limits = summary["limits"]
     if inputs != validated_inputs or limits != search_limits(inputs, limits["max_candidates"], limits["pair_budget"]):
         raise ValueError("source search limits or input specification differ")
@@ -306,7 +371,7 @@ def verify_search(bundle, summary, names, *, publishing=False):
         raise ValueError("deployment veto differs from process evidence")
     descriptor = decision.get("deployment")
     if (summary["recommended"] != bool(winner) or summary["selected"] != (winner["candidate_id"] if winner else None) or
-            summary["completed_pairs"] != len(pair_names) or pair_names != {name for name in names if "/pairs/" in name or name.startswith("pairs/")} or
+            summary["completed_pairs"] != len(pair_names) or pair_names | pilot_files != {name for name in names if "/pairs/" in name or name.startswith("pairs/")} or
             summary["costs"] != search_costs(attempts, summary["choices"], review, summary.get("intake"))):
         raise ValueError("final source search decision or cost differs")
     if set(restarts) != set(bundle.glob("trials/*/restart-*.json")):
@@ -317,6 +382,8 @@ def verify_search(bundle, summary, names, *, publishing=False):
             summary["compiler"] = costs
         elif summary.get("compiler") != costs:
             raise ValueError("compiler costs differ from trial records")
+        if plan["contract"] >= 12:
+            verify_cost_scope(summary, plan, restarts)
     elif "compiler" in summary:
         raise ValueError("summary differs from compiler plan")
     if (summary.get("deployment") != descriptor or not publishing and (

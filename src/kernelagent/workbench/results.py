@@ -233,7 +233,7 @@ def show_source_results(source, run_id, archived=None):
                  f"确认执行 {data['confirmed']}/{data['prepares']} 次准备 · 准备与检查 {data['prepare_ms']:.1f} ms")
         st.caption(summary["selection"]["reason"])
         if summary["contract"] >= 7:
-            from kernelagent.runtime.inductor import cost_notes
+            from kernelagent.evidence.report import cost_notes
 
             for note in cost_notes(summary):
                 st.write(note)

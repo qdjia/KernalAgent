@@ -256,22 +256,24 @@ uv run --no-sync python -m benchmarks.evaluate_triton results/triton-audit --aud
 
 ### 按 Visible 证据修订一次 Triton 配置
 
-在上述编译环境中，沿用 `boost.py`。显式指定 `--kernel-search` 启用契约 12。省略该参数时原有执行策略不变。工作台「优化源码」中选择 triton 或 auto 后可设置同一策略。
+沿用上面的编译环境和 `boost.py`。普通任务默认本地执行，`--backend triton` 默认只试 BLOCK 256。显式指定 `--kernel-search` 启用契约 13。工作台选择 triton 或 auto 可设置单轮或反馈策略。仅 triton 支持另选计时预校准。
 
 ```powershell
-$job = uv run --no-sync kernelagent optimize start "$env:TEMP/boost.py" --backend triton --kernel-search feedback --max-candidates 2 --compile-budget 2 --pair-budget 45 --expected-calls 100000 | ConvertFrom-Json
+$job = uv run --no-sync kernelagent optimize start "$env:TEMP/boost.py" --backend triton --kernel-search feedback --expected-calls 100000 | ConvertFrom-Json
 $id = $job.job.run_id
 uv run --no-sync kernelagent optimize status $id
-# 以下消融使用一个独立的结果目录。再次运行可跳过已核验的整项任务
-uv run --no-sync python -m benchmarks.evaluate_schedule results/schedule --reference
-uv run --no-sync python -m benchmarks.evaluate_schedule results/schedule --replay
+# 使用新目录。再次运行可跳过已核验的整项任务
+uv run --no-sync python -m benchmarks.evaluate_schedule results/schedule --adaptive
+uv run --no-sync python -m benchmarks.evaluate_schedule results/schedule --adaptive --replay
 ```
 
-- `single` 只测 BLOCK 256。`fixed` 的下一步固定为 512。`feedback` 根据已提交的首轮反馈选择停止、128 或 512。三者共同遵守正确性、执行身份、测量质量和预算门槛。每轮只改变分块，保持 FP16 舍入与尾块掩码。不会调用模型来选块。
-- 反馈策略用较快一侧的延迟作为额外优化空间上界，用首轮准备和配对墙钟作为下一次实验的成本参考。调用规模不足、空间不超过 A/A 阈值、只有一个程序块或首轮已通过且达到 4× 时停止。其余情况在不足 256 个程序块时尝试 128 来增加并行工作单元，较大网格尝试 512 来减少程序数。这些是探索性启发式，不代表已测得占用率或带宽瓶颈。
-- 三轮配置下每场景 9 对。上限 45 对包含两版各自的 Visible、预留的 Selection 和一次单独的 Visible 双侧对照。只对相对 Eager 已过门槛的候选执行 Selection。两版均通过时，修订版还须在直接比较中获胜才能取代首版。冻结赢家后只做一次 Final，失败不重选。配对差、门槛与质量标准保持不变。
-- 报告与 `status` 分开显示搜索和部署。搜索墙钟从搜索执行入口至赢家冻结，包含 GPU 准备与正式配对，不含 Final 和新进程部署。中断导致总时长未知时不补估。新进程按两种输入等次数调用估算部署回本量，并单列加上搜索墙钟的回本量。JIT 已包含在准备成本内。
-- 消融使用合成数据，4 个开发例、3 个新组合和 2 个反例。gate 各策略独立执行 3 次，其余各 1 次。每项隔离缓存、按冻结顺序轮换、独立进程串行测量。single 上限为 1 个方案和 18 对，另两组均为 2 个方案和 45 对。汇总按 11 次任务计数，未推荐按 1× 计，推荐取两场景配对加速比的较小值。错误推荐指缺少跨场景通过证据或 Final 未通过仍推荐。`--reference` 额外采集一次 gate 的 Eager、Inductor 和首版 Triton 对照，不参与搜索。
+- `feedback` 仅在首轮 Visible 测量可信、预计调用次数已知、较快一侧的延迟上界超过 A/A 门槛且可能覆盖首轮准备和配对成本时考虑修订。只有网格程序数少于设备 SM 数，且改成 128 能增加程序数时才试一次。该条件无法证明实际占用率或提速。`fixed` 仅供实验对照，第二版为 512。历史契约 12 按原策略复算。
+- 三轮时每场景 9 对。默认编译上限为单轮 1 个、修订 2 个。两候选修订默认 45 对，包括两版 Visible、预留的 Selection 和一次 Visible 直接对照。显式上限优先，预算不足可提前停止。两版均过筛时，修订版还须在直接比较中获胜才能取代首版。冻结后只做一次 Final，失败不重选。
+- 可选 `--calibrate` 仅用 Visible 原始 Eager 做 A/A。先测原计时批量，质量不稳定或噪声门槛不低于中位延迟时再试 64，重复批量只测一次。每档两对，每侧最多 9 个样本，最多额外 4 对，单列配对墙钟。首个合格批量冻结给所有正式测量，都失败则停止。`block_size` 表示每个计时区间内的调用数，独立于 Triton BLOCK。
+- 搜索墙钟从搜索入口到赢家冻结，包含校准和准备，JIT 不重复计入。Final 与新进程部署另计。新契约仅在缓存状态明确且预计部署有收益时估算含搜索的回本次数，假设各场景调用等量。中断导致总搜索时间未知时不补估。回放的 `known_search_ms` 仅汇总已知项，任一未知则 `search_ms` 为 null。`process_ms` 只累计各包最后进程的记录。
+- `--adaptive` 按冻结顺序串行轮换 5 个合成负载 × 3 次独立进程 × 单轮、预校准单轮、反馈三组。前两组各限 1 个方案和 18 对正式测量，反馈组限 2 个方案和 45 对。A/A 稳定性取正式首轮 Visible 基线，`stable` 要求候选所有已测场景稳定。未推荐计 1×，推荐取两场景较小配对加速比。省略该选项使用含 fixed 的 33 项消融，`--reference` 可另测 gate 后端对照。
+
+离线核验支持已发布的作品集和正式图契约。早期开发批次 `g2b/base1`、`g2b/suite1` 的热点与机会字段早于正式图格式，不能按正式候选目录重建。保留原始记录，不纳入可复算案例。
 
 ### 手写 Triton 可行性对照
 

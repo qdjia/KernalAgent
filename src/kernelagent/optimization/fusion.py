@@ -184,11 +184,11 @@ def fusion_candidate(source, plan, visible, original):
     config = SCHEDULED if version >= 7 else CURRENT if version >= 6 else CONFIG
     program = lower(source, plan["entry"], visible[0]["graph"], config=config)
     if version >= 7:
-        graph = visible[0]["graph"]
-        original = dict(original, elements=math.prod(graph["values"]["i0"]["shape"]),
-                        test=dict(intermediates=len(program["steps"])-1, target_kernels=1,
-                                  require="correct dispatch, stable paired full-entry gain beyond A/A and amortization",
-                                  max_pairs=plan["limits"]["pairs_per_candidate"], compile_plans=1))
+        original = dict(original, elements=math.prod(visible[0]["graph"]["values"]["i0"]["shape"]))
+    if version == 7:  # Archived contract 12 included descriptive fields in the catalog hash.
+        original["test"] = dict(intermediates=len(program["steps"])-1, target_kernels=1,
+                                require="correct dispatch, stable paired full-entry gain beyond A/A and amortization",
+                                max_pairs=plan["limits"]["pairs_per_candidate"], compile_plans=1)
     return configured(original, program)
 
 

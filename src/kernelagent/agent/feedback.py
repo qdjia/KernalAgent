@@ -10,13 +10,18 @@ from kernelagent.optimization.generation import apply_edits, ast_id
 MEASURED_OUTCOMES = ("passed", "within_noise", "regression", "not_amortized")
 
 
-def schedule_revision(parent, fact, policy, limits, attempts, available):
+def revision_pairs(full_trial):
+    """One more two-scene trial and one Visible head-to-head."""
+    return full_trial + full_trial // 2
+
+
+def schedule_revision(parent, fact, policy, limits, attempts, available, *, sm_count=None):
     """Only a committed Visible observation may open one more launch configuration."""
     block = parent["program"]["config"]["block"]
     n = parent["elements"]
     grid = (n + block - 1) // block
     strategy = policy["kernel_search"]
-    need = limits["pairs_per_candidate"] * 3 // 2  # visible, direct, possible screening
+    need = revision_pairs(limits["pairs_per_candidate"])
     decision = dict(parent=parent["id"], evidence=fact["id"], block=block, grid=grid, elements=n,
                     policy=strategy, available=available, required=need, next_block=None)
     outcome = fact["outcome"]
@@ -46,6 +51,17 @@ def schedule_revision(parent, fact, policy, limits, attempts, available):
             reason = "insufficient_horizon"
         elif headroom <= row["threshold_ms"]:
             reason = "below_resolution"
+        elif policy["version"] >= 8:
+            # A grid smaller than the SM count cannot issue a program on every SM.
+            # This is an exploration condition, not an occupancy measurement.
+            decision["sm_count"] = sm_count
+            if calls is None:
+                reason = "unknown_horizon"
+            elif grid < sm_count and (n + 127) // 128 > grid:
+                reason = "explore_underfilled_grid"
+                decision["next_block"] = 128
+            else:
+                reason = "no_grid_shortfall"
         elif grid == 1 or outcome == "passed" and row["speedup"] >= 4:
             reason = "retain_no_clear_target"
         elif grid < 256:

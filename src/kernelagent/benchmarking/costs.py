@@ -37,11 +37,30 @@ def estimate(base, candidate, expected, *, eager_first, compiled_first, wrapper)
                 candidate_total_ms=float(setup + first_c + (expected-1)*c) if expected else None)
 
 
+def economics(checks, measurements, expected, *, legacy=False):
+    costs = {}
+    for name, result in measurements.items():
+        info = checks[name]["execution"]
+        base, candidate = result["baseline_ms"], result["candidate_ms"]
+        if not legacy:
+            costs[name] = estimate(base, candidate, expected, eager_first=base, compiled_first=info.get("first_ms"),
+                                   wrapper=info.get("wrapper_ms"))
+            continue
+        extra = info["wrapper_ms"] + info["first_ms"]
+        saving = base - candidate
+        costs[name] = dict(extra_ms=extra, break_even_calls=math.ceil(extra / saving) if saving > 0 else None,
+                           baseline_total_ms=expected * base if expected else None,
+                           candidate_total_ms=extra + expected * candidate if expected else None)
+    return costs
+
+
 def research_break_even(summary):
     """Equal calls per shape. Search wall time already includes search-side JIT and pairs."""
     wall = summary["search_wall_ms"]
     fresh = summary.get("deployment", {}).get("fresh_process")
     if wall is None or not fresh or "estimate" not in fresh:
+        return None
+    if summary.get("contract", 0) >= 13 and fresh["scope"] != "same_cache_estimate":
         return None
     model = fresh["estimate"]
     if model["break_even_calls"] is None:

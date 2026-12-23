@@ -18,7 +18,7 @@ from kernelagent.optimization.rules import find_rewrites
 from kernelagent.runtime import deployment, inductor as engine
 from kernelagent.runtime.inputs import (InvalidInput, load_entry, materialize_cases, measure_entry, validation_case,
                                         witness_plan)
-from kernelagent.runtime.trials import (cached, check_candidate, freeze_text, measure_pairs, pair_schedule,
+from kernelagent.runtime.trials import (cached, calibrate_timing, check_candidate, freeze_text, measure_pairs, pair_schedule,
                                         profile_baseline, read_checkpoint, read_source_job,
                                         save_candidate, sysinfo, trial_pairs, verify_check)
 
@@ -76,20 +76,26 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
         if "compiler" in job:
             if not (staged and independent):
                 raise ValueError("compiled search requires independent staged inputs")
-            if job["compiler"]["version"] not in (3, 4, 5, 6, 7):
+            if job["compiler"]["version"] not in range(3, 9):
                 raise ValueError("legacy compile checks are replay-only; submit a new run")
+            if job["compiler"]["version"] >= 8:
+                conditions["sm_count"] = torch.cuda.get_device_properties(torch.cuda.current_device()).multi_processor_count
             conditions.update(contract=job["compiler"]["version"] + 5, compiler=job["compiler"],
                               alternates=witness_plan(inputs_settings, conditions["input_digests"]))
         context = fingerprint(conditions)
+        path = directory / "selection.json"
         if stored_plan is not None:
             if profile_identity(stored_plan) != context:
                 raise ValueError("stored plan differs from current search conditions")
+        elif path.exists():
+            raise ValueError("missing plan for frozen candidates")
         elif "compiler" not in conditions:
             cached(plan_path, context, lambda: conditions)
-        path = directory / "selection.json"
+        resumed = (directory / "profile.json").exists()
+        winner_committed = (directory / "check-winner.json").exists()
         if not path.exists() and (directory / "trials").exists():
             raise ValueError("missing candidate catalog for stored trials")
-        if path.exists() and not (directory / "profile.json").exists():
+        if not resumed and (path.exists() or stored_plan and "compiler" in conditions):
             raise ValueError("missing profile for stored candidate catalog")
         seed = revision_seed(directory / "seed.zip", proposal_plan, conditions) if proposal_plan and proposal_plan.get("revision_seed") else None
         present = {path.relative_to(directory).as_posix() for path in directory.glob("trials/*/pairs/*.json")}
@@ -102,7 +108,7 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
                         "completed_pairs": len(committed), "remaining_budget": limits["pair_budget"] - len(committed),
                         "total_pairs": limits["pair_budget"], "reused_pairs": len(present)})
 
-        if not (directory / "profile.json").exists():
+        if not resumed:
             progress("profiling")
         journal = CallJournal(directory / "journal.sqlite3", job["run_id"])
         model_mode = job["mode"]
@@ -137,7 +143,6 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
         cases, references = materialize(references=True)
         baseline, profiles = profile_baseline(directory, job, source, inputs_text, context, cases, inputs_settings,
                                               references=references, seed=seed[2] if seed else None)
-        del cases, references
         rewrites = {item.id: item for item in find_rewrites(source, job["entry"])}
         start = perf_counter()
         catalog = search_catalog(conditions, rewrites, profiles, source, inputs_settings["scenarios"])
@@ -153,12 +158,20 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
                 probe_path, fingerprint(conditions),
                 lambda: dict(passed=False, kind=skip, reason=skip) if skip else engine.probe_plan(conditions))
             engine.check_policy(conditions, catalog, profiles)
-            context = fingerprint(conditions)
-            cached(plan_path, context, lambda: conditions)
             start = perf_counter()
             catalog = engine.expand(catalog, conditions, profiles, source)
             if conditions["contract"] >= 10:
                 catalog["compiler"]["generation_ms"] = (perf_counter() - start) * 1000
+            if conditions["compiler"].get("calibrate") and catalog["eligible"]:
+                progress("calibrating")
+                pilot = calibrate_timing(directory, inputs_settings, fingerprint(conditions),
+                                         None if stored_plan else baseline, cases[0][1], measure=measure)
+                conditions["pilot"] = pilot
+                if pilot["selected"]:
+                    inputs_settings = dict(inputs_settings, block_size=pilot["selected"])
+            context = fingerprint(conditions)
+            cached(plan_path, context, lambda: conditions)
+        del cases, references
         stored, reused = cached(path, context, lambda: catalog)
         if reused:
             verify_catalog(stored, catalog)
@@ -330,7 +343,7 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
                         backend=backend, propose_candidate=propose_candidate, proposal_plan=proposal_plan,
                         verify_restored=verify_restored, plan=conditions, source=source,
                         settings_for_pairs=inputs_settings, comparison_inputs=comparison_inputs,
-                        started_at=None if stored_plan else started,
+                        started_at=None if resumed else started,
                         model_evidence=(facts, layouts) if proposal_plan else None,
                         trace=lambda folder: execution_comparison(
                             {"baseline": directory / "original.py", "candidate": folder / "candidate.py"},
@@ -377,6 +390,11 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
                    "costs": search_costs(attempts, result["choices"], result["review"], result.get("intake"))}
         if proposal_plan:
             summary["proposal"] = proposal_plan
+        if conditions["contract"] >= 13:
+            summary.update(process_scope="after_winner" if winner_committed else "resumed" if resumed else "continuous",
+                           reused_sha256=fingerprint(sorted(present)))
+            if "pilot" in conditions:
+                summary["pilot"] = conditions["pilot"]
         verify_search(directory, summary, names, publishing=True)
         # Each file is atomic. summary.json is the commit marker for the set.
         try:

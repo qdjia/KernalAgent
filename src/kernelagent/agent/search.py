@@ -1,9 +1,9 @@
-import math
 from statistics import median
 from time import perf_counter
 from kernelagent.agent.decision import audit_call, call_metrics, public_audit
-from kernelagent.agent.feedback import MEASURED_OUTCOMES, adapt, observation, public_history, schedule_revision
+from kernelagent.agent.feedback import MEASURED_OUTCOMES, adapt, observation, public_history, revision_pairs, schedule_revision
 from kernelagent.analysis.execution import validate_execution
+from kernelagent.analysis.graph import valid_time
 from kernelagent.benchmarking.pair import fingerprint
 from kernelagent.optimization.catalog import validate_request
 from kernelagent.optimization.fusion import revise
@@ -18,15 +18,34 @@ METRIC = "max_min_scene_median_speedup"
 CONTRACT = 3  # Exact integral outputs and ordered dictionaries.
 
 
-def search_limits(settings, max_candidates, pair_budget):
+def search_limits(settings, max_candidates, pair_budget, *, direct=False):
     pairs_per_candidate = 3 * settings["rounds"] * len(settings["scenarios"])
     if type(max_candidates) is not int or not 1 <= max_candidates <= 16:
         raise ValueError("candidate limit must be an integer between 1 and 16")
-    budget = pairs_per_candidate * max_candidates if pair_budget is None else pair_budget
+    budget = pair_budget
+    if budget is None:
+        budget = pairs_per_candidate * max_candidates
+        if direct:
+            budget += revision_pairs(pairs_per_candidate) - pairs_per_candidate
     if type(budget) is not int or not 0 <= budget <= 3072:
         raise ValueError("pair budget must be an integer between 0 and 3072")
     return {"max_candidates": max_candidates, "pair_budget": budget, "pairs_per_candidate": pairs_per_candidate,
             "metric": METRIC}
+
+
+def search_budget(settings, max_candidates, pair_budget, compile_budget, kernel_search):
+    revise = kernel_search in ("feedback", "fixed")
+    if compile_budget is None:
+        compile_budget = 2 if revise else 1
+    can_revise = revise and max_candidates >= 2 and compile_budget >= 2
+    limits = search_limits(settings, max_candidates, pair_budget, direct=can_revise)
+    warning = None
+    if revise:
+        full = limits["pairs_per_candidate"]
+        needed = full + revision_pairs(full)
+        if not can_revise or limits["pair_budget"] < needed:
+            warning = f"完整修订和直接对照需要至少 2 个候选、2 个编译方案和 {needed} 对。当前预算可能提前停止。"
+    return limits, compile_budget, warning
 
 
 def score(correctness, measurements):
@@ -303,6 +322,8 @@ def search(directory, catalog, limits, settings, goal, context, journal, attempt
     revision = direct = None
     while True:
         options, model_turn, budget, stop = next_turn(catalog, attempts, limits, proposals, reserved)
+        if plan and plan.get("pilot", {}).get("status") == "failed":
+            stop = "calibration_failed"
         started = perf_counter()
         if tuning and items and items[-1].get("implementation") == "triton":
             if items[-1].get("parent"):
@@ -318,7 +339,8 @@ def search(directory, catalog, limits, settings, goal, context, journal, attempt
                     stop = ("direct_restart_failed" if "failure" in direct else
                             "revision_complete" if direct["quality"]["status"] == "stable" else "measurement_unstable")
                 break
-            revision = schedule_revision(items[-1], history[-1], plan["compiler"], limits, attempts, budget)
+            revision = schedule_revision(items[-1], history[-1], plan["compiler"], limits, attempts, budget,
+                                         sm_count=plan.get("sm_count"))
             if revision["next_block"]:
                 generation_start = perf_counter()
                 options = [revise(items[-1], revision["next_block"])]
@@ -371,7 +393,8 @@ def search(directory, catalog, limits, settings, goal, context, journal, attempt
         if policy and action["decision"] != decision:
             raise ValueError("decision differs from preceding visible evidence or budget")
         candidate = checked_choice(action, options, model_turn, settings["mode"], number, proposal_plan)
-        if candidate.get("strategy") == "change_block" and not 0 <= action["generation_ms"] < math.inf:
+        if ((candidate.get("strategy") == "change_block") != ("generation_ms" in action)
+                or "generation_ms" in action and not valid_time(action["generation_ms"])):
             raise ValueError("invalid revision generation cost")
         progress("checking", candidate["id"], attempts)
         if model_turn:
@@ -413,7 +436,7 @@ def search(directory, catalog, limits, settings, goal, context, journal, attempt
                               lambda: dict(fact=fact, processing_ms=decision_ms + (perf_counter()-started)*1000,
                                            trace_ms=observed["trace_wall_ms"] if observed else 0), closed=closed)
             if (fingerprint(fact) != fingerprint(record["fact"]) or record["trace_ms"] != (observed["trace_wall_ms"] if observed else 0)
-                    or not all(0 <= record[k] < math.inf for k in ("processing_ms", "trace_ms"))):
+                    or not all(valid_time(record[k]) for k in ("processing_ms", "trace_ms"))):
                 raise ValueError("feedback differs from measured visible facts")
             history.append(record["fact"])
     if policy and {p.name for p in (directory / "trials").glob("*") if p.is_dir()} != {
@@ -497,7 +520,7 @@ def search(directory, catalog, limits, settings, goal, context, journal, attempt
                           lambda: dict(lock, wall_ms=(perf_counter()-started_at)*1000 if started_at else None),
                           closed=final_done)
         wall = sealed["wall_ms"]
-        if sealed != dict(lock, wall_ms=wall) or wall is not None and not 0 <= wall < math.inf:
+        if sealed != dict(lock, wall_ms=wall) or wall is not None and not valid_time(wall):
             raise ValueError("winner changed after screening")
         extra.update(frozen_winner=selected, search_wall_ms=wall)
     return {"attempts": attempts, "choices": choices, "review": review, "stop": stop, "remaining_budget": budget,

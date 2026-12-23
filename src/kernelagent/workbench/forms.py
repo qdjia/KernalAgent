@@ -27,7 +27,7 @@ def show_source_form(workbench):
     from kernelagent.optimization.rules import find_rewrites
     from kernelagent.capture.replay import MAX_INPUT_SPEC
     from kernelagent.runtime.inputs import validate_inputs
-    from kernelagent.agent.search import search_limits
+    from kernelagent.agent.search import search_budget
 
     st.title("优化源码")
     st.caption("上传可信的单文件 PyTorch CUDA 推理代码。工作台会在独立进程执行该文件。")
@@ -93,14 +93,15 @@ def show_source_form(workbench):
                           format_func={"graph":"规则与图引导生成", "rules":"仅已有规则", "local":"仅图引导生成"}.get)
     backend = st.radio("候选执行后端", ["eager", "auto", "inductor", "triton"], horizontal=True,
                        help="auto 考虑图生成、源码改写与编译。triton 只测试从计算图生成的逐元素融合实现。参照始终为 Eager。")
-    compile_budget, calls = 1, None
+    compile_budget = calls = None
     kernel_search = None
     if backend in ("auto", "triton"):
-        kernel_search = st.radio("Triton 调度", ["single", "fixed", "feedback"], horizontal=True,
-                                 help="首轮 256。修订需要两个候选、两个编译方案和五组场景配对，含一次直接比较。")
+        kernel_search = st.radio("Triton 调度", ["single", "feedback"], horizontal=True,
+                                 help="默认只测 256。可选反馈仅在可见证据支持时修订一次。")
+    calibrate = backend == "triton" and st.checkbox("预校准计时批量（仅 Visible Eager，额外最多 4 对 A/A）")
     if backend != "eager":
         left, right = st.columns(2)
-        compile_budget = left.number_input("最多编译方案", 0, 16, 1)
+        compile_budget = left.number_input("最多编译方案", 0, 16, value=None, placeholder="单轮 1，反馈 2")
         calls = right.number_input("每种输入预计调用次数", min_value=1, value=None, placeholder="留空仅给条件式建议")
     search = st.radio("搜索协议", ["static", "staged", "feedback"] if backend == "eager" else ["feedback", "staged"], horizontal=True,
                       format_func={"static":"原协议", "staged":"先封存再筛选", "feedback":"可见反馈迭代"}.get)
@@ -122,15 +123,14 @@ def show_source_form(workbench):
                 if search != "static" and "final" not in spec:
                     raise ValueError("分阶段搜索需要自动输入或 visible、selection 和 final 三组独立输入。")
                 display_entry = entry
-            limits = search_limits(spec, attempts, int(budget_text) if budget_text.strip() else None)
+            limits, compile_budget, warning = search_budget(
+                spec, attempts, int(budget_text) if budget_text.strip() else None, compile_budget, kernel_search)
             regions = find_rewrites(syntax, display_entry)
             positions = "、".join(f"{row.rule} 第 {row.first}–{row.last} 行" for row in regions)
             st.caption(f"静态匹配 {len(regions)} 处 {positions}。每个完整候选需 {limits['pairs_per_candidate']} 对，总预算 {limits['pair_budget']} 对。"
                        "启动后结合实际热点确认候选。")
-            if kernel_search in ("fixed", "feedback"):
-                full = limits["pairs_per_candidate"] * 5 // 2
-                if min(attempts, compile_budget) < 2 or limits["pair_budget"] < full:
-                    st.info(f"若首轮通过，完整修订和直接对照需要至少 2 个候选、2 个编译方案和 {full} 对。当前预算可能提前停止。")
+            if warning:
+                st.info(warning)
             for case in spec["scenarios"]:
                 if record := case.get("capture"):
                     st.caption(f"{case['name']} · {record['workload']['model']} · {case['args'][0].get('shape', '标量')}")
@@ -141,7 +141,7 @@ def show_source_form(workbench):
         try:
             job = workbench.submit_source(st.query_params["draft"], filename, syntax, inputs_text, entry, goal, mode,
                                           backend=backend, compile_budget=compile_budget, expected_calls=calls,
-                                          kernel_search=kernel_search,
+                                          kernel_search=kernel_search, calibrate=calibrate,
                                           max_candidates=attempts, pair_budget=limits["pair_budget"], model_proposal=model_proposal,
                                           constraints=constraints, assist=assist, generation=generation, search=search, execution_feedback=trace,
                                           holdouts=[item.strip() for item in holdouts.split(",") if item.strip()])

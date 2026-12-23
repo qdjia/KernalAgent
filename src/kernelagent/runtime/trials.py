@@ -4,9 +4,10 @@ import json
 import math
 from statistics import median
 from time import perf_counter
+from kernelagent.analysis.graph import valid_time
 from kernelagent.benchmarking.experiment import load_object, save_result, save_text
 from kernelagent.benchmarking.pair import fingerprint
-from kernelagent.benchmarking.quality import qualify
+from kernelagent.benchmarking.quality import measurement_quality, qualify
 from kernelagent.benchmarking.rounds import NOISE_MULTIPLIER, evaluate
 from kernelagent.evidence.portfolio import sha256
 from kernelagent.optimization.rules import validate_source_filename
@@ -80,7 +81,7 @@ def arm_record(binding, index, name, artifact, graphs, dispatches, samples):
 
 
 def measure_pairs(directory, name, functions, inputs, settings, context, progress, *, measure=measure_entry, binding=None,
-                  compare=True, quality=False, compiled=None):
+                  compare=True, quality=False, compiled=None, replay=False):
     rounds, reused = [], 0
     roles = ("baseline", "candidate") if compare else tuple(functions)
     for filename, phase, order in pair_schedule(name, settings["rounds"], aa_roles=roles, compare=compare):
@@ -121,7 +122,8 @@ def measure_pairs(directory, name, functions, inputs, settings, context, progres
             return result
 
         path = directory / "pairs" / f"{filename}.json"
-        record, cached_pair = cached(path, fingerprint([context, pair_id, order]), benchmark)
+        identity = fingerprint([context, pair_id, order])
+        record, cached_pair = (read_checkpoint(path, identity), True) if replay else cached(path, identity, benchmark)
         if binding is not None and "samples" in settings and (cached_pair or "arms" in binding):
             verify_pair_record(record, pair_id, phase, order, binding, settings["samples"])
         rounds.append({**record, "evidence": path.relative_to(directory).as_posix()})
@@ -129,6 +131,37 @@ def measure_pairs(directory, name, functions, inputs, settings, context, progres
         progress(pair_id, cached_pair)
     stats = paired_statistics(rounds, quality=quality) if compare else {"threshold_ms": aa_threshold(rounds)}
     return {**stats, "pairs": rounds, "reused_pairs": reused}
+
+
+def pilot_protocol(settings):
+    return dict(blocks=list(dict.fromkeys((settings["block_size"], 64))), rounds=2, samples=min(9, settings["samples"]))
+
+
+def calibrate_timing(directory, settings, context, baseline=None, inputs=None, *, measure=measure_entry):
+    """Try the requested interval first. Never inspect a candidate or another scene."""
+    trials = []
+    files = set()
+    selected = None
+    protocol = pilot_protocol(settings)
+    for block in protocol.pop("blocks"):
+        pilot = dict(protocol, warmup=settings["warmup"], block_size=block)
+        binding = dict(candidate_id="pilot", scenario="visible", plan=context, timing=pilot)
+        row = measure_pairs(directory, f"pilot-{block}", {"baseline": baseline}, inputs, pilot,
+                            fingerprint(binding), lambda *_: None, measure=measure, binding=binding,
+                            compare=False, replay=baseline is None)
+        pairs = row["pairs"]
+        files.update(p["evidence"] for p in pairs)
+        quality = measurement_quality(pairs)
+        center = median(ms for p in pairs for ms in p["medians_ms"])
+        trials.append(dict(block_size=block, quality=quality, threshold_ms=row["threshold_ms"], center_ms=center,
+                           pairs_sha256=fingerprint(pairs), wall_ms=sum(p["gpu_wall_ms"] for p in pairs)))
+        if quality["status"] == "stable" and row["threshold_ms"] < center:
+            selected = block
+            break
+    if files != {"pairs/" + p.name for p in (directory / "pairs").glob("pilot-*.json")}:
+        raise ValueError("unexpected timing calibration pairs")
+    return dict(status="ready" if selected else "failed", selected=selected, trials=trials,
+                pairs=len(files), wall_ms=sum(t["wall_ms"] for t in trials))
 
 
 def all_faster(timings):
@@ -286,11 +319,11 @@ def verify_pair_samples(pair, samples, name):
 
 def verify_pair_record(pair, pair_id, phase, order, binding, samples):
     if ((pair["id"], pair["phase"], pair["order"], pair["binding"]) != (pair_id, phase, order, binding)
-            or not math.isfinite(pair["gpu_wall_ms"]) or pair["gpu_wall_ms"] < 0):
+            or not valid_time(pair["gpu_wall_ms"])):
         raise ValueError(f"source pair binding differs: {pair_id}")
     if "execution_id" in binding and "candidate" in order:
         info = pair["execution"]
-        if (type(info["warmup_ms"]) not in (float, int) or not math.isfinite(info["warmup_ms"]) or not 0 <= info["warmup_ms"] <= pair["gpu_wall_ms"]
+        if (not valid_time(info["warmup_ms"]) or info["warmup_ms"] > pair["gpu_wall_ms"]
                 or any(type(info[k]) is not int or info[k] < 0 for k in ("graphs", "dispatches"))):
             raise ValueError("invalid measured backend counters")
     elif "execution" in pair:

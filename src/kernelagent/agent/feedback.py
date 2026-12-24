@@ -148,7 +148,7 @@ def paired_facts(row):
             "median_delta_ms": median(row["deltas_ms"])}
 
 
-def observation(item, choice, trial, code, trace):
+def observation(item, choice, trial, code, trace, *, include_grid=False):
     proposal = choice.get("proposal") or {}
     audit = choice["audit"] or {}
     row = dict(candidate_id=item["id"], origin=item["origin"], strategy=item["strategy"],
@@ -159,6 +159,8 @@ def observation(item, choice, trial, code, trace):
     if "economics" in trial:
         row.update(backend="triton" if item.get("implementation") == "triton" else "inductor", economics=trial["economics"].get("visible"))
     if "elements" in item:
+        if include_grid:
+            row["elements"] = item["elements"]
         row.update(block=item["program"]["config"]["block"], parent=item.get("parent"))
     if proposal:
         row["edit"] = {k: proposal[k] for k in ("start_line", "end_line", "replacement")}

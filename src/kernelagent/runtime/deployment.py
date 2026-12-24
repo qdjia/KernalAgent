@@ -10,7 +10,7 @@ from types import ModuleType
 from kernelagent.benchmarking.costs import CALLS, SAMPLED, assessment, cache_state
 from kernelagent.benchmarking.experiment import load_object
 from kernelagent.benchmarking.pair import fingerprint
-from kernelagent.runtime.inductor import diagnostics
+from kernelagent.runtime.inductor import diagnostic, diagnostics
 from kernelagent.runtime.triton import Direct, symbol
 from kernelagent.runtime.inputs import (OutputMismatch, checked_call, compare_result, inputs_for, load_entry,
                                         validation_case, witness_plan)
@@ -57,7 +57,8 @@ def rebuild(archive):
             config = dict(settings, case=validation_case(plan, case), kernel=kernel)
             check, _ = prepare(base, candidate, args, config, fingerprint([spec, digests]))
             if not check["passed"]:
-                return dict(failure="validation", scenario=name, kind=check["kind"])
+                return dict(failure="validation", scenario=name, kind=check["kind"],
+                            **{k: check[k] for k in ("stage", "error_type", "winerror") if k in check})
             if not rebuilt_binary_matches(summary, name, check):
                 return dict(failure="execution", kind="binary_mismatch", scenario=name)
             results[name] = check
@@ -107,7 +108,7 @@ def validate_reply(action, request, result, plan):
                                       "semantic", "execution", "input_mismatch", "environment_mismatch",
                                       "validation", "no_recommendation", "insufficient"}
                 or result.keys() - {"failure", "exit_code", "scenario", "kind", "detail", "position", "stage",
-                                    "graphs", "dispatches", "winerror"}):
+                                    "graphs", "dispatches", "winerror", "error_type"}):
             raise ValueError("conflicting worker status")
         return
     if action == "probe":
@@ -294,11 +295,12 @@ def measure(original, candidate, entry, settings, kernel=None, digest=None, bina
         if exc.kind == "numeric":
             result["detail"] = str(exc)[:300]
         return result
-    except (ImportError, OSError) as exc:
-        return dict(failure="toolchain", kind=type(exc).__name__, winerror=getattr(exc, "winerror", None),
-                    stage=stage, scenario=label)
-    except RuntimeError as exc:
-        return dict(failure="execution", kind=type(exc).__name__, stage=stage, scenario=label)
+    except (ImportError, OSError, RuntimeError) as exc:
+        if kernel and stage != "wrapper" and compiled.mismatch:
+            return dict(failure="execution", kind="dispatch", stage=stage, scenario=label)
+        detail = diagnostic(exc, stage)
+        toolchain = detail["winerror"] or isinstance(exc, (ImportError, OSError))
+        return dict(failure="toolchain" if toolchain else "execution", kind=type(exc).__name__, scenario=label, **detail)
     return dict(runtime=runtime, environment=environment(), caches=caches, calls=CALLS, sampled=list(SAMPLED),
                 wrapper_ms=wrapper, cache_hits=compiled.cached, graphs=compiled.graphs, rows=rows,
                 **({"symbol": kernel} if kernel else {}))

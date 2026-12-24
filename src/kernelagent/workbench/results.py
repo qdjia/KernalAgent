@@ -377,7 +377,9 @@ def show_candidate_comparison(source, summary):
              "no_eligible_candidate": "没有合法候选", "agent_stop": "模型停止探索，保留已完成的实验",
              "single_shot": "单轮调度完成", "revision_complete": "已完成配置直接对照",
              "direct_restart_failed": "直接对照重建失败", "calibration_failed": "预校准未通过"}
-    outcomes.update(not_amortized="调用次数不足以摊销准备成本", measurement_path_changed="执行路径发生变化",
+    outcomes.update(execution_unconfirmed="GPU 执行未确认", binary_mismatch="二进制身份不一致",
+                    dispatch_mismatch="实际分派不符", recompiled="发生重编译", environment_unavailable="运行环境不可用",
+                    compile_failed="编译失败", execution_failed="执行失败", not_amortized="调用次数不足以摊销准备成本", measurement_path_changed="执行路径发生变化",
                     insufficient="验证或成本证据不足", restart_failed="恢复后执行验证失败")
     stops["measurement_path_changed"] = "稳态期间发生重编译或分派变化"
     st.subheader("候选对照")

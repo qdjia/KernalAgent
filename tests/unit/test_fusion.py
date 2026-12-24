@@ -1,12 +1,13 @@
 """The lowering and the evidence contract need no compiler or device."""
 import json
 import unittest
+from collections import Counter
 from copy import deepcopy
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from benchmarks import evaluate_triton as study
+from benchmarks import agent_metrics, evaluate_triton as study
 from kernelagent.agent import hypotheses
 from kernelagent.agent.decision import CallJournal
 from kernelagent.agent.model_api import ModelReply, model_settings
@@ -80,6 +81,40 @@ class PlanningTests(unittest.TestCase):
                 self.assertEqual(decision["selected"], "a")
                 self.assertEqual(decision["audit"]["reason"], reason)
                 self.assertEqual(decision["audit"]["returned"], bool(change))
+
+    def test_visible_latency_and_launch_claims_are_distinct(self):
+        item = self.options[0] | dict(strategy="change_block", program=dict(config=dict(block=128)), elements=4099)
+        plan = self.plan | dict(contract=15, sm_count=24, limits=dict(max_candidates=2))
+        check = dict(passed=True, execution=dict(actual="triton", block=256, kernels=1))
+        prior = dict(candidate_id="parent", outcome="not_amortized", elements=4099, check=check,
+                     timing=dict(quality="stable", verdict="候选更快", issues=[], private="secret"))
+        payload = hypotheses.request("source", "goal", self.profile, [item], 27, plan, [prior], [])
+        self.assertNotIn("secret", json.dumps(payload))
+        self.assertEqual(payload["facts"]["result"]["grid"], 17)
+        self.assertEqual(payload["actions"]["a"]["grid"], 33)
+        answer = dict(action="a", hypothesis="increase_grid_parallelism", assessment="supported",
+                      fact_ids=["visible/op-1", "result"])
+        self.assertEqual(hypotheses.validate(answer, payload), answer)
+        for change in [dict(action="parent"), dict(action="block512"), dict(assessment="refuted"),
+                       dict(fact_ids=["final/op-1", "result"])]:
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                hypotheses.validate(answer | change, payload)
+        prior["timing"]["verdict"] = "当前数据不足以确认收益"
+        payload = hypotheses.request("source", "goal", self.profile, [item], 27, plan, [prior], [])
+        with self.assertRaises(ValueError):
+            hypotheses.validate(answer, payload)
+
+    def test_partial_checks_and_unexecuted_choices_get_no_credit(self):
+        counts = Counter()
+        row = dict(quality=dict(status="stable", issues=[]), speedup=2, baseline_ms=2, candidate_ms=1, threshold_ms=0)
+        trial = dict(candidate_id="a", correctness=dict(visible=dict(passed=True)),
+                     measurements=dict(visible=row), outcome="passed")
+        record = agent_metrics.trial_record(trial, counts, Counter())
+        self.assertFalse(record["stable"] or record["correct"])
+        audit = dict(turn=1, status="validated", attempted=True, returned=True, elapsed_ms=1, usage={})
+        agent_metrics.action_record(dict(attempts=[trial], choices=[dict(candidate_id="a")]),
+                                    dict(audit=audit, selected="b", default="a"), counts, Counter())
+        self.assertEqual((counts["validated"], counts["adopted"], counts["executed"]), (1, 0, 0))
 
 
 class LoweringTests(unittest.TestCase):

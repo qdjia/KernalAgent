@@ -256,7 +256,7 @@ uv run --no-sync python -m benchmarks.evaluate_triton results/triton-audit --aud
 
 ### 按 Visible 证据修订一次 Triton 配置
 
-沿用上面的编译环境和 `boost.py`。普通任务默认本地执行。CLI 与工作台新建的 triton 和 auto 任务统一使用契约 14，省略 `--kernel-search` 等同于 `single`，只试 BLOCK 256。仅 triton 支持另选计时预校准。旧任务按原计划恢复和复算。新任务记录当前进程复用的准备、调用和验证阶段，即使总搜索时间未知，仍核对当前进程新增的串行开销。
+沿用上面的编译环境和 `boost.py`。普通任务默认本地执行。CLI 与工作台新建的 triton 和 auto 任务统一使用契约 15，省略 `--kernel-search` 等同于 `single`，只试 BLOCK 256。仅 triton 支持另选计时预校准。旧任务按原计划恢复和复算。新任务记录当前进程复用的准备、调用和验证阶段，即使总搜索时间未知，仍核对当前进程新增的串行开销。
 
 ```powershell
 $job = uv run --no-sync kernelagent optimize start "$env:TEMP/boost.py" --backend triton --kernel-search feedback --expected-calls 100000 | ConvertFrom-Json
@@ -280,7 +280,7 @@ uv run --no-sync python -m benchmarks.evaluate_schedule results/schedule --adapt
 仅对可发送的源码使用 `--agent`。在已有编译环境中，`planner` 允许一次初始选择，`feedback` 再允许一次基于 Visible 实测的选择。没有合法候选时不请求模型。它与本地 `--kernel-search feedback` 调度相互独立，不同时开启输入辅助、源码提案或其他模型模式。
 
 ```powershell
-uv run --no-sync --env-file .env kernelagent optimize start "$env:TEMP/boost.py" --backend auto --agent feedback --expected-calls 100000
+uv run --no-sync --env-file .env kernelagent optimize start "$env:TEMP/boost.py" --backend auto --agent feedback --kernel-search feedback --expected-calls 100000 --max-candidates 2 --compile-budget 2 --pair-budget 45
 # 新目录先跑一个真实任务。确认结构化响应可用后再继续
 uv run --no-sync --env-file .env python -m benchmarks.evaluate_agent results/agent-study --first
 uv run --no-sync --env-file .env python -m benchmarks.evaluate_agent results/agent-study --live
@@ -289,7 +289,13 @@ uv run --no-sync python -m benchmarks.evaluate_agent results/agent-study --repla
 
 模型只能从程序列出的候选或停止中选择，引用可见热点和上次实验事实。停止只结束探索，已有候选仍须本地筛选、Final 与部署验收。模型请求发生在计时区间外，耗时计入搜索。归档中的 `summary.json` 记录 `agent_decisions`、默认动作、采用的动作及回退原因。中断未确认的调用不自动重发。离线验证重建请求摘要与行动约束，无法认证远端服务身份。
 
-固定 8 个负载，chain 和 reuse 各重复一次，三组共 30 次串行任务。每次最多 2 个候选、2 个编译方案和 36 对正式测量。预检失败时可再次使用 `--first` 执行下一项未运行的模型任务，或用 `--local` 补齐本地组。保留回退任务，按组报告请求、返回、采用、改变默认行动、未知用量及测量质量。几何平均以未推荐为 1×，推荐取两场景较小的配对加速比。仅比较 `same_space` 成立的对应任务。离线回放不调用模型，不运行候选。
+契约 15 在存在路线选择、短调用周期、网格不足或可继续验证的 Visible 结果时请求模型。普通单路径交给本地执行，跳过原因见 `agent_skips`。反馈只评价已测的配对延迟。启动次数由追踪记录，显存读写减少仍是假设。编译分派计数符合计划且首次 GPU 追踪为空时仅复查一次，`empty_trace_ms` 记录首次空追踪耗时，两次都计入准备成本。仍未确认则否决。历史契约 14 按原请求与判定复算。
+
+正式评测固定 9 个负载，chain、reuse 和 4,099 元素的小网格各重复一次。每组 12 个任务，共 36 次串行运行。每任务最多 2 个候选、2 个编译方案、45 对测量，含可能的修订直接对照。预热 128 次，21 个样本，每样本 16 次完整入口调用，沿用 3 轮 A/A、交替 A/B 和原稳定性门槛。预检计入原组，整批最多 36 次请求。服务不可用时用 `--local` 补齐本地组。保留每项 ZIP、`suite.json` 和全组完成后的 `metrics.json`，`--replay` 重算并核对，不调用模型或执行候选。
+
+- `counts` 分开记录验证、采用、实测和提前停止。采用要求执行记录对应模型选择，停止要求 Visible 搜索封存。两场景均通过才计入完整正确，稳定率按各场景实际计时数报告。
+- `cohorts.all` 包含回退与跳过，未推荐计 1×，推荐取两场景最小配对加速比。匹配组核对输入、环境、预算、候选源码与调度配置。按行动划分的子集可跨轮重叠。
+- `comparison` 给出相对 Local 的观测差。只有同一前缀的 Local 实际尝试过默认项时才标记 `aligned_change`。路径变化也可能来自测量波动。配对墙钟包含预热与同步，模型等待已计入搜索时间，中断后总时长未知的记录不参与均值。部署按同缓存条件单独估算。
 
 ### 手写 Triton 可行性对照
 

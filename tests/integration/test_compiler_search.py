@@ -400,6 +400,45 @@ class CompilerSearchTests(unittest.TestCase):
         export_source_zip(args[0])
 
     @patch.dict("os.environ", KERNELAGENT_PLANNER_MODEL="scripted")
+    def test_agent_commits_only_affordable_actions(self):
+        def choose_other(role, settings, prompt, payload):
+            keys = iter(payload["actions"])
+            next(keys)
+            key = next(k for k in keys if k.startswith("inductor-"))
+            row = payload["actions"][key]
+            return ModelReply(json.dumps(dict(action=key, hypothesis=row["hypotheses"][0],
+                                              fact_ids=row["ops"][:1], assessment="untested")), {})
+
+        backend = Mock(source="scripted")
+        backend.complete.side_effect = choose_other
+        with patch("kernelagent.agent.decision.ChatBackend", return_value=backend):
+            for budget in (0, 12):
+                args = self.job(agent="planner", pair_budget=budget, max_candidates=1)
+                runner.run_source(*args, measure=self.timer)
+                runner.run_source(*args, measure=Mock(side_effect=AssertionError))
+                summary = load_object(args[0] / "summary.json")
+                export_source_zip(args[0])
+                if not budget:
+                    backend.complete.assert_not_called()
+                    self.assertEqual(summary["agent_skips"], [dict(turn=1, reason="pair_budget")])
+                    self.assertEqual(summary["costs"]["models"]["model_calls"], 0)
+        backend.complete.assert_called_once()
+        step, = summary["agent_decisions"]
+        self.assertEqual(step["audit"]["status"], "validated", step)
+        self.assertNotEqual(step["default"], step["selected"])
+        trial, = summary["attempts"]
+        self.assertEqual(trial["candidate_id"], step["audit"]["output"]["action"])
+        self.assertEqual(set(trial["measurements"]), {"visible", "selection"})
+        self.assertEqual(summary["completed_pairs"], budget)
+        path = args[0] / "check-agent-1.json"
+        record = load_object(path)
+        record["result"]["audit"]["output"]["action"] = "stop"
+        record["sha256"] = fingerprint(record["result"])
+        save_result(path, record)
+        with self.assertRaises(ValueError):
+            export_source_zip(args[0])
+
+    @patch.dict("os.environ", KERNELAGENT_PLANNER_MODEL="scripted")
     def test_visible_stop_seals_before_screening(self):
         def stop(role, settings, prompt, payload):
             return ModelReply(json.dumps(dict(action="stop", hypothesis="insufficient_evidence",
@@ -449,6 +488,7 @@ class CompilerSearchTests(unittest.TestCase):
         runner.run_source(*args, measure=self.timer)
         directory = args[0]
         for relative, keys, value in [
+            ("summary.json","reused_pairs",1), ("summary.json","reused_turns",[1]),
             ("process.json", "failure", "changed"), ("trials/01/check-visible.json","execution.calls",8),
             ("deployment.json", "config.mode", "other"), ("deployment.json","candidate_id","changed"),
             ("plan.json","compiler.config.fullgraph",False), ("plan.json","compiler.config.dynamic",True),

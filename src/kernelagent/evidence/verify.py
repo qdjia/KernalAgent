@@ -217,10 +217,11 @@ def verify_cost_scope(summary, plan, restarts, bundle=None):
         stages = {"probe.json": plan["probe"].get("inductor", {}).get("execution", {}).get("elapsed_ms", 0),
                   "selection.json": summary["selection"]["analysis_ms"] + summary["selection"]["compiler"]["generation_ms"]}
         # Reused decisions, checks and pairs must form one prefix, not arbitrary discounts.
+        call_turns = {c["turn"] for c in calls}
         committed = [key in prior for key in stages]
         for scene in ("visible", "selection"):
             for index, trial in enumerate(trials, 1):
-                if scene == "visible" and index <= len(calls):
+                if scene == "visible" and index in call_turns:
                     committed.append(index in turns)
                 if scene in trial["correctness"]:
                     path = f"{trial['folder']}/check-{scene}.json"
@@ -228,8 +229,8 @@ def verify_cost_scope(summary, plan, restarts, bundle=None):
                     committed.append(path in prior)
                 committed.extend(p["evidence"] in prefix for p in trial_pairs(trial)
                                  if (p["binding"]["scenario"] == "selection") == (scene == "selection"))
-            if scene == "visible" and len(calls) > len(trials):  # Stop instead of starting another trial.
-                committed.append(len(calls) in turns)
+            if scene == "visible" and len(trials) + 1 in call_turns:  # Stop instead of starting another trial.
+                committed.append(len(trials) + 1 in turns)
         stages.update({path.relative_to(bundle).as_posix(): c["execution"]["elapsed_ms"] for path, c in restarts.items()})
         for path in (bundle / "pairs").glob("pilot-*.json"):
             stages["pairs/" + path.name] = load_object(path)["result"]["gpu_wall_ms"]
@@ -259,7 +260,7 @@ def verify_search(bundle, summary, names, *, publishing=False):
     context = fingerprint(plan)
     if "run_id" in plan and plan["run_id"] != summary["run_id"]:
         raise ValueError("run_id differs from sealed plan")
-    if type(plan["contract"]) is not int or plan["contract"] not in range(2, 15) or plan["contract"] != summary.get("contract", 2):
+    if type(plan["contract"]) is not int or plan["contract"] not in range(2, 16) or plan["contract"] != summary.get("contract", 2):
         raise ValueError("search correctness contract differs")
     if any(plan[key] != summary[key] for key in ("source_sha256", "inputs_sha256", "entry", "runtime", "limits")):
         raise ValueError("source search plan differs from summary")
@@ -389,7 +390,7 @@ def verify_search(bundle, summary, names, *, publishing=False):
         verify_trial(bundle, trial, item, syntax, code, filename, plan, context, inputs, scope, pair_names, restarts)
 
     agent = plan.get("agent")
-    if "agent" in plan and (plan["contract"] != 14 or agent["strategy"] not in ("planner", "feedback")
+    if "agent" in plan and (plan["contract"] < 14 or agent["strategy"] not in ("planner", "feedback")
                             or not agent["model"] or plan["mode"] != "rules" or proposal_plan
                             or summary.get("intake", {}).get("request", {}).get("assist")):
         raise ValueError("invalid model authorization")
@@ -399,6 +400,7 @@ def verify_search(bundle, summary, names, *, publishing=False):
                       plan=plan, source=syntax, visible=profiles[0], replay=True, model_evidence=(facts, layouts) if proposal_plan else None)
     decisions = replayed.get("agent_decisions", [])
     if (bool(agent) != ("agent_decisions" in summary) or
+            ("agent_skips" in summary) != (bool(agent) and plan["contract"] >= 15) or
             {n for n in names if n.startswith("check-agent-")} != {f"check-agent-{d['audit']['turn']}.json" for d in decisions}):
         raise ValueError("unexpected agent evidence")
     if any(fingerprint(summary.get(key)) != fingerprint(value) for key, value in replayed.items() if key != "selected"):

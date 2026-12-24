@@ -91,7 +91,24 @@ def calls_per_arm(settings):
 
 def validation_calls(check):
     # First execution, repeat, retained output, alternate inputs, traced execution.
-    return 4 + len(check["witnesses"])
+    return 4 + len(check["witnesses"]) + int("empty_trace_ms" in check.get("execution", {}))
+
+
+def diagnostic(exc, stage):
+    # Compiler wrappers may retain the OS error only as their cause.
+    cause = exc.__cause__ or exc.__context__
+    code = getattr(exc, "winerror", None) or getattr(cause, "winerror", None)
+    return dict(stage=stage, error_type=type(exc).__name__, winerror=code)
+
+
+def failure_outcome(kind):
+    if kind in ("dll_load", "toolchain", "no_cuda", "triton_missing", "no_compile_api", "backend_missing", "oom"):
+        return "environment_unavailable"
+    if kind in ("compile", "wrapper", "graph_break", "timeout"):
+        return "compile_failed"
+    if kind in ("binary_mismatch", "dispatch_mismatch", "recompiled", "insufficient"):
+        return kind
+    return {"unconfirmed": "execution_unconfirmed", "execution": "execution_failed"}.get(kind, "correctness_failed")
 
 
 def prepare(base, candidate, args, settings, identity):
@@ -134,28 +151,45 @@ def prepare(base, candidate, args, settings, identity):
 
         check = check_candidate(base, compiled.fn, args, settings, first=first)
         if check["passed"]:
-            with capture_trace() as (trace, failure):
-                compiled.fn(*args)
-                torch.cuda.synchronize()
-            events = read_trace(trace, set())["activities"]
-            record["kernels"] = sum(e["kind"] == "kernel" for e in events) if not failure else None
-            if kernel:
-                record["activity"] = [e["name"] for e in events if e["kind"] == "kernel"]
-            if compiled.graphs != 1 or compiled.calls != validation_calls(check) or not record["kernels"]:
+            phase = "confirmation"
+            torch.cuda.synchronize()
+            expected = validation_calls(check)
+            for attempt in range(2):
+                started = perf_counter()
+                with capture_trace() as (trace, failure):
+                    compiled.fn(*args)
+                    torch.cuda.synchronize()
+                events = read_trace(trace, set())["activities"]
+                names = [e["name"] for e in events if e["kind"] == "kernel"]
+                record["kernels"] = None if failure else len(names)
+                if kernel:
+                    record["activity"] = names
+                # Only an empty observation with an intact dispatch may be rechecked.
+                if (attempt or failure or names or compiled.graphs != 1 or compiled.calls != expected
+                        or kernel and compiled.hashes != {record["binary"]}):
+                    break
+                record["empty_trace_ms"] = (perf_counter() - started) * 1000
+                expected += 1
+            if kernel and compiled.hashes and compiled.hashes != {record["binary"]}:
+                check = dict(passed=False, kind="binary_mismatch", reason="Triton binary differs from warmup")
+            elif compiled.graphs != 1 or compiled.calls != expected or not record["kernels"]:
                 kind = "recompiled" if compiled.graphs > 1 else "unconfirmed"
                 check = dict(passed=False, kind=kind, reason="expected one full graph and all planned dispatches with GPU work")
-            elif kernel and (record["activity"] != [kernel] or compiled.hashes != {record["binary"]}):
-                check = dict(passed=False, kind="unconfirmed", reason="unexpected Triton binary or GPU activity")
+            elif kernel and record["activity"] != [kernel]:
+                check = dict(passed=False, kind="dispatch_mismatch", reason="unexpected Triton GPU activity")
             else:
                 record["actual"] = "triton" if kernel else "inductor"
     except (torch.cuda.OutOfMemoryError, torch.cuda.CudaError, torch.cuda.AcceleratorError):
         raise
     except (RuntimeError, ImportError, OSError, AssertionError, TypeError, ValueError, FailOnRecompileLimitHit) as exc:
-        if isinstance(exc, FailOnRecompileLimitHit):
+        detail = diagnostic(exc, phase)
+        if kernel and compiled and compiled.mismatch:
+            kind = "dispatch_mismatch"
+        elif isinstance(exc, FailOnRecompileLimitHit):
             kind = "recompiled"
         elif isinstance(exc, Unsupported):
             kind = "graph_break"
-        elif getattr(exc, "winerror", None) in (126, 127, 193, 623, 1114):
+        elif detail["winerror"] in (126, 127, 193, 623, 1114):
             kind = "dll_load"
         elif isinstance(exc, TimeoutError):
             kind = "timeout"
@@ -164,9 +198,8 @@ def prepare(base, candidate, args, settings, identity):
         elif "CUDA error:" in str(exc) or "CUDA out of memory" in str(exc):
             raise
         else:
-            kind = phase
-        message = f"{kind} (WinError {exc.winerror})" if getattr(exc, "winerror", None) else kind
-        check = dict(passed=False, kind=kind, reason=f"{type(exc).__name__}: {message}")
+            kind = "unconfirmed" if phase == "confirmation" else phase
+        check = dict(passed=False, kind=kind, reason=f"{type(exc).__name__}: {kind}", **detail)
     finally:
         if transient:
             del sys.modules[module]
@@ -186,9 +219,9 @@ def diagnostics():
         env = environment()
         check = probe(env)
     except (OSError, ImportError, RuntimeError) as exc:
-        code = getattr(exc, "winerror", None)
-        kind = "dll_load" if code else "toolchain" if isinstance(exc, (OSError, ImportError)) else "cuda_runtime"
-        return dict(check=dict(passed=False, kind=kind, reason=type(exc).__name__, winerror=code))
+        detail = diagnostic(exc, "probe")
+        kind = "dll_load" if detail["winerror"] else "toolchain" if isinstance(exc, (OSError, ImportError)) else "cuda_runtime"
+        return dict(check=dict(passed=False, kind=kind, reason=type(exc).__name__, **detail))
     paths = {}
     for key in ("TORCHINDUCTOR_CACHE_DIR", "TRITON_CACHE_DIR"):
         if key in os.environ:
@@ -216,6 +249,9 @@ def probe(env):
 
 def validate_preparation(check, identity, *, case=None, legacy=False, kernel=None):
     record = check["execution"]
+    if "empty_trace_ms" in record and (not valid_time(record["empty_trace_ms"])
+                                      or record["empty_trace_ms"] + record["first_ms"] + record["wrapper_ms"] > record["elapsed_ms"]):
+        raise ValueError("invalid execution recheck cost")
     if (record["identity"] != identity or not valid_time(record["elapsed_ms"])
             or any(not valid_time(record[k]) for k in ("first_ms", "wrapper_ms") if k in record)
             or type(check["passed"]) is not bool
@@ -389,6 +425,8 @@ def evaluate(checks, measurements, plan, score, restart_failure=None):
     if restart_failure:
         return dict(score=None, outcome="restart_failed", economics={}, restart_failure=restart_failure)
     value, outcome = score(checks, measurements)
+    if outcome == "correctness_failed" and plan.get("contract", 0) >= 15:
+        outcome = failure_outcome(next(c["kind"] for c in checks.values() if not c["passed"]))
     if not any("execution" in c for c in checks.values()):
         if value is not None and plan.get("compiler", {}).get("expected_calls"):
             value = min(m["baseline_ms"] / m["candidate_ms"] for m in measurements.values())

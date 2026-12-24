@@ -234,7 +234,7 @@ class Workbench:
         if backend != "eager":
             from kernelagent.runtime.inductor import policy
 
-            version = 9 if kernel_search else 4
+            version = 10 if kernel_search else 4
             job["compiler"] = policy(backend, expected_calls, compile_budget, version=version,
                                      kernel_search=kernel_search, calibrate=calibrate)
             if warning:

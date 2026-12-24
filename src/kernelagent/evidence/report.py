@@ -34,8 +34,10 @@ def write_report(directory, summary):
 
 def decision_reason(summary):
     if failure := summary.get("deployment_failure"):
-        return "Deployment veto: " + " / ".join(str(failure[k]) for k in
-                                                ("failure", "kind", "scenario", "stage", "position", "exit_code") if failure.get(k))
+        keys = ("failure", "kind", "scenario", "stage", "position", "exit_code")
+        if summary["contract"] >= 15:
+            keys += ("error_type", "winerror")
+        return "Deployment veto: " + " / ".join(str(failure[k]) for k in keys if failure.get(k))
     if "deployment" in summary:
         backend = summary["deployment"]["config"]["backend"].capitalize()
         if fresh := summary["deployment"].get("fresh_process"):
@@ -66,6 +68,8 @@ def decision_reason(summary):
 
 
 def cost_notes(summary):
+    for skip in summary.get("agent_skips", []):
+        yield f"Planner {skip['turn']} · 本地决策，跳过模型 · {skip['reason']}"
     for step in summary.get("agent_decisions", []):
         call = step["audit"]
         output = call.get("output")

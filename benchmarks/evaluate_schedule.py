@@ -21,7 +21,7 @@ from kernelagent.runtime.inductor import policy
 from kernelagent.runtime.trials import all_faster, pilot_protocol
 
 
-def study(adaptive=False, contract=14):
+def study(adaptive=False, contract=15):
     cases = {name: task for name, task in suite() if name in (*PUBLIC, "reduce", "strided")}
     for name, body, arity, dtype, width in (
         ("pearl", "t=(x-y).relu(); return (t*t+x)*0.75", 2, "float16", 4099),
@@ -59,8 +59,8 @@ def execute(root, label, task, budget, cache):
 
 def rows(root, collect=False, adaptive=False):
     path = root/"suite.json"
-    contract = load_object(path)["contract"] if path.exists() else 14
-    if contract not in (12, 13, 14) or adaptive and contract == 12:
+    contract = load_object(path)["contract"] if path.exists() else 15
+    if contract not in (12, 13, 14, 15) or adaptive and contract == 12:
         raise ValueError("unsupported study contract")
     frozen = study(adaptive, contract)
     if collect and not root.exists():
@@ -76,7 +76,7 @@ def rows(root, collect=False, adaptive=False):
         budget = dict(frozen["budgets"][mode], kernel_search="single" if mode == "calibrated" else mode)
         archive = root/(label+".zip")
         if collect and not archive.exists():
-            if contract < 14:
+            if contract < 15:
                 raise ValueError("legacy studies are replay-only; use a new directory")
             with TemporaryDirectory(dir=root) as cache, get_context("spawn").Pool(1) as pool:
                 pool.apply(execute, (root, label, task, budget, cache))

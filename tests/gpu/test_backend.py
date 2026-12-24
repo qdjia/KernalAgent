@@ -6,7 +6,7 @@ import unittest
 from importlib.util import find_spec
 from pathlib import Path
 from tests.gpu import isolated_profile
-from tests.support.compiler import cli_reply, simulated
+from tests.support.compiler import Simulated, cli_reply, simulated
 from unittest.mock import patch
 from uuid import uuid4
 from kernelagent.agent.search import next_turn, score
@@ -206,7 +206,10 @@ class BackendTests(unittest.TestCase):
         dll.winerror = 623
         for error, kind in [(dll, "dll_load"), (ImportError(), "toolchain"), (RuntimeError(), "cuda_runtime")]:
             with self.subTest(kind=kind), patch.object(engine, "environment", side_effect=error):
-                self.assertEqual(engine.diagnostics()["check"]["kind"], kind)
+                check = engine.diagnostics()["check"]
+                self.assertEqual(check["kind"], kind)
+                self.assertEqual(check["stage"], "probe")
+                self.assertEqual(check["winerror"], getattr(error, "winerror", None))
 
     def test_cost_and_quality(self):
         def decide(n, latency=.06, cost=2000.06, quality="stable", passed=True, graphs=1):
@@ -355,6 +358,23 @@ class BackendTests(unittest.TestCase):
                 check, _ = engine.prepare(op, op, (torch.arange(64., device="cuda"),), dict(rtol=0,atol=0), "id")
                 self.assertEqual(check["kind"], kind)
                 engine.validate_preparation(check, "id")
+
+        # Empty Kineto window despite complete dispatch counters. At most one more observation.
+        empty = {"activities": []}
+        for events in ([], [dict(kind="kernel", name="observed")]):
+            compiled = Simulated(op)
+            compiled.cached = [False]
+            with (patch.object(engine, "Compiled", return_value=compiled),
+                  patch.object(engine, "read_trace", side_effect=[empty, {"activities": events}]) as trace):
+                check, _ = engine.prepare(op, op, (torch.arange(64., device="cuda"),), dict(rtol=0, atol=0), "id")
+            self.assertEqual(trace.call_count, 2)
+            self.assertEqual(check["passed"], bool(events))
+            self.assertLess(check["execution"]["empty_trace_ms"], check["execution"]["elapsed_ms"])
+            engine.validate_preparation(check, "id")
+            if not events:
+                result = engine.evaluate({"visible": check}, {}, {"contract": 15, "compiler": {"expected_calls": 10}}, score)
+                self.assertEqual(result["outcome"], "execution_unconfirmed")
+                self.assertIsNone(result["score"])
 
 
 if __name__ == "__main__":

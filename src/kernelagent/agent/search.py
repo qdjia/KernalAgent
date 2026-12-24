@@ -323,6 +323,8 @@ def search(directory, catalog, limits, settings, goal, context, journal, attempt
     tuning = (plan or {}).get("compiler", {}).get("kernel_search")
     agent = (plan or {}).get("agent")
     decisions = []
+    skips = []
+    guided = agent and plan["contract"] >= 15
     revision = direct = None
     while True:
         options, model_turn, budget, stop = next_turn(catalog, attempts, limits, proposals, reserved)
@@ -352,9 +354,12 @@ def search(directory, catalog, limits, settings, goal, context, journal, attempt
                 stop, model_turn = None, False
             elif stop:
                 stop = revision["reason"]
-        if stop:
-            break
         number = len(attempts) + 1
+        authorized = agent and (number == 1 or number == 2 and agent["strategy"] == "feedback")
+        if stop:
+            if guided and authorized:
+                skips.append(dict(turn=number, reason=stop))
+            break
         folder = directory / "trials" / f"{number:02d}"
         closed = frozen or (directory / "trials" / f"{number+1:02d}").exists()
         identity = [context, number, budget, [row["candidate_id"] for row in attempts]]
@@ -367,10 +372,17 @@ def search(directory, catalog, limits, settings, goal, context, journal, attempt
                 reason = "fuse_visible_chain"
             elif adaptive and history:
                 options, reason = adapt(source, catalog, options, history, model_turn, legacy=plan["contract"] == 4)
-            if agent and (number == 1 or number == 2 and agent["strategy"] == "feedback"):
+            trigger = hypotheses.call_reason(options, history, plan) if guided and authorized else None
+            if guided and authorized and not trigger:
+                skips.append(dict(turn=number, reason="failed_check" if history else "single_route"))
+            elif authorized:
                 payload = hypotheses.request(source, goal, visible, options, budget, plan, history, decisions)
+                if guided:
+                    payload.update(used_pairs=sum(len(trial_pairs(t)) for t in attempts), trigger=trigger)
                 step = hypotheses.decide(directory, stage, closed or folder.exists(), plan, settings, journal,
                                          backend, payload, number)
+                if guided:
+                    step["trigger"] = trigger
                 decisions.append(step)
                 if step["selected"] == "stop":
                     stop = "agent_stop"
@@ -442,7 +454,7 @@ def search(directory, catalog, limits, settings, goal, context, journal, attempt
             elif (folder / "trace.json").exists():
                 raise ValueError("unexpected execution trace")
             started = perf_counter()
-            fact = observation(candidate, action, trial, code, observed)
+            fact = observation(candidate, action, trial, code, observed, include_grid=plan["contract"] >= 15)
             identity = (fact.get("backend"), fact["ast_sha256"])
             if fact["ast_sha256"] and identity in {(r.get("backend"), r["ast_sha256"]) for r in history}:
                 raise ValueError("duplicate candidate AST")
@@ -491,6 +503,9 @@ def search(directory, catalog, limits, settings, goal, context, journal, attempt
             if agent:
                 freeze["agent_sha256"] = fingerprint(decisions)
                 extra["agent_decisions"] = decisions
+                if guided:
+                    extra["agent_skips"] = skips
+                    freeze["skips"] = skips
             if (directory / "check-direct.json").exists() != bool(direct and "failure" not in direct):
                 raise ValueError("unexpected direct comparison evidence")
         seal = fingerprint([context, freeze])

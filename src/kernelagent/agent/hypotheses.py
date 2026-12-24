@@ -16,6 +16,36 @@ refuted or inconclusive. Only passed supports it; noise is inconclusive).
 Never supply code, timings, hardware counters, or prose. All trials require independent numerical,
 dispatch and paired cost checks. A different action must address remaining work."""
 
+GUIDED = PROMPT + """
+For follow-up copy facts.result.latency_assessment exactly. It concerns only stable paired
+latency, independent of compilation amortization. Launch count is per invocation. No DRAM
+traffic is measured. A small grid is a reason to test a configuration, not proof of gain.
+An action's block is fixed. Only choose among the supplied keys, including stop."""
+
+
+def call_reason(options, history, plan):
+    """Return the reason for asking, or None to use the deterministic action."""
+    if history:
+        if not history[-1]["check"]["passed"]:
+            return None
+        if options[0]["strategy"] == "change_block":
+            return "test_grid"
+        if "timing" in history[-1]:
+            return "compare_or_stop"
+    if len(options) > 1:
+        return "alternative_routes"
+    # A single compile can still be avoided for a short horizon, or a grid
+    # that may justify a second, costed experiment.
+    config = plan["compiler"]
+    calls = config["expected_calls"]
+    if calls and calls <= plan["limits"]["pairs_per_candidate"]:
+        return "short_horizon"
+    item = options[0]
+    if config["kernel_search"] == "feedback" and item.get("implementation") == "triton":
+        if item["elements"] <= (plan["sm_count"] - 1) * item["program"]["config"]["block"]:
+            return "grid_tradeoff"
+
+
 EFFECTS = {
     "triton": ["reduce_launches", "avoid_intermediate_writes"],
     "inductor": ["compiler_fusion", "avoid_intermediate_writes"],
@@ -26,6 +56,7 @@ EFFECTS = {
 
 
 def request(source, goal, profile, options, budget, plan, history, decisions):
+    guided = plan.get("contract", 0) >= 15
     graph = profile.get("graph") or {}
     nodes = [dict(id=n["id"], op=n["operator"], inputs=list(references(n["arguments"]))[:8],
                   outputs=n["outputs"][:4]) for n in graph.get("nodes", [])[:24]]
@@ -44,21 +75,39 @@ def request(source, goal, profile, options, budget, plan, history, decisions):
             facts[key] = {k: op[k] for k in ("line", "operator", "cuda_us")}
             refs.append(key)
         actions[item["id"]] = dict(path=kind, strategy=item["strategy"], hypotheses=EFFECTS[kind], ops=refs)
+        if guided and kind in ("triton", "revision"):
+            block = item["program"]["config"]["block"]
+            n = item["elements"]
+            actions[item["id"]].update(elements=n, block=block, grid=(n + block - 1)//block)
     actions["stop"] = dict(hypotheses=EFFECTS["stop"])
     if history:
         previous = history[-1]
         check = previous["check"]
         info = check.get("execution", {})
         timing = previous.get("timing", {})
-        prior = decisions[-1]["audit"].get("output", {})
+        prior = decisions[-1]["audit"].get("output", {}) if decisions else {}
         facts["result"] = dict(candidate=previous["candidate_id"], hypothesis=prior.get("hypothesis"),
                                outcome=previous["outcome"], correct=check["passed"], error_kind=check.get("kind"),
                                execution={k: info[k] for k in ("actual", "kernels", "block", "jit_ms", "elapsed_ms") if k in info},
                                timing={k: timing[k] for k in ("quality", "baseline_ms", "candidate_ms", "speedup",
                                                              "median_delta_ms", "threshold_ms", "verdict") if k in timing})
-    return dict(goal=goal[:500], source=source[:4000], remaining_pairs=budget,
+    observed = sum(r["kernel_count"] for r in profile["rows"])
+    extra = {}
+    if guided:
+        extra = dict(sm_count=plan["sm_count"],
+                     remaining_candidates=plan["limits"]["max_candidates"] - len(history),
+                     baseline_kernels_per_call=observed / profile["repeats"])
+        if history:
+            result = facts["result"]
+            verdict = timing.get("verdict") if timing.get("quality") == "stable" else None
+            result.update(issues=timing.get("issues", []),
+                          latency_assessment={"候选更快": "supported", "候选更慢": "refuted"}.get(verdict, "inconclusive"))
+            if "block" in info:
+                n = previous["elements"]
+                result.update(elements=n, grid=(n + info["block"] - 1) // info["block"])
+    return dict(goal=goal[:500], source=source[:4000], remaining_pairs=budget, **extra,
                 expected_calls=plan["compiler"]["expected_calls"], layouts=layouts, nodes=nodes,
-                profile_repeats=profile["repeats"], observed_kernels=sum(r["kernel_count"] for r in profile["rows"]),
+                profile_repeats=profile["repeats"], observed_kernels=observed,
                 actions=actions, facts=facts)
 
 
@@ -82,18 +131,21 @@ def validate(output, payload):
     allowed = ["untested"] if not result else {
         "passed": ["supported"], "regression": ["refuted"], "within_noise": ["inconclusive"]
     }.get(result["outcome"], ["refuted", "inconclusive"])
+    if result and "latency_assessment" in result:
+        allowed = [result["latency_assessment"]]
     if output["assessment"] not in allowed:
         raise InvalidFacts("assessment conflicts with observed outcome")
     return output
 
 
 def decide(directory, stage, closed, plan, settings, journal, backend, payload, turn):
-    digest = fingerprint([PROMPT, payload])
+    prompt = GUIDED if plan.get("contract", 0) >= 15 else PROMPT
+    digest = fingerprint([prompt, payload])
     config = plan["agent"]
 
     def ask():
         audit = audit_call(journal, turn, "planner", dict(settings, request_sha256=digest),
-                           PROMPT, payload, lambda output: validate(output, payload), backend=backend)
+                           prompt, payload, lambda output: validate(output, payload), backend=backend)
         return {"audit": audit}
 
     record, _ = stage(directory / f"check-agent-{turn}.json", fingerprint([plan["run_id"], turn, digest]),

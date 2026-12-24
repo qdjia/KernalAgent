@@ -32,9 +32,13 @@ class Direct:
 
         def observe(*args, **kwargs):
             if args[-1] != self.block or kwargs["enable_fp_fusion"]:
-                raise ValueError("Triton launch differs from frozen schedule")
+                self.mismatch = True
+                raise RuntimeError("Triton launch differs from frozen schedule")
             binary = run(self.kernel, *args, **kwargs)
-            if not kwargs["warmup"] and binary.name == name:
+            if not kwargs["warmup"]:
+                if binary.name != name:
+                    self.mismatch = True
+                    raise RuntimeError("Triton symbol differs from frozen schedule")
                 self.calls += 1
                 self.hashes.add(binary.hash)
                 self.last_binary = binary.hash

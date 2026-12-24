@@ -274,12 +274,14 @@ def replay(root, tasks):
         tasks = {k:v for k,v in tasks.items() if k not in ("control_version", "contract")}
     elif "contract" not in frozen:
         tasks = {k:v for k,v in tasks.items() if k != "contract"}
+    elif frozen["contract"] == 14:
+        tasks = dict(tasks, contract=14)
     if tasks != frozen:
         raise ValueError("suite definition changed")
     control = load_object(root / "control.json")
     direct = control.get("direct")
     policy = engine.policy("triton", BUDGET["expected_calls"], BUDGET["compile_budget"],
-                           version=9 if "contract" in frozen else 5 if legacy else 6,
+                           version=frozen["contract"]-5 if "contract" in frozen else 5 if legacy else 6,
                            kernel_search="single" if "contract" in frozen else None)
     timings, pairs, stable, wins, expected, rejected = [], 0, 0, 0, 0, 0
     for label, task in tasks["cases"].items():
@@ -355,7 +357,7 @@ if __name__ == "__main__":
     parser.add_argument("--replay", action="store_true")
     parser.add_argument("--audit", action="store_true", help="gate and two unseen pointwise entries")
     args = parser.parse_args()
-    tasks = dict(cases=dict(suite(args.audit)), contract=14, control_version=2, budget=BUDGET, control="gate visible, all three direct paired contrasts")
+    tasks = dict(cases=dict(suite(args.audit)), contract=15, control_version=2, budget=BUDGET, control="gate visible, all three direct paired contrasts")
     if not args.replay:
         collect(args.root, tasks)
     replay(args.root, tasks)

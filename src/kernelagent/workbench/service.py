@@ -88,9 +88,10 @@ def busy(path):
 
 
 class Workbench:
-    def __init__(self, root):
+    def __init__(self, root, *, wait=False):
         self.root = Path(root).resolve()
         self.jobs = self.root / ".jobs"
+        self.wait = wait
 
     def job_dir(self, run_id):
         return self.jobs / validate_run_id(run_id)
@@ -118,7 +119,7 @@ class Workbench:
     def submit_source(self, run_id, filename, source, inputs, entry, goal, mode=None, *, max_candidates=2, pair_budget=None,
                       model_proposal=False, holdouts=(), proposal_from=None, proposal_strategy="contextual", execution_feedback=False,
                       constraints=None, probes=3, assist=False, seed=71, generation="graph", search="static",
-                      backend="eager", expected_calls=None, compile_budget=None, kernel_search=None, calibrate=False):
+                      backend="eager", expected_calls=None, compile_budget=None, kernel_search=None, calibrate=False, agent=None):
         from kernelagent.analysis.graph import VERSION
         from kernelagent.optimization.rules import validate_source_filename
         from kernelagent.runtime.inputs import validate_inputs
@@ -167,9 +168,18 @@ class Workbench:
         proposal = None
         if search not in ("static", "staged", "feedback"):
             raise ValueError("unknown search policy")
-        if calibrate:
-            if backend != "triton":
-                raise ValueError("timing calibration requires --backend triton")
+        if calibrate and backend != "triton":
+            raise ValueError("timing calibration requires --backend triton")
+        if agent:
+            from kernelagent.agent.model_api import model_settings
+
+            if (agent not in ("planner", "feedback") or backend not in ("auto", "triton")
+                    or mode != "rules" or model_proposal or proposal_from or assist):
+                raise ValueError("--agent requires auto/triton and separate authorization from other model modes")
+            agent = dict(strategy=agent, model=model_settings("planner")["planner_model"])
+            if not agent["model"]:
+                raise ValueError("--agent requires a configured planner model (MODEL)")
+        if backend in ("auto", "triton"):
             kernel_search = kernel_search or "single"
         if kernel_search and backend not in ("auto", "triton"):
             raise ValueError("kernel search requires --backend auto or triton")
@@ -224,13 +234,15 @@ class Workbench:
         if backend != "eager":
             from kernelagent.runtime.inductor import policy
 
-            version = 8 if kernel_search else 6 if backend in ("auto", "triton") else 4
+            version = 9 if kernel_search else 4
             job["compiler"] = policy(backend, expected_calls, compile_budget, version=version,
                                      kernel_search=kernel_search, calibrate=calibrate)
             if warning:
                 job["budget_warning"] = warning
         if search != "static":
             job.update(search=search, trace_feedback=execution_feedback)
+        if agent:
+            job["agent"] = agent
         if not proposal_from:
             job["generation"] = generation + "-v1"
         if intake:
@@ -263,10 +275,11 @@ class Workbench:
         job = {**job, "attempt": attempt, "action": action, "worker": "queued", "queued_at": time(), "error": None}
         save_result(folder / "job.json", job)
         try:
-            subprocess.Popen([sys.executable, "-m", "kernelagent.workbench.worker", str(self.root), job["run_id"], attempt],
-                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-                             start_new_session=os.name != "nt")
+            launch = subprocess.run if self.wait else subprocess.Popen
+            launch([sys.executable, "-m", "kernelagent.workbench.worker", str(self.root), job["run_id"], attempt],
+                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                   start_new_session=os.name != "nt")
         except OSError as error:
             job.update(worker="failed", error=redact(str(error)))
             save_result(folder / "job.json", job)
@@ -324,6 +337,8 @@ class Workbench:
             else:
                 summary = load_object(directory / "summary.json")
             if "compiler" in summary:
+                if "agent_decisions" in summary:
+                    progress.update(agent_decisions=summary["agent_decisions"], reused_turns=summary["reused_turns"])
                 progress.update(compiler=summary["compiler"], deployment=summary.get("deployment"))
                 if summary["contract"] >= 7:
                     from kernelagent.evidence.report import cost_notes

@@ -1,4 +1,5 @@
 """The lowering and the evidence contract need no compiler or device."""
+import json
 import unittest
 from copy import deepcopy
 from pathlib import Path
@@ -6,6 +7,9 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from benchmarks import evaluate_triton as study
+from kernelagent.agent import hypotheses
+from kernelagent.agent.decision import CallJournal
+from kernelagent.agent.model_api import ModelReply, model_settings
 from kernelagent.agent.search import next_turn, search_budget
 from kernelagent.agent.feedback import schedule_revision
 from kernelagent.benchmarking.costs import research_break_even
@@ -14,6 +18,68 @@ from kernelagent.evidence.verify import verify_cost_scope
 from kernelagent.optimization.fusion import SCHEDULED, configured, emit, lower, revise
 from kernelagent.runtime import inductor as engine
 from kernelagent.runtime.trials import calibrate_timing
+
+
+class PlanningTests(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        source = patch("kernelagent.agent.model_api.ChatBackend.source", "scripted")
+        source.start()
+        self.addCleanup(source.stop)
+        self.settings = model_settings("planner", planner_model="offline", base_url="http://localhost")
+        self.plan = dict(run_id="test", agent=dict(model="offline"), compiler=dict(expected_calls=10))
+        self.plan["input_digests"] = {"selection": "private1", "final": "private2"}
+        op = dict(id="visible/op-1", line=2, operator="aten.sin", cuda_us=8)
+        self.options = [dict(id="a", strategy="reuse", top_hotspots=[op])]
+        self.profile = dict(repeats=1, rows=[dict(kernel_count=2)])
+        self.answer = dict(action="stop", fact_ids=[op["id"]], hypothesis="unlikely_to_amortize", assessment="untested")
+
+    def decide(self, turn=1, history=(), previous=()):
+        payload = hypotheses.request("source", "goal", self.profile, self.options, 12, self.plan, history, previous)
+        self.assertNotIn("private", json.dumps(payload))
+        return hypotheses.decide(self.root, lambda path, key, fn, closed: (fn(), False), False,
+                                 self.plan, self.settings, CallJournal(self.root/"journal", "test"),
+                                 None, payload, turn)
+
+    def test_committed_and_unconfirmed_requests(self):
+        followup = self.answer | dict(assessment="inconclusive", fact_ids=["result"])
+        with patch("kernelagent.agent.decision.bounded_complete", side_effect=[
+                InterruptedError, ModelReply(json.dumps(followup), {"prompt_tokens": 45})]) as api:
+            with self.assertRaises(InterruptedError):
+                self.decide()
+            result = self.decide()
+            self.assertEqual(result["audit"]["reason"], "interrupted_call")
+            self.assertFalse(result["audit"]["returned"])
+            self.assertEqual(api.call_count, 1)
+            fact = dict(candidate_id="a", outcome="within_noise", check=dict(passed=True, detail="private3"),
+                        timing=dict(speedup=1.01, secret="private4"))
+            decision = self.decide(2, [fact], [result])
+            self.assertEqual(decision["selected"], "stop")
+            self.assertNotIn("raw_reply", decision["audit"])
+            self.assertEqual(self.decide(2, [fact], [result]), decision)
+            fact["timing"]["speedup"] = 100
+            with self.assertRaisesRegex(ValueError, "committed facts"):
+                self.decide(2, [fact], [result])
+            self.assertEqual(api.call_count, 2)
+
+    def test_fallback_has_no_authority_to_invent_actions_or_facts(self):
+        root = self.root
+        for change, reason in ((dict(action="unauthorized"), "invalid_output"),
+                               (dict(fact_ids=["selection/op-1"]), "invalid_facts"),
+                               (dict(assessment="supported"), "invalid_facts"),
+                               (dict(hypothesis="bandwidth saturated"), "invalid_output"),
+                               ({}, "timeout")):
+            with self.subTest(change=change), patch("kernelagent.agent.model_api.ChatBackend.complete",
+                    return_value=ModelReply(json.dumps(self.answer | change), {}),
+                    side_effect=None if change else TimeoutError):
+                self.root = root / next(iter(change), "timeout")
+                self.root.mkdir()
+                decision = self.decide()
+                self.assertEqual(decision["selected"], "a")
+                self.assertEqual(decision["audit"]["reason"], reason)
+                self.assertEqual(decision["audit"]["returned"], bool(change))
 
 
 class LoweringTests(unittest.TestCase):
@@ -164,6 +230,23 @@ class LoweringTests(unittest.TestCase):
         resumed = dict(record, elapsed_current_process_ms=1, reused_pairs=1, reused_sha256=fingerprint(["pair"]))
         verify_cost_scope(dict(resumed, process_scope="after_winner"), plan, {})
         verify_cost_scope(dict(resumed, process_scope="resumed", search_wall_ms=None), plan, {})
+        later = dict(resumed, process_scope="resumed", search_wall_ms=None, completed_pairs=2,
+                     attempts=[trial, trial], elapsed_current_process_ms=10.002, final_validation=dict(check={}, elapsed_ms=2))
+        with self.assertRaisesRegex(ValueError, "process time"):
+            verify_cost_scope(later, plan, {})
+        verify_cost_scope(dict(later, elapsed_current_process_ms=12), plan, {})
+        with TemporaryDirectory() as tmp:
+            checks = dict(visible=dict(execution=dict(elapsed_ms=3)))
+            first = dict(trial, folder="trials/01", correctness=checks)
+            second = dict(trial, folder="trials/02", correctness=checks,
+                          measurements=dict(visible=dict(pairs=[dict(pair, evidence="next")])))
+            prior = ["probe.json", "selection.json", "trials/01/check-visible.json"]
+            run = dict(later, attempts=[first, second], selection=dict(analysis_ms=1, compiler=dict(generation_ms=1)),
+                       reused_stages=prior, elapsed_current_process_ms=15)
+            verify_cost_scope(run, dict(plan, contract=14), {}, Path(tmp))
+            for change in (dict(elapsed_current_process_ms=12), dict(reused_stages=prior[1:])):
+                with self.subTest(change=change), self.assertRaises(ValueError):
+                    verify_cost_scope(run | change, dict(plan, contract=14), {}, Path(tmp))
 
     def test_explicit_unavailable_never_runs_another_backend(self):
         config = engine.policy("triton", 1000, 1, version=5)

@@ -5,6 +5,7 @@ import sys
 from contextlib import redirect_stderr, redirect_stdout
 from kernelagent import main
 from pathlib import Path
+from time import sleep
 from unittest.mock import patch
 from kernelagent.runtime import inductor as engine, trials as source_task
 
@@ -39,7 +40,10 @@ class Simulated:
 
 
 def simulated(base, candidate, inputs, settings, identity):
+    # Keep Visible costs fixed across hidden seeds and inside Final's real wall clock.
+    elapsed_ms = 6
+    sleep(elapsed_ms / 1000)
     check = source_task.check_candidate(base, candidate, inputs, settings, first=candidate)
     check["execution"] = dict(identity=identity, graphs=1, calls=engine.validation_calls(check), kernels=1, actual="inductor",
-                              wrapper_ms=1, first_ms=4, elapsed_ms=6, cache_hits=[False])
+                              wrapper_ms=1, first_ms=4, elapsed_ms=elapsed_ms, cache_hits=[False])
     return check, Simulated(candidate)

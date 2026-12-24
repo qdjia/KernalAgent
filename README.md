@@ -235,7 +235,7 @@ uv run --no-sync kernelagent optimize status $id --export "results/$id.zip"
 uv run --no-sync kernelagent optimize verify "results/$id.zip"
 ```
 
-契约 11 使用完整的 Visible Graph V2 和实测 GPU 活动。对单一入口、同形状连续 CUDA FP16/FP32 张量、单一新张量返回值，按依赖顺序生成加减乘除、取负、绝对值、ReLU、sigmoid、SiLU、exp 和显式精度转换的组合。用 FP32 算术，每个半精度节点结果舍入回 FP16，禁止乘加收缩。固定 256 元素一块，尾块掩码，按调用时形状分配输出。动态分支、随机或原地操作、广播、非连续输入、归约和矩阵运算不在生成范围内。自动推断若产生广播输入，可用等形约束或独立三组输入指定实际工作负载。
+融合生成器使用完整的 Visible Graph V2 和实测 GPU 活动。对单一入口、同形状连续 CUDA FP16/FP32 张量、单一新张量返回值，按依赖顺序生成加减乘除、取负、绝对值、ReLU、sigmoid、SiLU、exp 和显式精度转换的组合。用 FP32 算术，每个半精度节点结果舍入回 FP16，禁止乘加收缩。初始每块 256 个元素，尾块掩码，按调用时形状分配输出。动态分支、随机或原地操作、广播、非连续输入、归约和矩阵运算不在生成范围内。自动推断若产生广播输入，可用等形约束或独立三组输入指定实际工作负载。
 
 `auto` 分别记录 Inductor 探测和直接 Triton 可用性。单个实现编译失败时仍可在剩余预算内尝试其他合法方案，测量不稳定则停止。生成器 v2 隔离入口名、参数名与内部名称。恢复与部署按场景核对实际启动的 Triton 二进制摘要。旧归档沿用原生成器与验证范围。
 
@@ -256,7 +256,7 @@ uv run --no-sync python -m benchmarks.evaluate_triton results/triton-audit --aud
 
 ### 按 Visible 证据修订一次 Triton 配置
 
-沿用上面的编译环境和 `boost.py`。普通任务默认本地执行，`--backend triton` 默认只试 BLOCK 256。显式指定 `--kernel-search` 启用契约 13。工作台选择 triton 或 auto 可设置单轮或反馈策略。仅 triton 支持另选计时预校准。
+沿用上面的编译环境和 `boost.py`。普通任务默认本地执行。CLI 与工作台新建的 triton 和 auto 任务统一使用契约 14，省略 `--kernel-search` 等同于 `single`，只试 BLOCK 256。仅 triton 支持另选计时预校准。旧任务按原计划恢复和复算。新任务记录当前进程复用的准备、调用和验证阶段，即使总搜索时间未知，仍核对当前进程新增的串行开销。
 
 ```powershell
 $job = uv run --no-sync kernelagent optimize start "$env:TEMP/boost.py" --backend triton --kernel-search feedback --expected-calls 100000 | ConvertFrom-Json
@@ -274,6 +274,22 @@ uv run --no-sync python -m benchmarks.evaluate_schedule results/schedule --adapt
 - `--adaptive` 按冻结顺序串行轮换 5 个合成负载 × 3 次独立进程 × 单轮、预校准单轮、反馈三组。前两组各限 1 个方案和 18 对正式测量，反馈组限 2 个方案和 45 对。A/A 稳定性取正式首轮 Visible 基线，`stable` 要求候选所有已测场景稳定。未推荐计 1×，推荐取两场景较小配对加速比。省略该选项使用含 fixed 的 33 项消融，`--reference` 可另测 gate 后端对照。
 
 离线核验支持已发布的作品集和正式图契约。早期开发批次 `g2b/base1`、`g2b/suite1` 的热点与机会字段早于正式图格式，不能按正式候选目录重建。保留原始记录，不纳入可复算案例。
+
+### 授权模型选择实验
+
+仅对可发送的源码使用 `--agent`。在已有编译环境中，`planner` 允许一次初始选择，`feedback` 再允许一次基于 Visible 实测的选择。没有合法候选时不请求模型。它与本地 `--kernel-search feedback` 调度相互独立，不同时开启输入辅助、源码提案或其他模型模式。
+
+```powershell
+uv run --no-sync --env-file .env kernelagent optimize start "$env:TEMP/boost.py" --backend auto --agent feedback --expected-calls 100000
+# 新目录先跑一个真实任务。确认结构化响应可用后再继续
+uv run --no-sync --env-file .env python -m benchmarks.evaluate_agent results/agent-study --first
+uv run --no-sync --env-file .env python -m benchmarks.evaluate_agent results/agent-study --live
+uv run --no-sync python -m benchmarks.evaluate_agent results/agent-study --replay
+```
+
+模型只能从程序列出的候选或停止中选择，引用可见热点和上次实验事实。停止只结束探索，已有候选仍须本地筛选、Final 与部署验收。模型请求发生在计时区间外，耗时计入搜索。归档中的 `summary.json` 记录 `agent_decisions`、默认动作、采用的动作及回退原因。中断未确认的调用不自动重发。离线验证重建请求摘要与行动约束，无法认证远端服务身份。
+
+固定 8 个负载，chain 和 reuse 各重复一次，三组共 30 次串行任务。每次最多 2 个候选、2 个编译方案和 36 对正式测量。预检失败时可再次使用 `--first` 执行下一项未运行的模型任务，或用 `--local` 补齐本地组。保留回退任务，按组报告请求、返回、采用、改变默认行动、未知用量及测量质量。几何平均以未推荐为 1×，推荐取两场景较小的配对加速比。仅比较 `same_space` 成立的对应任务。离线回放不调用模型，不运行候选。
 
 ### 手写 Triton 可行性对照
 

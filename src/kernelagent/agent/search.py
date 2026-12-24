@@ -1,5 +1,6 @@
 from statistics import median
 from time import perf_counter
+from kernelagent.agent import hypotheses
 from kernelagent.agent.decision import audit_call, call_metrics, public_audit
 from kernelagent.agent.feedback import MEASURED_OUTCOMES, adapt, observation, public_history, revision_pairs, schedule_revision
 from kernelagent.analysis.execution import validate_execution
@@ -68,9 +69,10 @@ def visible_score(trial, hidden):
     return dict(trial, correctness=checks, measurements=results, score=value, outcome=outcome)
 
 
-def search_costs(attempts, choices, review, intake=None):
+def search_costs(attempts, choices, review, intake=None, decisions=()):
     pairs = [pair for trial in attempts for pair in trial_pairs(trial)]
     planner = [{**item["audit"], "action_changed": item["changed_order"]} for item in choices if item["audit"]]
+    planner.extend(dict(d["audit"], action_changed=d["selected"] != d["default"]) for d in decisions)
     reviewer = [{**review["audit"], "conclusion_changed": bool(review["withheld"])}] if review["audit"] else []
     assistance = [intake["audit"]] if intake and intake["request"]["version"] >= 2 and intake["audit"] else []
     return {"candidate_attempts": len(attempts), "gpu_pairs": len(pairs), "gpu_wall_ms": sum(pair["gpu_wall_ms"] for pair in pairs),
@@ -289,7 +291,7 @@ def review_podium(ranked, goal, mode, settings, journal, backend):
 def search(directory, catalog, limits, settings, goal, context, journal, attempt, progress, *,
            backend=None, propose_candidate=None, proposal_plan=None, verify_restored=None,
            plan=None, source=None, trace=None, replay=False, model_evidence=None,
-           settings_for_pairs=None, comparison_inputs=None, restarts=None, started_at=None):
+           settings_for_pairs=None, comparison_inputs=None, restarts=None, started_at=None, visible=None):
     """Run and replay the same schedule. Once frozen, only local screening can advance."""
     attempts, choices, history, items = [], [], [], []
     policy = (plan or {}).get("search")
@@ -319,6 +321,8 @@ def search(directory, catalog, limits, settings, goal, context, journal, attempt
     traced = False
     reserved = 0
     tuning = (plan or {}).get("compiler", {}).get("kernel_search")
+    agent = (plan or {}).get("agent")
+    decisions = []
     revision = direct = None
     while True:
         options, model_turn, budget, stop = next_turn(catalog, attempts, limits, proposals, reserved)
@@ -363,6 +367,16 @@ def search(directory, catalog, limits, settings, goal, context, journal, attempt
                 reason = "fuse_visible_chain"
             elif adaptive and history:
                 options, reason = adapt(source, catalog, options, history, model_turn, legacy=plan["contract"] == 4)
+            if agent and (number == 1 or number == 2 and agent["strategy"] == "feedback"):
+                payload = hypotheses.request(source, goal, visible, options, budget, plan, history, decisions)
+                step = hypotheses.decide(directory, stage, closed or folder.exists(), plan, settings, journal,
+                                         backend, payload, number)
+                decisions.append(step)
+                if step["selected"] == "stop":
+                    stop = "agent_stop"
+                    break
+                options = sorted(options, key=lambda item: item["id"] != step["selected"])
+                reason = "agent_choice" if step["audit"]["status"] == "validated" else "agent_fallback"
             leaders = podium(attempts)
             decision = dict(action=reason, static_first=first, available=budget, reserved=reserved,
                             best=leaders[0]["candidate_id"] if leaders else None,
@@ -474,6 +488,9 @@ def search(directory, catalog, limits, settings, goal, context, journal, attempt
                       decisions=fingerprint(choices), review=fingerprint(review))
         if tuning:
             freeze.update(revision=revision, comparison=fingerprint(direct))
+            if agent:
+                freeze["agent_sha256"] = fingerprint(decisions)
+                extra["agent_decisions"] = decisions
             if (directory / "check-direct.json").exists() != bool(direct and "failure" not in direct):
                 raise ValueError("unexpected direct comparison evidence")
         seal = fingerprint([context, freeze])

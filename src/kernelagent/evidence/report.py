@@ -66,6 +66,13 @@ def decision_reason(summary):
 
 
 def cost_notes(summary):
+    for step in summary.get("agent_decisions", []):
+        call = step["audit"]
+        output = call.get("output")
+        detail = (f"假设 {output['hypothesis']} · 引用 {', '.join(output['fact_ids'])} · 前次 {output['assessment']}"
+                  if output else f"规则回退 {call['reason']}")
+        yield (f"Planner {call['turn']} · {call['source']} · {call['model']} · {detail} · "
+               f"默认 {step['default']} → 执行 {step['selected']} · tokens {call['usage'].get('total_tokens', '未知')}")
     if pilot := summary.get("pilot"):
         yield (f"Visible Eager 预校准 · {pilot['pairs']} 对 A/A · {pilot['wall_ms']:.2f} ms（计入搜索）"
                f" · 每样本调用次数 {pilot['selected'] or '无可信配置，停止'}")

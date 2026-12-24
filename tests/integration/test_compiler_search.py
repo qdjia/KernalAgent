@@ -3,6 +3,7 @@ import tempfile
 import torch
 import unittest
 from kernelagent.agent import runner
+from kernelagent.agent.model_api import ModelReply
 from kernelagent.benchmarking.costs import CACHES
 from benchmarks.evaluate_feedback import workload
 from copy import deepcopy
@@ -398,9 +399,30 @@ class CompilerSearchTests(unittest.TestCase):
         self.assertNotIn("deployment", summary)
         export_source_zip(args[0])
 
-    def test_hidden_scope_and_model_reservation(self):
-        from kernelagent.agent.model_api import ModelReply
+    @patch.dict("os.environ", KERNELAGENT_PLANNER_MODEL="scripted")
+    def test_visible_stop_seals_before_screening(self):
+        def stop(role, settings, prompt, payload):
+            return ModelReply(json.dumps(dict(action="stop", hypothesis="insufficient_evidence",
+                                              fact_ids=[next(iter(payload["facts"]))], assessment="untested")), {})
 
+        requests = []
+        for seed, schedule in ((72, None), (457, "single")):
+            args = self.job(seed, agent="feedback", kernel_search=schedule)
+            backend = Mock(source="scripted")
+            backend.complete.side_effect = stop
+            with patch("kernelagent.agent.decision.ChatBackend", return_value=backend):
+                for _ in range(2):
+                    runner.run_source(*args, measure=Mock(side_effect=AssertionError))
+            backend.complete.assert_called_once()
+            summary = load_object(args[0] / "summary.json")
+            self.assertEqual((summary["stop"], summary["completed_pairs"]), ("agent_stop", 0))
+            self.assertEqual(summary["final_validation"]["status"], "skipped_no_winner")
+            self.assertEqual(summary["costs"]["models"]["action_changes"], 1)
+            export_source_zip(args[0])
+            requests.append((args[1]["compiler"], args[1]["budget"], backend.complete.call_args.args[-1]))
+        self.assertEqual(*requests)
+
+    def test_hidden_scope_and_model_reservation(self):
         snapshots = []
         for seed in [72, 457]:
             args = self.job(seed, model_proposal=True)

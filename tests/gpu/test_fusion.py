@@ -14,6 +14,7 @@ import torch
 
 from benchmarks.evaluate_schedule import summarize
 from kernelagent.agent.runner import run_source
+from kernelagent.agent.model_api import ChatBackend, ModelReply
 from kernelagent.benchmarking.experiment import load_object, save_result
 from kernelagent.benchmarking.pair import fingerprint
 from kernelagent.evidence.archive import export_source_zip
@@ -49,7 +50,15 @@ def worker(root, uid, stage):
             if path.relative_to(args[0]).as_posix() == boundary:
                 raise InterruptedError
 
-        with patch.object(trials, "save_result", crash), patch.object(
+        def complete(self, role, settings, prompt, payload):
+            key = next(iter(payload["actions"]))
+            row = payload["actions"][key]
+            second = "result" in payload["facts"]
+            return ModelReply(json.dumps(dict(action=key, hypothesis=row["hypotheses"][0],
+                                              fact_ids=row["ops"][:1] + (["result"] if second else []),
+                                              assessment="supported" if second else "untested")), {})
+
+        with patch.object(ChatBackend, "source", "scripted"), patch.object(ChatBackend, "complete", complete), patch.object(trials, "save_result", crash), patch.object(
                 deployment, "launch", return_value=dict(failure="unavailable", kind="no_cuda", stage="setup")):
             try:
                 run_source(*args, measure=timed)
@@ -92,14 +101,14 @@ class FusionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             service = Workbench(tmp)
             uid = uuid4().hex
-            with patch("kernelagent.workbench.service.subprocess.Popen"):
+            with patch("kernelagent.workbench.service.subprocess.Popen"), patch.dict("os.environ", KERNELAGENT_PLANNER_MODEL="scripted"):
                 service.submit_source(uid, "op.py", source, json.dumps(settings), "op", "test", backend="triton",
-                                      kernel_search="feedback", expected_calls=1000000, calibrate=True)
+                                      kernel_search="feedback", expected_calls=1000000, calibrate=True, agent="feedback")
             root = service.run_dir(uid)
             saved = {}
-            for phase in ("pairs/pilot-2-aa-baseline-1.json", "trials/01/choice.json", "trials/01/check-visible.json",
+            for phase in ("pairs/pilot-2-aa-baseline-1.json", "check-agent-1.json", "trials/01/choice.json", "trials/01/check-visible.json",
                           "trials/01/pairs/visible-ab-compare-1.json", "trials/01/feedback.json",
-                          "trials/02/choice.json", "trials/02/check-visible.json",
+                          "check-agent-2.json", "trials/02/choice.json", "trials/02/check-visible.json",
                           "trials/02/pairs/visible-aa-candidate-1.json", "pairs/direct-ab-compare-1.json",
                           "freeze.json", "check-winner.json", "check-final.json", "finish"):
                 subprocess.run([sys.executable, "-m", "tests.gpu.test_fusion", tmp, uid, "schedule/"+phase], check=True)
@@ -126,6 +135,9 @@ class FusionTests(unittest.TestCase):
             self.assertEqual(summary["completed_pairs"], 30)
             self.assertEqual(summary["remaining_budget"], 0)
             self.assertEqual(summary["compiler"]["plans"], 2)
+            self.assertEqual(summary["reused_turns"], [1, 2])
+            self.assertEqual([d["audit"]["status"] for d in summary["agent_decisions"]], ["validated"] * 2)
+            self.assertEqual(summary["costs"]["planner"]["model_calls"], 2)
             self.assertEqual(summary["compiler"]["direct_pairs"], 6)
             self.assertEqual(summary["deployment"]["config"]["block"], 128)
             self.assertEqual(summary["selected"], summary["frozen_winner"])
@@ -146,7 +158,8 @@ class FusionTests(unittest.TestCase):
                     export_source_zip(root)
             save_result(root / "summary.json", summary)
             for name, key in (("trials/02/choice.json", "decision"), ("trials/02/check-visible.json", "execution"),
-                              ("check-direct.json", "pairs"), ("check-winner.json", "selected")):
+                              ("check-agent-2.json", "audit"), ("check-direct.json", "pairs"),
+                              ("check-winner.json", "selected")):
                 path = root/name
                 original = path.read_bytes()
                 data = load_object(path)
@@ -157,6 +170,8 @@ class FusionTests(unittest.TestCase):
                     value["parent"] = "other"
                 elif key == "pairs":
                     value[-1]["arms"][0]["artifact"] = "00"*32
+                elif key == "audit":
+                    value["output"]["fact_ids"] = ["selection/op-1"]
                 else:
                     data["result"][key] = summary["attempts"][0]["candidate_id"]
                 data["sha256"] = fingerprint(data["result"])

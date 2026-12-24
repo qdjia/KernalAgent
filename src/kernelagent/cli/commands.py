@@ -226,7 +226,7 @@ def main() -> int:
                                               args.inputs.read_bytes().decode("utf-8-sig") if args.inputs else None, args.entry, args.goal, args.mode,
                                               constraints=args.constraints, probes=args.probes, assist=args.assist_inputs, seed=args.seed,
                                               backend=args.backend, expected_calls=args.expected_calls, compile_budget=args.compile_budget,
-                                              kernel_search=args.kernel_search, calibrate=args.calibrate,
+                                              kernel_search=args.kernel_search, calibrate=args.calibrate, agent=args.agent,
                                               generation=args.generation, search=args.search, max_candidates=args.max_candidates, pair_budget=args.pair_budget, model_proposal=args.model_proposal,
                                               holdouts=args.holdout, proposal_from=args.proposal_from, proposal_strategy=args.proposal_strategy,
                                               execution_feedback=args.execution_feedback)

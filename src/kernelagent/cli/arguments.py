@@ -137,6 +137,8 @@ def parser():
     rebuild = source_commands.add_parser("rebuild", help="execute and check a TRUSTED compiled recommendation")
     rebuild.add_argument("archive", type=Path)
     source_start.add_argument("--backend", choices=("eager", "auto", "inductor", "triton"), default="eager")
+    source_start.add_argument("--agent", choices=("planner", "feedback"),
+                              help="Authorize a model decision on Visible GPU facts, optionally one follow-up (auto/triton)")
     source_start.add_argument("--expected-calls", type=int, help="invocations per input specialization")
     source_start.add_argument("--compile-budget", type=int, help="default 1 plan, 2 for fixed or feedback revision")
     source_start.add_argument("--calibrate", action="store_true",

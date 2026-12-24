@@ -86,6 +86,10 @@ class WorkbenchAppTests(unittest.TestCase):
         self.assertFalse(app.exception)
         self.assertIn("z",app.dataframe[0].value["参数"].values)
         next(r for r in app.radio if r.label == "候选执行后端").set_value("triton").run()
+        agent = next(b for b in app.selectbox if b.label == "授权发送源码和可见 GPU 事实")
+        self.assertIsNone(agent.value)
+        agent.set_value("feedback").run()
+        self.assertFalse(any(b.label.endswith("生成补丁") for b in app.checkbox))
         next(r for r in app.radio if r.label == "Triton 调度").set_value("feedback").run()
         self.assertTrue(any("总预算 45 对" in item.value for item in app.caption))
         next(n for n in app.number_input if n.label == "最多编译方案").set_value(1).run()
@@ -110,6 +114,7 @@ class WorkbenchAppTests(unittest.TestCase):
                 app.radio[0].set_value(label).run()
                 app.button(key="source_archive").click().run()
                 self.assertFalse(app.exception)
+                self.assertFalse(app.error)
                 self.assertIn(conclusion, [item.value for item in getattr(app, widget)])
                 self.assertTrue(any("归档核验通过" in item.value for item in app.success))
                 if entry in SOURCE_CALIBRATIONS:

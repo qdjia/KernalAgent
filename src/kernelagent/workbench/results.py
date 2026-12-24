@@ -374,12 +374,15 @@ def show_candidate_comparison(source, summary):
                 "keep_original": "建议保留原实现"}
     stops = {"measurement_unstable": "运行状态漂移，停止测量", "measurement_insufficient_data": "测量样本不足", "candidate_limit": "达到候选上限", "pair_budget": "剩余预算不足以完成另一候选", "all_candidates_attempted": "候选已全部尝试",
              "keep_original": "模型建议保留原实现", "all_proposals_rejected": "提案预算已用完，未通过静态检查",
-             "no_eligible_candidate": "没有合法候选"}
+             "no_eligible_candidate": "没有合法候选", "agent_stop": "模型停止探索，保留已完成的实验",
+             "single_shot": "单轮调度完成", "revision_complete": "已完成配置直接对照",
+             "direct_restart_failed": "直接对照重建失败", "calibration_failed": "预校准未通过"}
     outcomes.update(not_amortized="调用次数不足以摊销准备成本", measurement_path_changed="执行路径发生变化",
-                    insufficient="验证或成本证据不足")
+                    insufficient="验证或成本证据不足", restart_failed="恢复后执行验证失败")
     stops["measurement_path_changed"] = "稳态期间发生重编译或分派变化"
     st.subheader("候选对照")
-    stop = stops[summary["stop"]]
+    reason = summary["stop"]
+    stop = stops.get(reason, outcomes.get(reason, reason))
     st.caption(f"{stop} · 剩余 {summary['remaining_budget']} 对 · 取最差场景排名，指定调用次数时计入编译准备")
     attempts = {row["candidate_id"]: row for row in summary["attempts"]}
     cases = {case["name"]: ", ".join(f"标量 {arg['scalar']}" if "scalar" in arg else f"{arg['shape']} {arg['dtype']}"

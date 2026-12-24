@@ -73,10 +73,13 @@ class CallJournal:
 
     def call(self, turn, role, settings, backend, prompt, payload, validate):
         key = (self.run_id, turn, role)
+        request = settings.get("request_sha256")
         with closing(self.connect()) as connection:
             row = connection.execute("SELECT record FROM model_calls WHERE run_id=? AND turn=? AND role=?", key).fetchone()
             if row:
                 record = json.loads(row[0])
+                if record.get("request_sha256") != request:
+                    raise ValueError("model request differs from committed facts")
                 if record["status"] == "started":
                     record.update(status="fallback", reason="interrupted_call")
                     self.update(connection, key, record)
@@ -84,6 +87,8 @@ class CallJournal:
             attempted = sum(record["attempted"] for record in self.records() if record["role"] == role)
             record = {"turn": turn, "role": role, "model": settings[f"{role}_model"], "source": backend.source,
                       "status": "started", "attempted": True, "elapsed_ms": None, "usage": {}}
+            if request:
+                record.update(request_sha256=request, returned=False)
             if attempted >= settings[f"{role}_calls"]:
                 record.update(status="fallback", reason="call_limit", attempted=False)
             with connection:
@@ -94,7 +99,10 @@ class CallJournal:
             try:
                 reply = bounded_complete(backend, role, settings, prompt, payload)
                 record["usage"] = reply.usage
-                record["raw_reply"] = reply.content[:12000]
+                if request:
+                    record["returned"] = True
+                else:
+                    record["raw_reply"] = reply.content[:12000]
                 record.update(status="validated", output=validate(json.loads(reply.content)))
             except ModelFailure as error:
                 record.update(status="fallback", reason=error.reason, attempted=error.attempted)

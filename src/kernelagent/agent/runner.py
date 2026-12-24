@@ -63,6 +63,9 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
             conditions["quality_version"] = job["quality_version"]
         if proposal_plan:
             conditions["proposal"] = proposal_plan
+        agent = job.get("agent")
+        if agent:
+            conditions["agent"] = agent
         independent = "final" in inputs_settings
         if independent:
             from kernelagent.runtime.intake import commitments, final_validation, verified_final
@@ -76,7 +79,7 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
         if "compiler" in job:
             if not (staged and independent):
                 raise ValueError("compiled search requires independent staged inputs")
-            if job["compiler"]["version"] not in range(3, 9):
+            if job["compiler"]["version"] not in range(3, 10):
                 raise ValueError("legacy compile checks are replay-only; submit a new run")
             if job["compiler"]["version"] >= 8:
                 conditions["sm_count"] = torch.cuda.get_device_properties(torch.cuda.current_device()).multi_processor_count
@@ -93,6 +96,10 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
             cached(plan_path, context, lambda: conditions)
         resumed = (directory / "profile.json").exists()
         winner_committed = (directory / "check-winner.json").exists()
+        if conditions["contract"] >= 14:
+            prior = sorted(p.relative_to(directory).as_posix() for pattern in (
+                "probe.json", "selection.json", "trials/*/check-*.json", "trials/*/restart-*.json",
+                "pairs/pilot-*.json", "check-final.json", "process.json") for p in directory.glob(pattern))
         if not path.exists() and (directory / "trials").exists():
             raise ValueError("missing candidate catalog for stored trials")
         if not resumed and (path.exists() or stored_plan and "compiler" in conditions):
@@ -118,13 +125,18 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
             model_mode = "rules"
         if proposal_plan and proposal_plan["frozen"]:
             model_mode = "rules"
-        elif proposal_plan and model_mode == "rules":
-            # Load endpoint settings for authorized generation only; ranking keeps its own mode.
+        elif agent or proposal_plan and model_mode == "rules":
+            # Load the endpoint without granting authorization to the separate ranker.
             model_mode = "planner"
-        model = model_settings(model_mode, timeout=75, max_tokens=1200 if proposal_plan else 512,
-                               planner_calls=limits["max_candidates"] if model_mode != "rules" else 0,
+        calls = limits["max_candidates"] if model_mode != "rules" else 0
+        if agent:
+            prior_turns = [r["turn"] for r in journal.records() if r["role"] == "planner"]
+            calls = 2 if agent["strategy"] == "feedback" else 1
+        model = model_settings(model_mode, timeout=75, planner_calls=calls,
+                               planner_model=agent["model"] if agent else None,
+                               max_tokens=1024 if agent else 1200 if proposal_plan else 512,
                                reviewer_calls=int(model_mode in ("adaptive", "planner+reviewer")))
-        if proposal_plan and not proposal_plan["frozen"]:
+        if agent or proposal_plan and not proposal_plan["frozen"]:
             model["mode"] = job["mode"]
         if independent:
             model["visible_only"] = True
@@ -341,7 +353,7 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
 
         result = search(directory, catalog, limits, model, job["goal"], context, journal, attempt, progress,
                         backend=backend, propose_candidate=propose_candidate, proposal_plan=proposal_plan,
-                        verify_restored=verify_restored, plan=conditions, source=source,
+                        verify_restored=verify_restored, plan=conditions, source=source, visible=profiles[0],
                         settings_for_pairs=inputs_settings, comparison_inputs=comparison_inputs,
                         started_at=None if resumed else started,
                         model_evidence=(facts, layouts) if proposal_plan else None,
@@ -387,9 +399,14 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
                    "measurements": winner["measurements"] if winner else {}, "recommended": winner is not None,
                    "completed_pairs": len(pairs), "reused_pairs": len(present),
                    "elapsed_current_process_ms": (perf_counter() - started) * 1000,
-                   "costs": search_costs(attempts, result["choices"], result["review"], result.get("intake"))}
+                   "costs": search_costs(attempts, result["choices"], result["review"], result.get("intake"),
+                                         result.get("agent_decisions", []))}
+        if agent:
+            summary["reused_turns"] = prior_turns
         if proposal_plan:
             summary["proposal"] = proposal_plan
+        if conditions["contract"] >= 14:
+            summary["reused_stages"] = prior
         if conditions["contract"] >= 13:
             summary.update(process_scope="after_winner" if winner_committed else "resumed" if resumed else "continuous",
                            reused_sha256=fingerprint(sorted(present)))

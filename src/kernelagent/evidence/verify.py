@@ -151,7 +151,7 @@ def verify_trial(bundle, trial, item, syntax, code, filename, plan, context, inp
         raise ValueError(f"source trial verdict differs: {folder}")
 
 
-def verify_cost_scope(summary, plan, restarts):
+def verify_cost_scope(summary, plan, restarts, bundle=None):
     """Compare only serial, non-overlapping intervals. Final runs after the winner lock."""
     wall, elapsed = summary["search_wall_ms"], summary["elapsed_current_process_ms"]
     reused, count = summary["reused_pairs"], summary["completed_pairs"]
@@ -164,8 +164,8 @@ def verify_cost_scope(summary, plan, restarts):
     pairs.sort(key=lambda p: p["binding"]["scenario"] == "selection")
     if plan["contract"] >= 13:
         scope = summary["process_scope"]
-        prefix = sorted(p["evidence"] for p in pairs[:reused])
-        if (summary["reused_sha256"] != fingerprint(prefix)
+        prefix = {p["evidence"] for p in pairs[:reused]}
+        if (summary["reused_sha256"] != fingerprint(sorted(prefix))
                 or scope not in ("continuous", "resumed", "after_winner")
                 or scope == "continuous" and (reused or wall is None)
                 or scope == "resumed" and wall is not None
@@ -180,29 +180,75 @@ def verify_cost_scope(summary, plan, restarts):
     final_ms = final["elapsed_ms"] if "check" in final else 0
     if not valid_time(final_ms) or final_ms + tol < final.get("check", {}).get("execution", {}).get("elapsed_ms", 0):
         raise ValueError("final validation time below its preparation cost")
-    if elapsed + tol < sum(p["gpu_wall_ms"] for p in pairs[reused:]):
-        raise ValueError("process time below newly measured pair cost")
-    if wall is None:
-        return
-    if restarts or reused not in (0, count):
-        raise ValueError("continuous search conflicts with a restart")
-    checks = [c for t in trials for c in t["correctness"].values() if "execution" in c]
-    probe = plan["probe"]
-    probe_ms = probe.get("inductor", probe).get("execution", {}).get("elapsed_ms", 0)
-    serial = (summary["costs"]["gpu_wall_ms"] + plan.get("pilot", {}).get("wall_ms", 0)
-              + sum(c["execution"]["elapsed_ms"] for c in checks)
-              + probe_ms + summary["selection"]["analysis_ms"] + summary["compiler"]["generation_ms"])
-    if wall + tol < serial:
-        raise ValueError("search wall time below serial preparation and measurement costs")
-    if scope == "continuous":
-        # Child first/remaining calls precede its separate continuous validation.
-        fresh = summary.get("deployment", {}).get("fresh_process")
-        deployment_ms = 0
-        if fresh and "estimate" in fresh:
-            deployment_ms = fresh["eager_ms"] + fresh["compiled_ms"] + sum(
-                row["validation"]["elapsed_ms"] for row in fresh["observed"]["rows"].values())
-        if elapsed + tol < wall + final_ms + deployment_ms:
-            raise ValueError("process time below search, final validation and deployment")
+    # The child measures first/remaining calls before the separate validation loop.
+    fresh = summary.get("deployment", {}).get("fresh_process")
+    deployment_ms = 0
+    if fresh and "estimate" in fresh:
+        deployment_ms = fresh["eager_ms"] + fresh["compiled_ms"] + sum(
+            row["validation"]["elapsed_ms"] for row in fresh["observed"]["rows"].values())
+    minimum = sum(p["gpu_wall_ms"] for p in pairs[reused:])
+    calls = [d["audit"] for d in summary.get("agent_decisions", [])]
+    turns = summary.get("reused_turns", [])
+    if (("agent" in plan) != ("reused_turns" in summary) or any(type(t) is not int for t in turns)
+            or turns != [c["turn"] for c in calls[:len(turns)]]
+            or scope == "continuous" and turns or scope == "after_winner" and len(turns) != len(calls)):
+        raise ValueError("invalid model call reuse")
+    model_ms = [c["elapsed_ms"] for c in calls]
+    minimum += sum(ms for ms in model_ms[len(turns):] if ms is not None)
+    if wall is not None:
+        if restarts or reused not in (0, count):
+            raise ValueError("continuous search conflicts with a restart")
+        checks = [c for t in trials for c in t["correctness"].values() if "execution" in c]
+        probe = plan["probe"]
+        probe_ms = probe.get("inductor", probe).get("execution", {}).get("elapsed_ms", 0)
+        serial = (summary["costs"]["gpu_wall_ms"] + plan.get("pilot", {}).get("wall_ms", 0)
+                  + sum(c["execution"]["elapsed_ms"] for c in checks)
+                  + probe_ms + sum(ms for ms in model_ms if ms is not None)
+                  + summary["selection"]["analysis_ms"] + summary["compiler"]["generation_ms"])
+        if wall + tol < serial:
+            raise ValueError("search wall time below serial preparation and measurement costs")
+        if scope == "continuous":
+            minimum = wall
+    # Before the winner checkpoint neither Final nor deployment can have run.
+    if scope in ("continuous", "resumed"):
+        minimum += final_ms + deployment_ms
+    if plan["contract"] >= 14:
+        prior = set(summary["reused_stages"])
+        stages = {"probe.json": plan["probe"].get("inductor", {}).get("execution", {}).get("elapsed_ms", 0),
+                  "selection.json": summary["selection"]["analysis_ms"] + summary["selection"]["compiler"]["generation_ms"]}
+        # Reused decisions, checks and pairs must form one prefix, not arbitrary discounts.
+        committed = [key in prior for key in stages]
+        for scene in ("visible", "selection"):
+            for index, trial in enumerate(trials, 1):
+                if scene == "visible" and index <= len(calls):
+                    committed.append(index in turns)
+                if scene in trial["correctness"]:
+                    path = f"{trial['folder']}/check-{scene}.json"
+                    stages[path] = trial["correctness"][scene].get("execution", {}).get("elapsed_ms", 0)
+                    committed.append(path in prior)
+                committed.extend(p["evidence"] in prefix for p in trial_pairs(trial)
+                                 if (p["binding"]["scenario"] == "selection") == (scene == "selection"))
+            if scene == "visible" and len(calls) > len(trials):  # Stop instead of starting another trial.
+                committed.append(len(calls) in turns)
+        stages.update({path.relative_to(bundle).as_posix(): c["execution"]["elapsed_ms"] for path, c in restarts.items()})
+        for path in (bundle / "pairs").glob("pilot-*.json"):
+            stages["pairs/" + path.name] = load_object(path)["result"]["gpu_wall_ms"]
+        if scope == "after_winner":
+            if not stages.keys() <= prior:
+                raise ValueError("missing reused search stages after winner")
+            if "check" in final:
+                stages["check-final.json"] = final_ms
+            if fresh or summary.get("deployment_failure"):
+                stages["process.json"] = deployment_ms
+        if (sorted(prior) != summary["reused_stages"] or not prior <= stages.keys()
+                or scope == "continuous" and prior
+                or "process.json" in prior and "check-final.json" not in prior
+                or committed != sorted(committed, reverse=True)):
+            raise ValueError("reused stages differ from process scope")
+        if scope != "continuous":
+            minimum += sum(ms for name, ms in stages.items() if name not in prior)
+    if elapsed + tol < minimum:
+        raise ValueError("process time below new search, final validation and deployment costs")
 
 
 def verify_search(bundle, summary, names, *, publishing=False):
@@ -213,7 +259,7 @@ def verify_search(bundle, summary, names, *, publishing=False):
     context = fingerprint(plan)
     if "run_id" in plan and plan["run_id"] != summary["run_id"]:
         raise ValueError("run_id differs from sealed plan")
-    if type(plan["contract"]) is not int or plan["contract"] not in range(2, 14) or plan["contract"] != summary.get("contract", 2):
+    if type(plan["contract"]) is not int or plan["contract"] not in range(2, 15) or plan["contract"] != summary.get("contract", 2):
         raise ValueError("search correctness contract differs")
     if any(plan[key] != summary[key] for key in ("source_sha256", "inputs_sha256", "entry", "runtime", "limits")):
         raise ValueError("source search plan differs from summary")
@@ -342,10 +388,19 @@ def verify_search(bundle, summary, names, *, publishing=False):
         scope = {"selection": plan["input_digests"]["selection"]} if screen else cases
         verify_trial(bundle, trial, item, syntax, code, filename, plan, context, inputs, scope, pair_names, restarts)
 
+    agent = plan.get("agent")
+    if "agent" in plan and (plan["contract"] != 14 or agent["strategy"] not in ("planner", "feedback")
+                            or not agent["model"] or plan["mode"] != "rules" or proposal_plan
+                            or summary.get("intake", {}).get("request", {}).get("assist")):
+        raise ValueError("invalid model authorization")
     replayed = search(bundle, catalog, limits, {"mode": plan["mode"]}, plan["goal"], context, None,
                       None, lambda *_: None, proposal_plan=proposal_plan, verify_restored=verify_saved,
                       settings_for_pairs=inputs, restarts=restarts,
-                      plan=plan, source=syntax, replay=True, model_evidence=(facts, layouts) if proposal_plan else None)
+                      plan=plan, source=syntax, visible=profiles[0], replay=True, model_evidence=(facts, layouts) if proposal_plan else None)
+    decisions = replayed.get("agent_decisions", [])
+    if (bool(agent) != ("agent_decisions" in summary) or
+            {n for n in names if n.startswith("check-agent-")} != {f"check-agent-{d['audit']['turn']}.json" for d in decisions}):
+        raise ValueError("unexpected agent evidence")
     if any(fingerprint(summary.get(key)) != fingerprint(value) for key, value in replayed.items() if key != "selected"):
         raise ValueError("search summary differs from replayed decisions, feedback or costs")
     if staged:
@@ -372,7 +427,7 @@ def verify_search(bundle, summary, names, *, publishing=False):
     descriptor = decision.get("deployment")
     if (summary["recommended"] != bool(winner) or summary["selected"] != (winner["candidate_id"] if winner else None) or
             summary["completed_pairs"] != len(pair_names) or pair_names | pilot_files != {name for name in names if "/pairs/" in name or name.startswith("pairs/")} or
-            summary["costs"] != search_costs(attempts, summary["choices"], review, summary.get("intake"))):
+            summary["costs"] != search_costs(attempts, summary["choices"], review, summary.get("intake"), decisions)):
         raise ValueError("final source search decision or cost differs")
     if set(restarts) != set(bundle.glob("trials/*/restart-*.json")):
         raise ValueError("unexpected runtime rebuild")
@@ -383,7 +438,7 @@ def verify_search(bundle, summary, names, *, publishing=False):
         elif summary.get("compiler") != costs:
             raise ValueError("compiler costs differ from trial records")
         if plan["contract"] >= 12:
-            verify_cost_scope(summary, plan, restarts)
+            verify_cost_scope(summary, plan, restarts, bundle)
     elif "compiler" in summary:
         raise ValueError("summary differs from compiler plan")
     if (summary.get("deployment") != descriptor or not publishing and (

@@ -99,6 +99,10 @@ def show_source_form(workbench):
         kernel_search = st.radio("Triton 调度", ["single", "feedback"], horizontal=True,
                                  help="默认只测 256。可选反馈仅在可见证据支持时修订一次。")
     calibrate = backend == "triton" and st.checkbox("预校准计时批量（仅 Visible Eager，额外最多 4 对 A/A）")
+    agent = None
+    if backend in ("auto", "triton") and mode == "rules" and not assist:
+        agent = st.selectbox("授权发送源码和可见 GPU 事实", [None, "planner", "feedback"],
+                             format_func={None: "仅本地", "planner": "一次模型规划", "feedback": "规划加一次可选反馈"}.get)
     if backend != "eager":
         left, right = st.columns(2)
         compile_budget = left.number_input("最多编译方案", 0, 16, value=None, placeholder="单轮 1，反馈 2")
@@ -106,7 +110,7 @@ def show_source_form(workbench):
     search = st.radio("搜索协议", ["static", "staged", "feedback"] if backend == "eager" else ["feedback", "staged"], horizontal=True,
                       format_func={"static":"原协议", "staged":"先封存再筛选", "feedback":"可见反馈迭代"}.get)
     trace = search == "feedback" and st.checkbox("收益不明确且可继续搜索时，额外追踪一次可见执行")
-    model_proposal = st.checkbox("授权模型根据可见图证据生成补丁", help="向配置的模型发送源码和可见场景的布局及热点")
+    model_proposal = not agent and st.checkbox("授权模型根据可见图证据生成补丁", help="向配置的模型发送源码和可见场景的布局及热点")
     holdouts = st.text_input("隐藏验证场景", placeholder="例如 held_out，多个名称用逗号分隔") if inputs_text else ""
     trusted = st.checkbox("我信任并允许运行这份源码")
     ready = False
@@ -141,7 +145,7 @@ def show_source_form(workbench):
         try:
             job = workbench.submit_source(st.query_params["draft"], filename, syntax, inputs_text, entry, goal, mode,
                                           backend=backend, compile_budget=compile_budget, expected_calls=calls,
-                                          kernel_search=kernel_search, calibrate=calibrate,
+                                          kernel_search=kernel_search, calibrate=calibrate, agent=agent,
                                           max_candidates=attempts, pair_budget=limits["pair_budget"], model_proposal=model_proposal,
                                           constraints=constraints, assist=assist, generation=generation, search=search, execution_feedback=trace,
                                           holdouts=[item.strip() for item in holdouts.split(",") if item.strip()])

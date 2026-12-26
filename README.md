@@ -239,11 +239,13 @@ uv run --no-sync kernelagent optimize verify "results/$id.zip"
 
 ### 从同一张图生成行归约
 
-契约 16 另支持连续 CUDA FP16/FP32 矩阵上的单个末轴 `sum` 或 `mean`，要求 `keepdim=True`。输入可包含多个 `[B,N]`、行值 `[B,1]`、特征 `[N]` 或 `[1,N]` 和源码中的标量常量。输出为新分配的 `[B,N]` 或 `[B,1]`。根据 ATen 依赖传播广播方向，可组合平方、rsqrt、sqrt、reciprocal 和上述逐元素运算。每行一个 program，固定 4 warps，BLOCK 为覆盖实际列数的最小 2 次幂，宽度 1–4096。归约前重新屏蔽无效列，FP32 累加，mean 除以实际列数。FP16 中间结果逐节点舍入，归约顺序变化仍须通过原数值门槛。
+从契约 16 起支持连续 CUDA FP16/FP32 矩阵上的单个末轴 `sum` 或 `mean`，要求 `keepdim=True`。输入可包含多个 `[B,N]`、行值 `[B,1]`、特征 `[N]` 或 `[1,N]` 和源码中的标量常量。输出为新分配的 `[B,N]` 或 `[B,1]`。根据 ATen 依赖传播广播方向，可组合平方、rsqrt、sqrt、reciprocal 和上述逐元素运算。每行一个 program，固定 4 warps，BLOCK 为覆盖实际列数的最小 2 次幂，宽度 1–4096。归约前重新屏蔽无效列，FP32 累加，mean 除以实际列数。契约 17 的生成器按 `dtype=` 先转换每个有效元素，再以 FP32 累加，按结果类型舍入。逐元素 FP16 节点也分别舍入。归约顺序变化可能在半精度边界放大误差，仍须通过原数值门槛。契约 16 的旧证据按原算法复算，不应据此采用旧版显式半精度归约。
 
-输入角色和 dtype 从 Visible 冻结。运行时按每个场景实际行数与宽度分派并核对二进制。单行或单列造成角色重合时按等形处理，其他场景无法保持该角色就拒绝。暂不支持多次归约、任意轴、未展开的模块依赖或动态标量参数。自动推断不支持的表达式可用 `--inputs` 指定三组场景。
+输入角色和 dtype 从 Visible 冻结。运行时按每个场景实际行数与宽度分派并核对二进制。多个矩阵在 Visible 只有一行或一列时，固定该单例轴，不向其他尺寸推断有歧义的角色。暂不支持多次归约、任意轴、未展开的模块依赖或动态标量参数。自动推断不支持的表达式可用 `--inputs` 指定三组场景。
 
-`--rows` 使用 [Transformers 4.57.6 的 LlamaRMSNorm.forward](https://github.com/huggingface/transformers/blob/v4.57.6/src/transformers/models/llama/modeling_llama.py#L53)（Apache-2.0），将权重提为参数，固定默认 epsilon 为 1e-6。使用合成张量，测量完整算子入口。另有六个不同计算或布局组合和一个跨行负例。三组各 8 项，最多 24 次真实请求，预检计入原组。每项最多两候选、两编译方案、36 个配对，预计每场景调用 10 万次。预热 24 次，21 个样本，每样本 16 次调用，三轮 A/A 与交替 A/B。
+`--rows` 使用 [Transformers 4.57.6 的 LlamaRMSNorm.forward](https://github.com/huggingface/transformers/blob/v4.57.6/src/transformers/models/llama/modeling_llama.py#L53)（Apache-2.0），将权重提为参数，固定默认 epsilon 为 1e-6。使用合成张量，测量完整算子入口。另有六个不同计算或布局组合和一个跨行负例。三组各 8 项，最多 24 次真实请求，预检计入原组。每项最多两候选、两编译方案、36 个配对，预计每场景调用 10 万次。本组采用 128 次预热、21 个样本、每样本 64 次调用、三轮 A/A 和交替 A/B。预热后同步。同一流的 CUDA Events 夹住完整入口调用块，结束事件同步后将毫秒数除以 64。区间可包含主机提交间隙。单核活动、编译、首次调用和搜索墙钟分开记录。
+
+计时协议对照用四个冻结负载各正反序执行一次。按稳定数、稳定且噪声阈值小于两侧延迟的数量、阈值相对基线的中位数、配对墙钟排序，不按加速比选。已有本地 `kb1` 和 `kaf` 归档时可运行 `uv run --no-sync python -m benchmarks.row_protocol results/protocol.json --collect results`。去掉 `--collect results` 只复算。此命令不改变正式实验设置。
 
 ```powershell
 # 在上述编译环境中。前两条允许使用配置的模型，最后一条只读
@@ -252,7 +254,7 @@ uv run --no-sync --env-file .env python -m benchmarks.evaluate_agent results/row
 uv run --no-sync python -m benchmarks.evaluate_agent results/row-study --rows --replay
 ```
 
-`control.json` 独立测量 Llama Visible 的三个后端配对。`deployment.json` 仅在生成候选通过检查后对已检查的形状做新进程诊断，不使用 Final，也不改变推荐。RTX 4060 Laptop 本次 21/24 项生成行归约，18 项通过 Visible 数值与执行检查。FP16 加权负载超差，17 项行归约计时不稳定，另 1 项在 Selection 未超出噪声。三组均未推荐，8 次模型决策均与默认动作一致。
+`control.json` 独立测量 Llama Visible 的三个后端配对。`deployment.json` 仅在生成候选通过检查后对已检查的形状做新进程诊断，不使用 Final，也不改变推荐。本机 RTX 4060 Laptop 的契约 17 实验中，21/24 项生成行归约，17 项通过 Visible 数值与执行检查，3 项加权 FP16 超差，1 项未确认 GPU 活动。16 项在 Visible、1 项在 Selection 因计时不稳定停止。独立对照中 Llama Visible 的 Eager / Triton 配对中位比为 2.492×，不构成部署结论。三组均未推荐，8 次真实模型决策均与默认动作一致。
 
 `auto` 分别记录 Inductor 探测和直接 Triton 可用性。单个实现编译失败时仍可在剩余预算内尝试其他合法方案，测量不稳定则停止。生成器 v2 隔离入口名、参数名与内部名称。恢复与部署按场景核对实际启动的 Triton 二进制摘要。旧归档沿用原生成器与验证范围。
 
@@ -273,7 +275,7 @@ uv run --no-sync python -m benchmarks.evaluate_triton results/triton-audit --aud
 
 ### 按 Visible 证据修订一次 Triton 配置
 
-沿用上面的编译环境和 `boost.py`。普通任务默认本地执行。CLI 与工作台新建的 triton 和 auto 任务统一使用契约 16，省略 `--kernel-search` 等同于 `single`。以下 BLOCK 修订仅适用于逐元素程序，行归约始终按宽度调度。仅 triton 支持另选计时预校准。旧任务按原计划恢复和复算。新任务记录当前进程复用的准备、调用和验证阶段，即使总搜索时间未知，仍核对当前进程新增的串行开销。
+沿用上面的编译环境和 `boost.py`。普通任务默认本地执行。CLI 与工作台新建的 triton 和 auto 任务统一使用契约 17，省略 `--kernel-search` 等同于 `single`。以下 BLOCK 修订仅适用于逐元素程序，行归约始终按宽度调度。仅 triton 支持另选计时预校准。旧任务按原计划恢复和复算。新任务记录当前进程复用的准备、调用和验证阶段，即使总搜索时间未知，仍核对当前进程新增的串行开销。
 
 ```powershell
 $job = uv run --no-sync kernelagent optimize start "$env:TEMP/boost.py" --backend triton --kernel-search feedback --expected-calls 100000 | ConvertFrom-Json

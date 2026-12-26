@@ -217,6 +217,22 @@ class LoweringTests(unittest.TestCase):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 fusion_candidate(source, plan, [dict(graph=bad)], {})
 
+    def test_reduction_cast_version_is_replayable(self):
+        source = "import torch\ndef op(x, y): return (x-y).sum(-1, True, dtype=torch.float16)"
+        for key, meta in self.graph["values"].items():
+            meta["shape"] = [3, 1 if key == "n2.0" else 17]
+        self.graph["values"]["n2.0"]["dtype"] = "torch.float16"
+        sub, total = self.graph["nodes"]
+        sub["arguments"][0].reverse()
+        total.update(operator="aten.sum.dim_IntList",
+                     arguments=[[{"ref": "n1.0"}, {"list": [-1]}, True], {"dict": [["dtype", "torch.float16"]]}])
+        for version in (11, 12):
+            plan = dict(entry="op", compiler=dict(version=version))
+            program = fusion_candidate(source, plan, [dict(graph=self.graph)], {})["program"]
+            code = emit(program)
+            self.assertEqual("tl.where(mask, v2.to(tl.float16)" in code, version == 12)
+            self.assertEqual(program.get("reduction_dtype"), "float16" if version == 12 else None)
+
     def test_feedback_changes_action_with_identical_plan(self):
         parent = dict(id="first", program=dict(config=SCHEDULED), elements=32001)
         policy = engine.policy("triton", 10000, 2, version=7, kernel_search="feedback")

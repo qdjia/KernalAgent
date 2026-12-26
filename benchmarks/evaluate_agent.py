@@ -11,7 +11,7 @@ from uuid import uuid4
 
 from benchmarks.agent_metrics import results
 from benchmarks.evaluate_backend import rotate
-from benchmarks.evaluate_triton import TIMING, contrast, verify_direct
+from benchmarks.evaluate_triton import CONTRACT, ROW_TIMING, TIMING, contrast, verify_direct
 from kernelagent.agent.hypotheses import GUIDED, PROMPT
 from kernelagent.agent.model_api import model_settings
 from kernelagent.benchmarking.costs import CACHES, assessment
@@ -38,7 +38,8 @@ LLAMA = """def op(hidden_states, weight):
 """
 
 
-def row_study():
+def row_study(contract=CONTRACT):
+    timing = ROW_TIMING if contract >= 17 else TIMING
     # Inputs in signature order. Only the first scene is exposed to the planner.
     workloads = [
         ("llama", LLAMA, "ef", 2048, "float32", "auto"),
@@ -58,14 +59,14 @@ def row_study():
             args = [dict(shape=shapes[r], device="cuda", dtype=dtype) for r in roles]
             scenes.append(dict(name=name, seed=seed, args=args))
         cases[label] = dict(source="import torch\n" + source.rstrip() + "\n",
-                            settings=dict(TIMING, scenarios=scenes[:2], final=scenes[2]),
+                            settings=dict(timing, scenarios=scenes[:2], final=scenes[2]),
                             backend=backend, expected_calls=100000)
     order = [[label, 0, mode] for j, label in enumerate(cases) for mode in rotate(MODES, j)]
     return dict(cases=cases, order=order, limits=dict(LIMITS, kernel_search="single"), control="llama-0-local",
-                goal=GOAL, contract=16, prompt=fingerprint(GUIDED), metrics="worst-scene-or-one-v2")
+                goal=GOAL, contract=contract, prompt=fingerprint(GUIDED), metrics="worst-scene-or-one-v2")
 
 
-def study(contract=16):
+def study(contract=CONTRACT):
     cases = {}
     workloads = [
         ("chain", "x,y", "(x.sigmoid()*x+y)*0.5", 4195328, "triton", 100000),
@@ -135,10 +136,10 @@ def collect(root, task, mode, uid, target, limits):
 
 def records(root, live=False, first=False, local=False, rows=False):
     path = root / "suite.json"
-    contract = load_object(path)["contract"] if path.exists() else 16
-    if contract not in (14, 15, 16) or contract != 16 and (live or local):
+    contract = load_object(path)["contract"] if path.exists() else CONTRACT
+    if contract not in range(16 if rows else 14, CONTRACT+1) or contract != CONTRACT and (live or local):
         raise ValueError("use a new directory for live studies")
-    definition = row_study() if rows else study(contract)
+    definition = row_study(contract) if rows else study(contract)
     limits = definition["limits"]
     if live:
         settings = model_settings("planner")
@@ -154,7 +155,7 @@ def records(root, live=False, first=False, local=False, rows=False):
     ids, expected = frozen.pop("ids"), frozen.pop("model")
     max_calls = sum({"local": 0, "planner": 1, "feedback": 2}[m] for _, _, m in definition["order"])
     if (definition != frozen or (live and expected != model) or len(ids) != len(set(ids))
-            or len(ids) != len(definition["order"]) or max_calls > 40):
+            or len(ids) != len(definition["order"]) or max_calls > (30 if rows else 40)):
         raise ValueError("study definition, identities or planner differ")
     ready = False
     environments = {}

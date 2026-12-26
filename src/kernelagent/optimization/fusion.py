@@ -30,7 +30,7 @@ def lower(source, entry, graph, *, config=CURRENT):
                                   ast.comprehension, ast.Try, ast.With, ast.Match, ast.NamedExpr, ast.Lambda))
                    for n in ast.walk(fn))):
         raise ValueError("only a straight-line tensor entry with explicit arguments is supported")
-    row = config == reduction.CONFIG
+    row = config in (reduction.LEGACY, reduction.CONFIG)
     extra = reduction.UNARY | {"mean", "sum", "square", "pow", "dtype"} if row else set()
     locals_ = set(names) | {n.id for n in ast.walk(fn) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)}
     for node in ast.walk(fn):
@@ -93,13 +93,18 @@ def lower(source, entry, graph, *, config=CURRENT):
         refs[out] = len(refs)
     if len(steps) < 2 or graph["returns"] != {"ref": graph["nodes"][-1]["outputs"][0]}:
         raise ValueError("requires a chain ending in one fresh tensor")
+    layout = reduction.layout(graph, inputs, steps, config) if row else {}
     return dict(entry=entry, arguments=names, dtypes=[TYPES[values[k]["dtype"]] for k in inputs],
-                steps=steps, config=config, **(reduction.layout(graph, inputs, steps) if row else {}))
+                steps=steps, config=config, **layout)
 
 
-def expression(op, operands):
+def expression(op, operands, reduction_dtype=None):
     x, *rest = map(str, operands)
     if op in ("sum", "mean"):
+        # dtype= casts each element before FP32 accumulation. The result
+        # still rounds separately, like any other half-valued ATen node.
+        if reduction_dtype == "float16":
+            x = f"{x}.to(tl.float16).to(tl.float32)"
         total = f"tl.sum(tl.where(mask, {x}, 0.0), axis=0)"
         return total if op == "sum" else f"tl.div_rn({total}, width * 1.0)"
     if op == "div":
@@ -115,7 +120,7 @@ def expression(op, operands):
 
 def program_key(plan):
     key = fingerprint(plan)[:16]
-    if plan["config"] == reduction.CONFIG:
+    if "anchor" in plan:
         return key + f"_r{plan['anchor']}"
     if plan["config"]["generator"] >= 3:
         block = plan["config"]["block"]
@@ -139,7 +144,7 @@ def emit(plan):
                 "feature": "col, mask, other=0.", "feature2": "col, mask, other=0."}[scope]
         body.append(f"    v{i} = tl.load(p{i} + {load}).to(tl.float32)")
     for i, (op, operands, dtype) in enumerate(plan["steps"], count):
-        value = expression(op, operands)
+        value = expression(op, operands, plan.get("reduction_dtype"))
         if dtype == "float16":
             value = f"({value}).to(tl.float16).to(tl.float32)"
         body.append(f"    v{i} = {value}")
@@ -206,7 +211,7 @@ def fusion_candidate(source, plan, visible, original):
     version = plan["compiler"]["version"]
     graph = visible[0]["graph"]
     if version >= 11 and any(n["operator"] in reduction.REDUCTIONS for n in graph["nodes"]):
-        config = reduction.CONFIG
+        config = reduction.config_for(version)
     else:
         config = SCHEDULED if version >= 7 else CURRENT if version >= 6 else CONFIG
     program = lower(source, plan["entry"], graph, config=config)

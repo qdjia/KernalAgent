@@ -43,6 +43,8 @@ NEGATIVE = {
 }
 BUDGET = dict(max_candidates=1, compile_budget=1, expected_calls=100000, pair_budget=18)
 TIMING = dict(warmup=24, samples=21, block_size=16, rounds=3, rtol=.001, atol=.0001)
+ROW_TIMING = dict(TIMING, warmup=128, block_size=64)
+CONTRACT = engine.POLICY_VERSION + 5
 
 
 AUDIT = {
@@ -82,8 +84,9 @@ def control_spec(plan, summary):
     trial = next(iter(summary["attempts"]), None)
     kernel = engine.symbol(trial["candidate_id"]) if trial else None
     row = kernel and engine.row_anchor(kernel) is not None
+    timing = {k: summary["inputs"][k] for k in TIMING} if row else TIMING
     if row:
-        study = [TIMING, CONTRASTS, summary["limits"], plan["source_sha256"]]
+        study = [timing, CONTRASTS, summary["limits"], plan["source_sha256"]]
         item = next(i for i in summary["selection"]["eligible"] if i["id"] == trial["candidate_id"])
         config = item["program"]["config"]
     else:
@@ -91,7 +94,7 @@ def control_spec(plan, summary):
         config = plan["compiler"]["config"]
     return dict(version=3 if row else 2, study=fingerprint(study),
                 run_id=plan["run_id"], plan=fingerprint(plan), original=plan["source_sha256"],
-                scenario=case, inputs=plan["input_digests"]["visible"], timing=TIMING,
+                scenario=case, inputs=plan["input_digests"]["visible"], timing=timing,
                 inductor=engine.CONFIG, triton=config,
                 candidate=trial["candidate_sha256"] if trial else None,
                 symbol=kernel)
@@ -132,7 +135,7 @@ def contrast(folder, summary):
                 checks[name] = dict(unavailable=reason)
                 continue
             kernel = spec["symbol"] if name == "triton" else None
-            config = dict(TIMING, case=validation_case(plan, case), kernel=kernel)
+            config = dict(spec["timing"], case=validation_case(plan, case), kernel=kernel)
             identity = fingerprint([spec, name])
             if kernel:
                 path = folder / summary["attempts"][0]["folder"] / "candidate.py"
@@ -178,7 +181,7 @@ def contrast(folder, summary):
                 return samples
 
             row = measure_pairs(Path(temp)/label, "visible", dict(baseline=functions[left], candidate=functions[right]),
-                                args, TIMING, fingerprint(binding), lambda *_: None, quality=True,
+                                args, spec["timing"], fingerprint(binding), lambda *_: None, quality=True,
                                 measure=timed, binding=binding)
             pairs[label] = row["pairs"]
             for i, pair in enumerate(pairs[label]):
@@ -192,6 +195,7 @@ def verify_direct(direct, plan, summary):
     if (not direct or direct.get("spec") != spec or set(direct) != {"spec", "checks", "pairs"}
             or set(direct["checks"]) != {"inductor", "triton"}):
         raise ValueError("missing or mismatched three-backend control")
+    timing = spec["timing"]
     checks = direct["checks"]
     artifacts = {"eager": spec["original"]}
     case = validation_case(plan, spec["scenario"])
@@ -205,7 +209,7 @@ def verify_direct(direct, plan, summary):
         if "execution" not in check:
             raise ValueError("missing direct preparation")
         engine.validate_preparation(check, fingerprint([spec, name]), case=case, kernel=kernel)
-        verify_check(case, check, TIMING)
+        verify_check(case, check, timing)
         if check["passed"]:
             artifact = check["execution"]["binary" if kernel else "code_sha256"]
             if len(bytes.fromhex(artifact)) != 32:
@@ -222,16 +226,16 @@ def verify_direct(direct, plan, summary):
     for label, (left, right) in expected.items():
         binding = binding_for(spec, checks, left, right)
         pairs = direct["pairs"][label]
-        schedule = pair_schedule("visible", TIMING["rounds"])
+        schedule = pair_schedule("visible", timing["rounds"])
         for i, (pair, (key, phase, order)) in enumerate(zip(pairs, schedule, strict=True)):
             if pair.get("binding") != binding:
                 raise ValueError(f"wrong direct control identity: {label}/{key}")
-            verify_pair_record(pair, f"{label}/{key}", phase, order, binding, TIMING["samples"])
+            verify_pair_record(pair, f"{label}/{key}", phase, order, binding, timing["samples"])
             arms = []
             for j, role in enumerate(order):
                 name = left if role == "baseline" else right
                 arms.append(arm_record(binding, i*2+j, name, artifacts[name], int(name != "eager"),
-                                       engine.calls_per_arm(TIMING), pair["samples_ms"][j]))
+                                       engine.calls_per_arm(timing), pair["samples_ms"][j]))
             if fingerprint(pair.get("arms")) != fingerprint(arms):
                 raise ValueError(f"dispatch or samples differ: {label}/{key}")
         results[label] = paired_statistics(pairs, quality=True)
@@ -283,7 +287,7 @@ def replay(root, tasks):
         tasks = {k:v for k,v in tasks.items() if k not in ("control_version", "contract")}
     elif "contract" not in frozen:
         tasks = {k:v for k,v in tasks.items() if k != "contract"}
-    elif frozen["contract"] in (14, 15):
+    elif frozen["contract"] in (14, 15, 16):
         tasks = dict(tasks, contract=frozen["contract"])
     if tasks != frozen:
         raise ValueError("suite definition changed")
@@ -366,7 +370,7 @@ if __name__ == "__main__":
     parser.add_argument("--replay", action="store_true")
     parser.add_argument("--audit", action="store_true", help="gate and two unseen pointwise entries")
     args = parser.parse_args()
-    tasks = dict(cases=dict(suite(args.audit)), contract=16, control_version=2, budget=BUDGET, control="gate visible, all three direct paired contrasts")
+    tasks = dict(cases=dict(suite(args.audit)), contract=CONTRACT, control_version=2, budget=BUDGET, control="gate visible, all three direct paired contrasts")
     if not args.replay:
         collect(args.root, tasks)
     replay(args.root, tasks)

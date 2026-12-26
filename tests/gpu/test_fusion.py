@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from copy import deepcopy
 from importlib.util import find_spec
 from pathlib import Path
 from unittest.mock import patch
@@ -13,11 +14,14 @@ from uuid import uuid4
 import torch
 
 from benchmarks.evaluate_schedule import summarize
+from benchmarks.evaluate_agent import LLAMA
 from kernelagent.agent.runner import run_source
 from kernelagent.agent.model_api import ChatBackend, ModelReply
 from kernelagent.benchmarking.experiment import load_object, save_result
 from kernelagent.benchmarking.pair import fingerprint
+from kernelagent.capture.replay import restore_capture
 from kernelagent.evidence.archive import export_source_zip
+from kernelagent.evidence.verify import open_source_evidence
 from kernelagent.optimization import reduction
 from kernelagent.optimization.fusion import emit, lower, program_key
 from kernelagent.runtime import deployment, inductor, trials
@@ -153,9 +157,14 @@ class FusionTests(unittest.TestCase):
             self.assertEqual((totals["known_search"], totals["unknown_search"], totals["pairs"]), (1, 1, 60))
             self.assertIsNone(totals["search_ms"])
             self.assertEqual(totals["known_search_ms"], 1234)
-            for count in (False, 29, 40000):
-                save_result(root / "summary.json", dict(summary, reused_pairs=count))
-                with self.subTest(count=count), self.assertRaises(ValueError):
+            for section, field, bad in (
+                    *((None, "reused_pairs", count) for count in (False, 29, 40000)),
+                    ("pilot", "wall_ms", 0), ("compiler", "prepare_ms", 0),
+                    ("deployment", "fresh_process", {"scope": "same_cache_estimate"})):
+                changed = deepcopy(summary)
+                (changed[section] if section else changed)[field] = bad
+                save_result(root / "summary.json", changed)
+                with self.subTest(field=field, value=bad), self.assertRaises(ValueError):
                     export_source_zip(root)
             save_result(root / "summary.json", summary)
             for name, key in (("trials/02/choice.json", "decision"), ("trials/02/check-visible.json", "execution"),
@@ -216,8 +225,8 @@ class FusionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, torch.no_grad():
             path = Path(tmp) / "op.py"
 
-            def generate(expr, args):
-                source = "import torch\ndef op(x, w, r): return " + expr + "\n"
+            def generate(expr, args, params="x, w, r"):
+                source = f"import torch\ndef op({params}): return {expr}\n"
                 path.write_text(source)
                 base = load_entry(source, path, "op")
                 graph = profile_entry(base, path, args, graph=True)["graph"]
@@ -234,6 +243,51 @@ class FusionTests(unittest.TestCase):
                              for shape in ((b, n), (n,), (b, 1)))
 
             settings = dict(rtol=.001, atol=.0001)
+            boundary = torch.tensor([[2048., -2049.], [1., 2.], [65504., -65504.],
+                                     [2048., 0.125]], device="cuda")
+            for op in ("sum", "mean"):
+                for dtype, kw in ((torch.float32, ", dtype=torch.float16"), (torch.float16, ", dtype=torch.float32"),
+                                  (torch.float32, ""), (torch.float16, "")):
+                    x = boundary.to(dtype)
+                    with self.subTest(op=op, dtype=dtype, kw=kw):
+                        base, code, key = generate(f"(x+1).{op}(-1, True{kw})", (x,), "x")
+                        fn = compile_fn(code, key)
+                        torch.testing.assert_close(fn(x), base(x), rtol=0, atol=0)
+                        if dtype == torch.float32 and kw:
+                            broken = code.replace("mask, v1.to(tl.float16).to(tl.float32),", "mask, v1,")
+                            check = trials.check_candidate(base, compile_fn(broken, key), (x,), settings)
+                            self.assertEqual(check["kind"], "numeric")
+
+            for expr in ("x + x.half().sum(-1, True, dtype=torch.float32)",
+                         "x * (x.abs().mean(1, True).half().float() + 1e-6).reciprocal()"):
+                x = torch.tensor([[0., 0., 0.], [2049., -2048., .125]], device="cuda")
+                base, code, key = generate(expr, (x,), "x")
+                torch.testing.assert_close(compile_fn(code, key)(x), base(x), **settings)
+
+            def feature_first(m, n):
+                matrix, feature, row = tensors(m, n, torch.float32)
+                return feature, matrix, row
+
+            for expr in ("((z + a).abs() + 0.625).sum(-1, True) * b - z",
+                         "(z - a).square().mean(1, True) + (z * b).relu()"):
+                base, code, key = generate(expr, feature_first(7, 513), "a, z, b")
+                fn = compile_fn(code, key)
+                for shape in ((1, 1), (1, 17), (9, 1), (8, 513), (19, 257)):
+                    args = feature_first(*shape)
+                    torch.testing.assert_close(fn(*args), base(*args), **settings)
+                # At width one a second matrix could be a row scalar or a full input.
+                args = feature_first(5, 1)
+                base, code, key = generate(expr, args, "a, z, b")
+                fn = compile_fn(code, key)
+                torch.testing.assert_close(fn(*args), base(*args), **settings)
+                w, z, _ = feature_first(5, 7)
+                with self.assertRaises(ValueError):
+                    fn(w, z, z.clone())
+
+            for expr in ("(x+1).sum(x.ndim-1, True)", "x.sum(-1, True) + x.mean(-1, True)"):
+                with self.subTest(expr=expr), self.assertRaises(ValueError):
+                    generate(expr, (boundary,), "x")
+
             for dtype in (torch.float32, torch.float16):
                 args = tensors(7, 769, dtype)
                 expr = "x + ((x.float()+w+1).square().mean(-1, True)+1).rsqrt() * r"
@@ -285,6 +339,30 @@ class FusionTests(unittest.TestCase):
                     with self.assertRaises(OutputMismatch):
                         checked_call(compile_fn(code, key), (torch.full_like(args[0], value), *args[1:]))
 
+    @unittest.skipUnless(find_spec("transformers"), "Transformers required")
+    @torch.no_grad()
+    def test_upstream_and_captured_rmsnorm(self):
+        from transformers.models.llama.modeling_llama import LlamaRMSNorm
+
+        lifted = load_entry("import torch\n" + LLAMA, "<lifted>", "op")
+        rng = torch.Generator(device="cuda").manual_seed(71)
+        for width in (769, 2048):
+            for dtype in (torch.float16, torch.float32):
+                layer = LlamaRMSNorm(width).to(device="cuda", dtype=dtype)
+                x = torch.randn((17, width), generator=rng, device="cuda", dtype=dtype)
+                unweighted = (x.float() * (x.float().square().mean(-1, True) + 1e-6).rsqrt()).to(dtype)
+                self.assertTrue(torch.equal(layer(x), unweighted))
+                layer.weight.normal_(generator=rng)
+                self.assertTrue(torch.equal(layer(x), lifted(x, layer.weight)))
+
+        archive = Path(__file__).resolve().parents[2] / "portfolio/source-rmsnorm/evidence.zip"
+        with open_source_evidence(archive) as (folder, _):
+            for case in load_object(folder / "input-spec.json")["scenarios"]:
+                (x, weight, eps), expected = restore_capture(case["capture"])
+                layer = LlamaRMSNorm(x.shape[-1], eps=eps).to(x)
+                layer.weight.copy_(weight)
+                self.assertTrue(torch.equal(layer(x), expected))
+
     def test_committed_launches_and_persistent_restart_veto(self):
         def scene(name, seed):
             return dict(name=name, seed=seed, args=[dict(shape=[257, 129], dtype="float32", device="cuda")])
@@ -322,6 +400,11 @@ class FusionTests(unittest.TestCase):
                     self.assertFalse((run / "candidate.py").exists())
                     subprocess.run([*cmd, "resume"], check=True)
                     self.assertEqual(load_object(run / "summary.json"), summary)
+                    self.assertEqual(summary["final_validation"], {"status": "skipped_no_winner"})
+                    save_result(run / "summary.json", dict(summary, deployment={"scope": "same_cache_estimate"}))
+                    with self.assertRaises(ValueError):
+                        export_source_zip(run)
+                    save_result(run / "summary.json", summary)
                 else:
                     self.assertIn(summary["completed_pairs"], (6, 12))
                     self.assertEqual(summary["reused_pairs"], 0 if boundary == "check-visible" else 3)

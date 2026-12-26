@@ -14,7 +14,7 @@ from kernelagent.optimization import fusion, reduction
 from kernelagent.runtime.inputs import MAX_WITNESSES, witness_indices
 from kernelagent.runtime.triton import Direct, launch_block, row_anchor, symbol
 
-POLICY_VERSION = 11
+POLICY_VERSION = 12
 CONFIG = dict(backend="inductor", mode="default", fullgraph=True, dynamic=False)
 
 
@@ -483,8 +483,10 @@ def deployment_decision(plan, winner, process):
         if binaries := expected_binaries(plan, winner):
             result["binaries"] = binaries
         if plan["contract"] >= 12:
-            result["config"] = (reduction.CONFIG if row_anchor(result["symbol"]) is not None
-                                else dict(fusion.SCHEDULED, block=launch_block(result["symbol"])))
+            if row_anchor(result["symbol"]) is not None:
+                result["config"] = reduction.config_for(plan["compiler"]["version"])
+            else:
+                result["config"] = dict(fusion.SCHEDULED, block=launch_block(result["symbol"]))
     if plan["contract"] >= 7:
         fresh = assessment(process, result, plan["input_digests"], contract=plan["contract"])
         if fresh["scope"] == "rejected":

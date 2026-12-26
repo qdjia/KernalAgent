@@ -42,7 +42,7 @@ class Direct:
                 matches = args[-1] == self.block
             else:
                 rows, width = args[self.anchor].shape
-                matches = (kwargs["grid"] == (rows,) and args[-2:] == (width, 1 << (width - 1).bit_length())
+                matches = (kwargs["grid"] == (rows,) and args[-2:] == (width, reduction.block_for(width))
                            and kwargs["num_warps"] == reduction.WARPS)
             if not matches or kwargs["enable_fp_fusion"]:
                 self.mismatch = True

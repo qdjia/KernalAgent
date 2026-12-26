@@ -10,7 +10,7 @@ from statistics import median
 from tempfile import TemporaryDirectory
 
 from benchmarks.evaluate_backend import rotate
-from benchmarks.evaluate_triton import BUDGET, PUBLIC, TIMING, contrast, run_case, suite, verify_direct
+from benchmarks.evaluate_triton import BUDGET, CONTRACT, PUBLIC, TIMING, contrast, run_case, suite, verify_direct
 from kernelagent.agent.search import search_budget
 from kernelagent.benchmarking.experiment import load_object, save_result
 from kernelagent.benchmarking.quality import SHIFT, measurement_quality
@@ -21,7 +21,7 @@ from kernelagent.runtime.inductor import policy
 from kernelagent.runtime.trials import all_faster, pilot_protocol
 
 
-def study(adaptive=False, contract=16):
+def study(adaptive=False, contract=CONTRACT):
     cases = {name: task for name, task in suite() if name in (*PUBLIC, "reduce", "strided")}
     for name, body, arity, dtype, width in (
         ("pearl", "t=(x-y).relu(); return (t*t+x)*0.75", 2, "float16", 4099),
@@ -59,8 +59,8 @@ def execute(root, label, task, budget, cache):
 
 def rows(root, collect=False, adaptive=False):
     path = root/"suite.json"
-    contract = load_object(path)["contract"] if path.exists() else 16
-    if contract not in (12, 13, 14, 15, 16) or adaptive and contract == 12:
+    contract = load_object(path)["contract"] if path.exists() else CONTRACT
+    if contract not in range(13 if adaptive else 12, CONTRACT+1):
         raise ValueError("unsupported study contract")
     frozen = study(adaptive, contract)
     if collect and not root.exists():
@@ -76,7 +76,7 @@ def rows(root, collect=False, adaptive=False):
         budget = dict(frozen["budgets"][mode], kernel_search="single" if mode == "calibrated" else mode)
         archive = root/(label+".zip")
         if collect and not archive.exists():
-            if contract < 16:
+            if contract != CONTRACT:
                 raise ValueError("legacy studies are replay-only; use a new directory")
             with TemporaryDirectory(dir=root) as cache, get_context("spawn").Pool(1) as pool:
                 pool.apply(execute, (root, label, task, budget, cache))

@@ -3,18 +3,28 @@ import math
 
 MAX_WIDTH = 4096
 WARPS = 4
-CONFIG = dict(backend="triton", generator=4, enable_fp_fusion=False, num_warps=WARPS,
+LEGACY = dict(backend="triton", generator=4, enable_fp_fusion=False, num_warps=WARPS,
               block="next_power_of_two(width)", max_width=MAX_WIDTH,
               precision="fp32 arithmetic and reduction, round at every ATen half result")
+CONFIG = dict(LEGACY, generator=5,
+              precision="cast to reduction dtype before FP32 accumulation; round every ATen half result")
 REDUCTIONS = {"aten.mean.dim": "mean", "aten.sum.dim_IntList": "sum"}
 UNARY = {"rsqrt", "sqrt", "reciprocal"}
+
+
+def config_for(policy_version):
+    return CONFIG if policy_version >= 12 else LEGACY
+
+
+def block_for(width):
+    return 1 << (width - 1).bit_length()
 
 
 def schedule(shape):
     if len(shape) != 2 or not (0 < shape[1] <= MAX_WIDTH and shape[0] > 0 and math.prod(shape) < 2**31):
         raise ValueError(f"expected [rows, width] with 1..{MAX_WIDTH} columns and int32 indexing")
     rows, width = shape
-    return dict(grid=rows, width=width, block=1 << (width - 1).bit_length(), num_warps=WARPS)
+    return dict(grid=rows, width=width, block=block_for(width), num_warps=WARPS)
 
 
 def normalize(node, args, kwargs, dtype):
@@ -34,7 +44,7 @@ def shapes_for(shape):
     return {"element": shape, "feature": [width], "feature2": [1, width], "row": [rows, 1]}
 
 
-def layout(graph, inputs, steps):
+def layout(graph, inputs, steps, config):
     values = graph["values"]
     # A full input must anchor both dimensions. Never infer an outer product.
     matrices = [i for i, key in enumerate(inputs) if len(values[key]["shape"]) == 2]
@@ -44,6 +54,9 @@ def layout(graph, inputs, steps):
     shape = values[inputs[anchor]]["shape"]
     launch = schedule(shape)
     shapes = shapes_for(shape)
+    # A singleton axis can make two input roles indistinguishable. Pin that
+    # axis when specializing instead of guessing how the second matrix scales.
+    fixed = [i for i, n in enumerate(shape) if n == 1 and len(matrices) > 1]
     scopes = []
     for key in inputs:
         scope = next((s for s, size in shapes.items() if values[key]["shape"] == size), None)
@@ -51,12 +64,13 @@ def layout(graph, inputs, steps):
             raise ValueError(f"{key}: unsupported row/feature broadcast")
         scopes.append(scope)
     reduced = set()
-    for node, (op, operands, _) in zip(graph["nodes"], steps, strict=True):
+    for node, (op, operands, dtype) in zip(graph["nodes"], steps, strict=True):
         refs = [int(x[1:]) for x in operands if isinstance(x, str)]
         kinds = {scopes[i] for i in refs}
         if op in ("sum", "mean"):
             if reduced or kinds != {"element"}:
                 raise ValueError("requires one reduction on a full matrix")
+            reduction_dtype = dtype if node["arguments"][1]["dict"] else None
             reduced.add(len(scopes))
             scope = "row"
         else:
@@ -73,7 +87,10 @@ def layout(graph, inputs, steps):
         scopes.append(scope)
     if len(scopes) - 1 not in reduced:
         raise ValueError("requires a fresh output depending on the reduction")
-    return dict(anchor=anchor, axis=1, scopes=scopes, visible=launch)
+    result = dict(anchor=anchor, axis=1, scopes=scopes, visible=launch)
+    if config != LEGACY:
+        result.update(reduction_dtype=reduction_dtype, fixed_axes=fixed)
+    return result
 
 
 def verify_specializations(program, settings, checks):
@@ -84,7 +101,10 @@ def verify_specializations(program, settings, checks):
         if "binary" not in info:
             continue
         args = case["args"]
-        shapes = shapes_for(args[program["anchor"]]["shape"])
+        base = args[program["anchor"]]["shape"]
+        if any(base[i] != 1 for i in program.get("fixed_axes", ())):
+            raise ValueError("ambiguous singleton broadcast specialization")
+        shapes = shapes_for(base)
         for i, (arg, dtype) in enumerate(zip(args, program["dtypes"], strict=True)):
             shape = shapes[program["scopes"][i]]
             if (arg.get("shape") != shape or arg["dtype"] != dtype
@@ -99,6 +119,7 @@ def body(plan, symbol, pointers, types, operations):
     sizes = {"element": "base.shape", "feature": "(width,)", "feature2": "(1, width)", "row": "(rows, 1)"}
     shapes = ", ".join(sizes[s] for s in plan["scopes"][:len(plan["arguments"])])
     output = "(rows, 1)" if plan["scopes"][-1] == "row" else "base.shape"
+    guard = "".join(f" or base.shape[{i}] != 1" for i in plan.get("fixed_axes", ()))
     return f'''
 
 @triton.jit
@@ -112,7 +133,7 @@ def {symbol}({pointers}, out, width, BLOCK: tl.constexpr):
 
 def _prepare(*xs):
     base = xs[{anchor}]
-    if not base.is_cuda or base.ndim != 2 or not 0 < base.numel() < 2**31 or base.shape[1] > {MAX_WIDTH}:
+    if not base.is_cuda or base.ndim != 2 or not 0 < base.numel() < 2**31 or base.shape[1] > {MAX_WIDTH}{guard}:
         raise ValueError("unsupported row dimensions")
     rows, width = base.shape
     if any(x.device != base.device or x.shape != shape or x.dtype != dt or not x.is_contiguous()

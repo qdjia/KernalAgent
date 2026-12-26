@@ -30,8 +30,10 @@ def lower(source, entry, graph, *, config=CURRENT):
                                   ast.comprehension, ast.Try, ast.With, ast.Match, ast.NamedExpr, ast.Lambda))
                    for n in ast.walk(fn))):
         raise ValueError("only a straight-line tensor entry with explicit arguments is supported")
-    row = config in (reduction.LEGACY, reduction.CONFIG)
+    row = config in (reduction.LEGACY, reduction.SINGLE, reduction.CONFIG)
     extra = reduction.UNARY | {"mean", "sum", "square", "pow", "dtype"} if row else set()
+    if config == reduction.CONFIG:
+        extra.add("amax")
     locals_ = set(names) | {n.id for n in ast.walk(fn) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)}
     for node in ast.walk(fn):
         if isinstance(node, ast.Name) and node.id not in locals_ | {"torch", "F"}:
@@ -72,7 +74,7 @@ def lower(source, entry, graph, *, config=CURRENT):
             raise ValueError(f"{node['id']}: unsupported {node['operator']}")
         out, = node["outputs"]
         dtype = values[out]["dtype"]
-        if row and op in ("pow", "mean", "sum"):
+        if row and (op in ("pow", "mean", "sum") or op == "amax" and config == reduction.CONFIG):
             op, args = reduction.normalize(node, args, kwargs, dtype)
         elif namespace != "aten" or overload not in {"Tensor", "Scalar", "default"}:
             raise ValueError(f"unsupported overload: {node['operator']}")
@@ -100,6 +102,8 @@ def lower(source, entry, graph, *, config=CURRENT):
 
 def expression(op, operands, reduction_dtype=None):
     x, *rest = map(str, operands)
+    if op == "amax":
+        return f'tl.max(tl.where(mask, {x}, -float("inf")), axis=0)'
     if op in ("sum", "mean"):
         # dtype= casts each element before FP32 accumulation. The result
         # still rounds separately, like any other half-valued ATen node.
@@ -143,8 +147,9 @@ def emit(plan):
         load = {"element": "idx, mask, other=0.", "row": "row",
                 "feature": "col, mask, other=0.", "feature2": "col, mask, other=0."}[scope]
         body.append(f"    v{i} = tl.load(p{i} + {load}).to(tl.float32)")
+    casts = {r["output"]: r["cast"] for r in plan.get("reductions", ())}
     for i, (op, operands, dtype) in enumerate(plan["steps"], count):
-        value = expression(op, operands, plan.get("reduction_dtype"))
+        value = expression(op, operands, casts.get(i, plan.get("reduction_dtype")))
         if dtype == "float16":
             value = f"({value}).to(tl.float16).to(tl.float32)"
         body.append(f"    v{i} = {value}")
@@ -210,7 +215,8 @@ def _launch(*xs):
 def fusion_candidate(source, plan, visible, original):
     version = plan["compiler"]["version"]
     graph = visible[0]["graph"]
-    if version >= 11 and any(n["operator"] in reduction.REDUCTIONS for n in graph["nodes"]):
+    if version >= 11 and any(n["operator"] in reduction.REDUCTIONS and
+                             (version >= 13 or n["operator"] != "aten.amax.default") for n in graph["nodes"]):
         config = reduction.config_for(version)
     else:
         config = SCHEDULED if version >= 7 else CURRENT if version >= 6 else CONFIG

@@ -29,6 +29,7 @@ from kernelagent.runtime.inputs import load_entry
 from kernelagent.runtime.triton import Direct
 from kernelagent.workbench.service import Workbench
 from tests.gpu import isolated_profile
+from tests.support.compiler import synthetic_clock, synthetic_samples
 
 
 def worker(root, uid, stage):
@@ -48,7 +49,7 @@ def worker(root, uid, stage):
             torch.cuda.synchronize()
             ms = 4 if fn.__code__.co_filename.endswith("original.py") else (
                 1 if any(k.endswith("_b128") for k in fn.__globals__) else 2)
-            return [ms] * settings["samples"]
+            return synthetic_samples(ms, settings, **kwargs)
 
         def crash(path, record):
             write(path, record)
@@ -66,7 +67,8 @@ def worker(root, uid, stage):
         with patch.object(ChatBackend, "source", "scripted"), patch.object(ChatBackend, "complete", complete), patch.object(trials, "save_result", crash), patch.object(
                 deployment, "launch", return_value=dict(failure="unavailable", kind="no_cuda", stage="setup")):
             try:
-                run_source(*args, measure=timed)
+                with synthetic_clock():
+                    run_source(*args, measure=timed)
             except InterruptedError:
                 return
             if boundary != "finish":
@@ -338,6 +340,90 @@ class FusionTests(unittest.TestCase):
                 for value in (float("nan"), float("inf"), 0 if "/" in expr else 300):
                     with self.assertRaises(OutputMismatch):
                         checked_call(compile_fn(code, key), (torch.full_like(args[0], value), *args[1:]))
+
+    @isolated_profile
+    def test_dependent_row_reductions(self):
+        from kernelagent.runtime.inputs import OutputMismatch, checked_call, profile_entry
+
+        with tempfile.TemporaryDirectory() as tmp, torch.no_grad():
+            source_path = Path(tmp)/"input.py"
+            settings = dict(rtol=.001, atol=.0001)
+
+            def build(source, args):
+                source_path.write_text(source)
+                base = load_entry(source, source_path, "mix")
+                graph = profile_entry(base, source_path, args, graph=True)["graph"]
+                plan = lower(source, "mix", graph, config=reduction.CONFIG)
+                key = "_ka_" + program_key(plan)
+                code = emit(plan)
+
+                def compile_fn(old="", new=""):
+                    changed = code.replace(old, new)
+                    if old:
+                        self.assertNotEqual(changed, code)
+                    target = Path(tmp)/(fingerprint(changed)[:16]+".py")
+                    target.write_text(changed)
+                    return load_entry(changed, target, "mix", kernel=key)
+
+                return base, compile_fn
+
+            for dtype in (torch.float32, torch.float16):
+                source = ("def mix(a):\n    t = a.float()\n    u = (t - t.amax(-1, True)).exp()\n"
+                          "    return (u / u.sum(-1, True))" + (".half()" if dtype == torch.float16 else ""))
+                base, compile_fn = build(source, (torch.randn(7, 513, device="cuda", dtype=dtype),))
+                fn = compile_fn()
+                for seed, width in enumerate((1, 127, 128, 513, 768, 1024, 1025, 2048, 4096)):
+                    torch.manual_seed(seed)
+                    x = torch.randn(8, width, device="cuda", dtype=dtype)
+                    x[0], x[1], x[2] = 0, -4, -x[2].abs()-200
+                    x[3] += 1000
+                    x[4] -= 1000
+                    x[5, :2] = 20
+                    x[5, 0] -= .0001
+                    x[6, -1] = 100
+                    for sample in (x, x[-1:], -x):
+                        actual = fn(sample)
+                        refs = (base(sample), sample.float().softmax(-1).to(dtype), sample.double().softmax(-1).to(dtype))
+                        for ref in refs:
+                            torch.testing.assert_close(actual, ref, **settings)
+                        self.assertTrue((actual >= 0).all())
+                        self.assertNotEqual(sample.data_ptr(), actual.data_ptr())
+                        torch.testing.assert_close(actual.float().sum(1), torch.ones_like(sample[:, 0]).float(), **settings)
+                for bad in (float("inf"), -float("inf"), float("nan")):
+                    with self.assertRaises(OutputMismatch):
+                        checked_call(fn, (torch.full_like(x, bad),))
+
+            base, compile_fn = build(source.removesuffix(".half()"), (x.float(),))
+            for old, new in (('-float("inf")', '0.0'), ('tl.where(mask, v3, 0.0)', 'v3'), ('v0 - v1', 'v0 - 0.0')):
+                with self.subTest(fault=old), self.assertRaises(AssertionError):
+                    data = x[:, :127].float().contiguous()
+                    torch.testing.assert_close(compile_fn(old, new)(data), base(data), **settings)
+
+            # Held-back shape and argument order. Row statistics feed an unnormalised output.
+            source = ("def mix(g, m, offset):\n    h = m - offset\n    a = h - h.amax(1, True)\n"
+                      "    return (a.square().mean(-1, True) + 0.25) * g - a")
+            args = tuple(torch.randn(size, device="cuda") for size in ((311,), (23, 311), (23, 1)))
+            base, compile_fn = build(source, args)
+            torch.testing.assert_close(compile_fn()(*args), base(*args), **settings)
+            for expr in ("a.amax(0, True) + a", "a.max(-1, True).indices + a", "a.amax(-1, True) + a.sum(-1, True)",
+                         "a + (a + (a-a.amax(1,True)).sum(1,True)).mean(1,True)"):
+                with self.subTest(expr=expr), self.assertRaises(ValueError):
+                    build("def mix(a): return " + expr, (args[1],))
+
+    @torch.no_grad()
+    def test_graph_input_refresh(self):
+        from kernelagent.benchmarking.graph_replay import capture
+        from kernelagent.runtime.inputs import OutputMismatch
+
+        x = torch.randn(4, 129, device="cuda")
+        y = x + 1
+        settings = dict(atol=.0001, rtol=.001)
+        ops, setup = capture(torch.sin, torch.sin, (x,), (y,), settings)
+        self.assertEqual(len(setup["errors"]), 3)
+        torch.testing.assert_close(ops["graph_copy"](y), y.sin())
+        torch.testing.assert_close(ops["graph"](x), y.sin())
+        with patch.object(torch.cuda.CUDAGraph, "replay", lambda self: None), self.assertRaises(OutputMismatch):
+            capture(torch.sin, torch.sin, (x,), (y,), settings)
 
     @unittest.skipUnless(find_spec("transformers"), "Transformers required")
     @torch.no_grad()

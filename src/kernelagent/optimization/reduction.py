@@ -6,14 +6,15 @@ WARPS = 4
 LEGACY = dict(backend="triton", generator=4, enable_fp_fusion=False, num_warps=WARPS,
               block="next_power_of_two(width)", max_width=MAX_WIDTH,
               precision="fp32 arithmetic and reduction, round at every ATen half result")
-CONFIG = dict(LEGACY, generator=5,
+SINGLE = dict(LEGACY, generator=5,
               precision="cast to reduction dtype before FP32 accumulation; round every ATen half result")
-REDUCTIONS = {"aten.mean.dim": "mean", "aten.sum.dim_IntList": "sum"}
+CONFIG = dict(SINGLE, generator=6, stages=2)
+REDUCTIONS = {"aten.amax.default": "amax", "aten.mean.dim": "mean", "aten.sum.dim_IntList": "sum"}
 UNARY = {"rsqrt", "sqrt", "reciprocal"}
 
 
 def config_for(policy_version):
-    return CONFIG if policy_version >= 12 else LEGACY
+    return CONFIG if policy_version >= 13 else SINGLE if policy_version == 12 else LEGACY
 
 
 def block_for(width):
@@ -32,7 +33,7 @@ def normalize(node, args, kwargs, dtype):
     if op in REDUCTIONS:
         if (len(args) != 3 or args[1] not in ({"list": [-1]}, {"list": [1]}) or args[2] is not True
                 or kwargs not in ({}, {"dtype": dtype})):
-            raise ValueError("expected last-axis sum/mean with keepdim=True")
+            raise ValueError(f"expected last-axis {'amax' if REDUCTIONS[op] == 'amax' else 'sum/mean'} with keepdim=True")
         return REDUCTIONS[op], args[:1]
     if op == "aten.pow.Tensor_Scalar" and args[1:] == [2] and not kwargs:
         return "mul", [args[0], args[0]]
@@ -64,14 +65,20 @@ def layout(graph, inputs, steps, config):
             raise ValueError(f"{key}: unsupported row/feature broadcast")
         scopes.append(scope)
     reduced = set()
+    stages = []
     for node, (op, operands, dtype) in zip(graph["nodes"], steps, strict=True):
         refs = [int(x[1:]) for x in operands if isinstance(x, str)]
         kinds = {scopes[i] for i in refs}
-        if op in ("sum", "mean"):
-            if reduced or kinds != {"element"}:
-                raise ValueError("requires one reduction on a full matrix")
+        if op in REDUCTIONS.values():
+            if kinds != {"element"} or len(stages) >= config.get("stages", 1) or (stages and refs[0] not in reduced):
+                if config != CONFIG:
+                    raise ValueError("requires one reduction on a full matrix")
+                raise ValueError("requires one reduction or two dependent reductions on full rows")
             reduction_dtype = dtype if node["arguments"][1]["dict"] else None
-            reduced.add(len(scopes))
+            stages.append(dict(output=len(scopes), operand=refs[0], op=op, cast=reduction_dtype,
+                               identity="-inf" if op == "amax" else "zero"))
+            # From here on the returned value must depend on the latest stage.
+            reduced = {len(scopes)}
             scope = "row"
         else:
             if reduced.intersection(refs):
@@ -88,7 +95,9 @@ def layout(graph, inputs, steps, config):
     if len(scopes) - 1 not in reduced:
         raise ValueError("requires a fresh output depending on the reduction")
     result = dict(anchor=anchor, axis=1, scopes=scopes, visible=launch)
-    if config != LEGACY:
+    if config == CONFIG:
+        result.update(reductions=stages, fixed_axes=fixed)
+    elif config == SINGLE:
         result.update(reduction_dtype=reduction_dtype, fixed_axes=fixed)
     return result
 

@@ -8,7 +8,7 @@ from kernelagent.benchmarking.costs import CACHES
 from benchmarks.evaluate_feedback import workload
 from copy import deepcopy
 from pathlib import Path
-from tests.support.compiler import Simulated, cli_reply, simulated
+from tests.support.compiler import Simulated, cli_reply, simulated, synthetic_clock, synthetic_samples
 from tests.support.source import frozen_profiler
 from unittest.mock import Mock, patch
 from uuid import uuid4
@@ -201,7 +201,7 @@ class CompilerSearchTests(unittest.TestCase):
 
             def timer(fn, *a, **kw):
                 if not getattr(fn, "__self__", None) and Path(fn.__code__.co_filename).name == "candidate.py":
-                    return [1.5]*5
+                    return synthetic_samples(1.5, a[1], **kw)
                 return self.timer(fn, *a, **kw)
 
             with self.subTest(kind=kind):
@@ -294,6 +294,7 @@ class CompilerSearchTests(unittest.TestCase):
         self.live_profile = source_task.profile_entry
         env = dict(cuda=True, compile_api=True, backends=["inductor"], triton={"simulated":"test"})
         self.launch = Mock(return_value=dict(failure="unavailable", kind="no_cuda", stage="setup"))
+        self.enterContext(synthetic_clock())
         for mock in (patch.object(deployment, "launch", self.launch),
                      patch.object(engine, "environment", return_value=env),
                      patch.object(engine, "prepare", side_effect=simulated),
@@ -320,8 +321,8 @@ class CompilerSearchTests(unittest.TestCase):
     def timer(fn, args, config, **kwargs):
         if getattr(fn, "__self__", None):
             fn.__self__.calls += engine.calls_per_arm(config)
-            return [1.] * 5
-        return [2.] * 5
+            return synthetic_samples(1., config, **kwargs)
+        return synthetic_samples(2., config, **kwargs)
 
     def test_resume_each_committed_boundary(self):
         for name in ("profile", "probe", "plan", "choice", "check-visible", "visible-aa-candidate-1",

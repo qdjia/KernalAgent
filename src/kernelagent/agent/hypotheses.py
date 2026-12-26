@@ -81,6 +81,8 @@ def request(source, goal, profile, options, budget, plan, history, decisions):
             actions[item["id"]].update(**program["visible"], axis=program["axis"], scopes=program["scopes"],
                                         steps=program["steps"], precision=program["config"]["precision"],
                                         target_kernels=1, elements=item["elements"])
+            if "reductions" in program:
+                actions[item["id"]]["reductions"] = program["reductions"]
         elif guided and kind in ("triton", "revision"):
             block = item["program"]["config"]["block"]
             n = item["elements"]
@@ -96,11 +98,13 @@ def request(source, goal, profile, options, budget, plan, history, decisions):
                                outcome=previous["outcome"], correct=check["passed"], error_kind=check.get("kind"),
                                execution={k: info[k] for k in ("actual", "kernels", "block", "jit_ms", "elapsed_ms") if k in info},
                                timing={k: timing[k] for k in ("quality", "baseline_ms", "candidate_ms", "speedup",
-                                                             "median_delta_ms", "threshold_ms", "verdict") if k in timing})
+                                                             "median_delta_ms", "threshold_ms", "verdict", "intervals") if k in timing})
     observed = sum(r["kernel_count"] for r in profile["rows"])
     extra = {}
+    if "timing" in plan:
+        extra["entry_protocol"] = dict(plan["timing"], block_size=plan.get("pilot", {}).get("selected") or plan["timing"]["block_size"])
     if guided:
-        extra = dict(sm_count=plan["sm_count"],
+        extra.update(sm_count=plan["sm_count"],
                      remaining_candidates=plan["limits"]["max_candidates"] - len(history),
                      baseline_kernels_per_call=observed / profile["repeats"])
         if history:

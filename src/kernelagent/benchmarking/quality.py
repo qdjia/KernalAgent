@@ -1,10 +1,51 @@
 """Empirical checks on comparable, ordered samples. No samples are discarded."""
 from collections import defaultdict
-from statistics import median
+from math import ceil, isfinite
+from statistics import correlation, median
 
 from kernelagent.agent.facts import INCONCLUSIVE
 
 SHIFT = 1.5
+
+
+def intervals(pairs, role):
+    """Per-call milliseconds from the same event-delimited blocks, not independent trials."""
+    cuda, submit, wall = [], [], []
+    for pair in pairs:
+        if "host_ms" not in pair:
+            return None
+        for side, events, clocks in zip(pair["order"], pair["samples_ms"], pair["host_ms"], strict=True):
+            if side == role:
+                cuda.extend(events)
+                for sent, synced in clocks:
+                    submit.append(sent)
+                    wall.append(synced)
+
+    def describe(values):
+        mid = median(values)
+        return dict(median=mid, mad=median(abs(v-mid) for v in values),
+                    p90=sorted(values)[ceil(.9*len(values))-1], low=min(values), high=max(values))
+
+    return dict(cuda_ms=describe(cuda), submission_ms=describe(submit), synchronized_ms=describe(wall),
+                correlation=correlation(cuda, submit) if min(len(set(cuda)), len(set(submit))) > 1 else None)
+
+
+def verify_intervals(pair, block):
+    wall = pair["gpu_wall_ms"]
+    if type(wall) not in (float, int) or not isfinite(wall) or wall <= 0:
+        raise ValueError("invalid pair wall time")
+    if sum(map(sum, pair["samples_ms"])) * block > wall + .001:
+        raise ValueError("event blocks exceed measured wall time")
+    if "host_ms" in pair:
+        total = 0.
+        for events, clocks in zip(pair["samples_ms"], pair["host_ms"], strict=True):
+            for _, (sent, synced) in zip(events, clocks, strict=True):
+                if not (type(sent) in (float, int) and type(synced) in (float, int)
+                        and 0 < sent <= synced and isfinite(synced)):
+                    raise ValueError("invalid host timing")
+                total += synced * block
+        if total > wall + .001:
+            raise ValueError("synchronized samples exceed pair wall time")
 
 
 def measurement_quality(pairs):

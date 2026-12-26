@@ -7,7 +7,7 @@ from time import perf_counter
 from kernelagent.analysis.graph import valid_time
 from kernelagent.benchmarking.experiment import load_object, save_result, save_text
 from kernelagent.benchmarking.pair import fingerprint
-from kernelagent.benchmarking.quality import measurement_quality, qualify
+from kernelagent.benchmarking.quality import measurement_quality, qualify, verify_intervals
 from kernelagent.benchmarking.rounds import NOISE_MULTIPLIER, evaluate
 from kernelagent.evidence.portfolio import sha256
 from kernelagent.optimization.rules import validate_source_filename
@@ -92,6 +92,16 @@ def measure_pairs(directory, name, functions, inputs, settings, context, progres
             started = perf_counter()
             execution = {}
             arms = []
+            host = []
+
+            def sample(fn, **kwargs):
+                if binding and "interval" in binding:
+                    clocks = []
+                    host.append(clocks)
+                    divisor = 1000 * settings["block_size"]
+                    kwargs["observe"] = lambda _, sent, wall: clocks.append([sent/divisor, wall/divisor])
+                return measure(fn, inputs, settings, **kwargs)
+
             if binding and "arms" in binding:
                 samples = []
                 for role in order:
@@ -104,17 +114,19 @@ def measure_pairs(directory, name, functions, inputs, settings, context, progres
             elif obj is not None:
                 before = obj.calls
                 costs = {"warmup_ms": 0.0}
-                samples = [measure(functions[role] if role == "baseline" else obj.fn, inputs, settings, costs=costs)
+                samples = [sample(functions[role] if role == "baseline" else obj.fn, costs=costs)
                            for role in order]
                 execution = dict(dispatches=obj.calls-before, graphs=obj.graphs, **costs)
                 if hasattr(obj, "hashes"):
                     execution["binaries"] = sorted(obj.hashes)
             else:
-                samples = [measure(functions[role], inputs, settings) for role in order]
+                samples = [sample(functions[role]) for role in order]
             result = {"id": pair_id, "phase": phase, "order": order, "samples_ms": samples,
                       "medians_ms": [median(row) for row in samples]}
             if execution:
                 result["execution"] = execution
+            if host:
+                result["host_ms"] = host
             if arms:
                 result["arms"] = arms
             if binding is not None:
@@ -329,6 +341,10 @@ def verify_pair_record(pair, pair_id, phase, order, binding, samples):
     elif "execution" in pair:
         raise ValueError("unexpected compiler counters")
     verify_pair_samples(pair, samples, pair_id)
+    if ("interval" in binding) != ("host_ms" in pair):
+        raise ValueError("measurement clocks differ from protocol")
+    if "interval" in binding:
+        verify_intervals(pair, binding["interval"]["calls_per_sample"])
     if "arms" in binding:
         expected = [arm_record([binding, pair_id], j, binding["arms"][role]["symbol"],
                                binding["arms"][role]["binary"], 1, binding["calls_per_arm"], pair["samples_ms"][j])

@@ -7,7 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from benchmarks import agent_metrics, evaluate_triton as study
+from benchmarks import agent_metrics, device_control, evaluate_triton as study, row_protocol
 from kernelagent.agent import hypotheses
 from kernelagent.agent.decision import CallJournal
 from kernelagent.agent.model_api import ModelReply, model_settings
@@ -19,7 +19,7 @@ from kernelagent.evidence.verify import verify_cost_scope
 from kernelagent.optimization.reduction import verify_specializations
 from kernelagent.optimization.fusion import SCHEDULED, configured, emit, fusion_candidate, lower, revise
 from kernelagent.runtime import inductor as engine
-from kernelagent.runtime.trials import calibrate_timing
+from kernelagent.runtime.trials import calibrate_timing, verify_pair_record
 
 
 class PlanningTests(unittest.TestCase):
@@ -226,11 +226,13 @@ class LoweringTests(unittest.TestCase):
         sub["arguments"][0].reverse()
         total.update(operator="aten.sum.dim_IntList",
                      arguments=[[{"ref": "n1.0"}, {"list": [-1]}, True], {"dict": [["dtype", "torch.float16"]]}])
-        for version in (11, 12):
+        for version in (11, 12, 13):
             plan = dict(entry="op", compiler=dict(version=version))
             program = fusion_candidate(source, plan, [dict(graph=self.graph)], {})["program"]
             code = emit(program)
-            self.assertEqual("tl.where(mask, v2.to(tl.float16)" in code, version == 12)
+            self.assertEqual("tl.where(mask, v2.to(tl.float16)" in code, version >= 12)
+            if version == 13:
+                self.assertEqual(program["reductions"], [dict(output=3, operand=2, op="sum", cast="float16", identity="zero")])
             self.assertEqual(program.get("reduction_dtype"), "float16" if version == 12 else None)
 
     def test_feedback_changes_action_with_identical_plan(self):
@@ -443,6 +445,39 @@ class DirectEvidenceTests(unittest.TestCase):
                 pairs[label].append(dict(binding=binding, id=f"{label}/{key}", phase=phase, order=order, arms=arms,
                                          gpu_wall_ms=100, samples_ms=samples, medians_ms=[r[0] for r in samples]))
         return dict(spec=spec, checks=checks, pairs=pairs), plan, summary
+
+    def test_clock_and_mode_binding(self):
+        spec = dict(timing=dict(block_size=4))
+        binding = device_control.binding(spec, {}, "graph", "eager", "triton")
+        samples = [[.001, .003], [.001, .003]]
+        pair = dict(binding=binding, id="pair", phase="ab", order=["baseline", "candidate"],
+                    gpu_wall_ms=.07, samples_ms=samples, medians_ms=[.002, .002],
+                    host_ms=[[[.001, .002], [.002, .004]]]*2)
+
+        def verify(value):
+            verify_pair_record(value, "pair", "ab", pair["order"], binding, 2)
+
+        verify(pair)
+        summary = device_control.intervals([pair], "candidate")
+        self.assertAlmostEqual(summary["correlation"], 1.)
+        self.assertEqual(summary["cuda_ms"]["p90"], .003)
+        for changes in (dict(gpu_wall_ms=-1), dict(gpu_wall_ms=float("inf")), dict(gpu_wall_ms=.01),
+                        dict(host_ms=[[[2, 1]]*2]*2), dict(host_ms=[[[.001, .005]]*2]*2),
+                        dict(binding=device_control.binding(spec, {}, "graph_copy", "eager", "triton"))):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                verify(dict(pair, **changes))
+        del pair["host_ms"]
+        with self.assertRaises(ValueError):
+            verify(pair)
+
+    def test_unbound_or_reordered_crossover(self):
+        rows = [dict(label=label, choice=choice, context="fake") for i, label in enumerate(row_protocol.LOADS)
+                for choice in row_protocol.sequence(i)]
+        with self.assertRaisesRegex(ValueError, "unbound"):
+            row_protocol.select(rows)
+        for changed in (rows[:-1], rows[::-1], rows + rows[:1]):
+            with self.assertRaisesRegex(ValueError, "reordered"):
+                row_protocol.select(changed, checks={})
 
     def test_complete_and_partial_controls(self):
         self.assertEqual(len(study.verify_direct(*self.fixture())), 3)

@@ -85,6 +85,8 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
                 conditions["sm_count"] = torch.cuda.get_device_properties(torch.cuda.current_device()).multi_processor_count
             conditions.update(contract=job["compiler"]["version"] + 5, compiler=job["compiler"],
                               alternates=witness_plan(inputs_settings, conditions["input_digests"]))
+            if conditions["contract"] >= 18:
+                conditions["timing"] = {k: inputs_settings[k] for k in ("warmup", "samples", "block_size", "rounds")}
         context = fingerprint(conditions)
         path = directory / "selection.json"
         if stored_plan is not None:
@@ -311,7 +313,7 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
                 update("benchmarking")
                 for case, inputs, digests in cases:
                     binding = pair_binding(context, item["id"], code_hash, case["name"], digests,
-                                           checks[case["name"]], inputs_settings)
+                                           checks[case["name"]], inputs_settings, conditions["contract"])
 
                     if compiled and obj is None:
                         binary = check["execution"].get("binary") if conditions["contract"] >= 11 else None

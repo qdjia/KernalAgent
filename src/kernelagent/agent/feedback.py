@@ -4,6 +4,7 @@ from hashlib import sha256
 from statistics import median
 
 from kernelagent.benchmarking.pair import fingerprint
+from kernelagent.benchmarking.quality import intervals
 from kernelagent.analysis.execution import execution_facts, same_execution
 from kernelagent.optimization.generation import apply_edits, ast_id
 
@@ -180,6 +181,8 @@ def observation(item, choice, trial, code, trace, *, include_grid=False):
         row["timing"] = dict(paired_facts(result), baseline_ms=result["baseline_ms"], candidate_ms=result["candidate_ms"],
                              speedup=result["speedup"], quality=result["quality"]["status"],
                              issues=sorted({issue["kind"] for issue in result["quality"]["issues"]}))
+        if "host_ms" in result["pairs"][0]:
+            row["timing"]["intervals"] = {arm: intervals(result["pairs"], arm) for arm in ("baseline", "candidate")}
     if trace is not None:
         scene = trace["scenarios"]["visible"]
         row["execution"] = {"same_signature": same_execution(scene["baseline"], scene["candidate"]),

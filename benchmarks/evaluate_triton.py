@@ -43,7 +43,8 @@ NEGATIVE = {
 }
 BUDGET = dict(max_candidates=1, compile_budget=1, expected_calls=100000, pair_budget=18)
 TIMING = dict(warmup=24, samples=21, block_size=16, rounds=3, rtol=.001, atol=.0001)
-ROW_TIMING = dict(TIMING, warmup=128, block_size=64)
+WARM_TIMING = dict(TIMING, warmup=128)
+ROW_TIMING = dict(WARM_TIMING, block_size=64)
 CONTRACT = engine.POLICY_VERSION + 5
 
 
@@ -112,46 +113,52 @@ def backend_exclusions(plan, summary, spec):
             "triton": engine.direct_unavailable(env) or (None if spec["symbol"] else summary["selection"]["reason"])}
 
 
-def contrast(folder, summary):
-    """Direct paired control on public Visible, independent of winner selection."""
-    import torch
-
-    plan = load_object(folder / "plan.json")["result"]
-    spec = control_spec(plan, summary)
+def prepare_controls(folder, summary, plan, spec):
     case = spec["scenario"]
     args, digests = inputs_for(case)
     if digests != spec["inputs"]:
         raise ValueError("contrast input mismatch")
     original = folder / "original.py"
     base = load_entry(original.read_text("utf8"), original, plan["entry"])
-    checks, pairs = {}, {}
+    checks = {}
     functions = {"eager": base}
     objects = {}
-    with execution_lock(Path.home()/".kernelagent/gpu-benchmark.lock"), torch.no_grad(), TemporaryDirectory() as temp:
-        if sysinfo() != plan["runtime"] or plan["environment"] and engine.environment() != plan["environment"]:
-            raise ValueError("direct control environment differs from the frozen workload")
-        for name, reason in backend_exclusions(plan, summary, spec).items():
-            if reason:
-                checks[name] = dict(unavailable=reason)
-                continue
-            kernel = spec["symbol"] if name == "triton" else None
-            config = dict(spec["timing"], case=validation_case(plan, case), kernel=kernel)
-            identity = fingerprint([spec, name])
-            if kernel:
-                path = folder / summary["attempts"][0]["folder"] / "candidate.py"
-                fn = load_entry(path.read_text("utf8"), path, plan["entry"], kernel=kernel)
-                check, obj = engine.prepare(base, fn, args, config, identity)
-            else:
-                from torch._inductor.utils import run_and_get_code
-                (check, obj), sources = run_and_get_code(engine.prepare, base, base, args, config, identity)
-                if check["passed"]:
-                    if not sources:
-                        raise ValueError("missing generated Inductor code")
-                    check["execution"]["code_sha256"] = fingerprint(sources)
-            checks[name] = check
+    if sysinfo() != plan["runtime"] or plan["environment"] and engine.environment() != plan["environment"]:
+        raise ValueError("direct control environment differs from the frozen workload")
+    for name, reason in backend_exclusions(plan, summary, spec).items():
+        if reason:
+            checks[name] = dict(unavailable=reason)
+            continue
+        kernel = spec["symbol"] if name == "triton" else None
+        config = dict(spec["timing"], case=validation_case(plan, case), kernel=kernel)
+        identity = fingerprint([spec, name])
+        if kernel:
+            path = folder / summary["attempts"][0]["folder"] / "candidate.py"
+            fn = load_entry(path.read_text("utf8"), path, plan["entry"], kernel=kernel)
+            check, obj = engine.prepare(base, fn, args, config, identity)
+        else:
+            from torch._inductor.utils import run_and_get_code
+            (check, obj), sources = run_and_get_code(engine.prepare, base, base, args, config, identity)
             if check["passed"]:
-                functions[name] = obj.fn
-                objects[name] = obj
+                if not sources:
+                    raise ValueError("missing generated Inductor code")
+                check["execution"]["code_sha256"] = fingerprint(sources)
+        checks[name] = check
+        if check["passed"]:
+            functions[name] = obj.fn
+            objects[name] = obj
+    return args, functions, objects, checks
+
+
+def contrast(folder, summary):
+    """Direct paired control on public Visible, independent of winner selection."""
+    import torch
+
+    plan = load_object(folder / "plan.json")["result"]
+    spec = control_spec(plan, summary)
+    pairs = {}
+    with execution_lock(Path.home()/".kernelagent/gpu-benchmark.lock"), torch.no_grad(), TemporaryDirectory() as temp:
+        args, functions, objects, checks = prepare_controls(folder, summary, plan, spec)
         for left, right in CONTRASTS:
             if left not in functions or right not in functions:
                 continue
@@ -190,13 +197,8 @@ def contrast(folder, summary):
     return dict(spec=spec, checks=checks, pairs=pairs)
 
 
-def verify_direct(direct, plan, summary):
-    spec = control_spec(plan, summary)
-    if (not direct or direct.get("spec") != spec or set(direct) != {"spec", "checks", "pairs"}
-            or set(direct["checks"]) != {"inductor", "triton"}):
-        raise ValueError("missing or mismatched three-backend control")
+def verified_backends(spec, checks, plan, summary):
     timing = spec["timing"]
-    checks = direct["checks"]
     artifacts = {"eager": spec["original"]}
     case = validation_case(plan, spec["scenario"])
     for name, reason in backend_exclusions(plan, summary, spec).items():
@@ -219,6 +221,17 @@ def verify_direct(direct, plan, summary):
                 if visible["passed"] and visible["execution"]["binary"] != artifact:
                     raise ValueError("control binary differs from the visible candidate")
             artifacts[name] = artifact
+    return artifacts
+
+
+def verify_direct(direct, plan, summary):
+    spec = control_spec(plan, summary)
+    if (not direct or direct.get("spec") != spec or set(direct) != {"spec", "checks", "pairs"}
+            or set(direct["checks"]) != {"inductor", "triton"}):
+        raise ValueError("missing or mismatched three-backend control")
+    timing = spec["timing"]
+    checks = direct["checks"]
+    artifacts = verified_backends(spec, checks, plan, summary)
     expected = {a+"-"+b: (a,b) for a,b in CONTRASTS if a in artifacts and b in artifacts}
     if set(direct["pairs"]) != expected.keys():
         raise ValueError("incomplete or unexpected direct controls")
@@ -287,7 +300,7 @@ def replay(root, tasks):
         tasks = {k:v for k,v in tasks.items() if k not in ("control_version", "contract")}
     elif "contract" not in frozen:
         tasks = {k:v for k,v in tasks.items() if k != "contract"}
-    elif frozen["contract"] in (14, 15, 16):
+    elif frozen["contract"] in (14, 15, 16, 17):
         tasks = dict(tasks, contract=frozen["contract"])
     if tasks != frozen:
         raise ValueError("suite definition changed")

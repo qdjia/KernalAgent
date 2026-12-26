@@ -132,7 +132,7 @@ def verify_trial(bundle, trial, item, syntax, code, filename, plan, context, inp
                 raise ValueError("trial contradicts sealed runtime rebuild")
         if not failure and label not in measurements:
             continue
-        binding = pair_binding(context, candidate, trial["candidate_sha256"], label, digests, check, inputs)
+        binding = pair_binding(context, candidate, trial["candidate_sha256"], label, digests, check, inputs, plan["contract"])
         if failure:
             schedule = list(pair_schedule(label, inputs["rounds"]))
             prefix = trial["discarded_pairs"]
@@ -312,6 +312,8 @@ def verify_search(bundle, summary, names, *, publishing=False):
     if "alternates" in plan:
         witness_plan(inputs, plan["input_digests"], sealed=plan["alternates"])
     validated_inputs = validate_inputs(load_object(bundle / "input-spec.json"), syntax, summary["entry"])
+    if plan["contract"] >= 18 and plan["timing"] != {k: validated_inputs[k] for k in ("warmup", "samples", "block_size", "rounds")}:
+        raise ValueError("measurement protocol differs")
     pilot_files = {name for name in names if name.startswith("pairs/pilot-")}
     if plan.get("compiler", {}).get("calibrate") and catalog["eligible"]:
         pilot = calibrate_timing(bundle, validated_inputs, fingerprint({k:v for k,v in plan.items() if k != "pilot"}))

@@ -241,11 +241,27 @@ uv run --no-sync kernelagent optimize verify "results/$id.zip"
 
 从契约 16 起支持连续 CUDA FP16/FP32 矩阵上的单个末轴 `sum` 或 `mean`，要求 `keepdim=True`。输入可包含多个 `[B,N]`、行值 `[B,1]`、特征 `[N]` 或 `[1,N]` 和源码中的标量常量。输出为新分配的 `[B,N]` 或 `[B,1]`。根据 ATen 依赖传播广播方向，可组合平方、rsqrt、sqrt、reciprocal 和上述逐元素运算。每行一个 program，固定 4 warps，BLOCK 为覆盖实际列数的最小 2 次幂，宽度 1–4096。归约前重新屏蔽无效列，FP32 累加，mean 除以实际列数。契约 17 的生成器按 `dtype=` 先转换每个有效元素，再以 FP32 累加，按结果类型舍入。逐元素 FP16 节点也分别舍入。归约顺序变化可能在半精度边界放大误差，仍须通过原数值门槛。契约 16 的旧证据按原算法复算，不应据此采用旧版显式半精度归约。
 
-输入角色和 dtype 从 Visible 冻结。运行时按每个场景实际行数与宽度分派并核对二进制。多个矩阵在 Visible 只有一行或一列时，固定该单例轴，不向其他尺寸推断有歧义的角色。暂不支持多次归约、任意轴、未展开的模块依赖或动态标量参数。自动推断不支持的表达式可用 `--inputs` 指定三组场景。
+输入角色和 dtype 从 Visible 冻结。运行时按每个场景实际行数与宽度分派并核对二进制。多个矩阵在 Visible 只有一行或一列时，固定该单例轴，不向其他尺寸推断有歧义的角色。暂不支持跨行、相互独立或三次以上的归约、带索引的 max、未展开的模块依赖和动态标量参数。自动推断不支持的表达式可用 `--inputs` 指定三组场景。
 
 `--rows` 使用 [Transformers 4.57.6 的 LlamaRMSNorm.forward](https://github.com/huggingface/transformers/blob/v4.57.6/src/transformers/models/llama/modeling_llama.py#L53)（Apache-2.0），将权重提为参数，固定默认 epsilon 为 1e-6。使用合成张量，测量完整算子入口。另有六个不同计算或布局组合和一个跨行负例。三组各 8 项，最多 24 次真实请求，预检计入原组。每项最多两候选、两编译方案、36 个配对，预计每场景调用 10 万次。本组采用 128 次预热、21 个样本、每样本 64 次调用、三轮 A/A 和交替 A/B。预热后同步。同一流的 CUDA Events 夹住完整入口调用块，结束事件同步后将毫秒数除以 64。区间可包含主机提交间隙。单核活动、编译、首次调用和搜索墙钟分开记录。
 
-计时协议对照用四个冻结负载各正反序执行一次。按稳定数、稳定且噪声阈值小于两侧延迟的数量、阈值相对基线的中位数、配对墙钟排序，不按加速比选。已有本地 `kb1` 和 `kaf` 归档时可运行 `uv run --no-sync python -m benchmarks.row_protocol results/protocol.json --collect results`。去掉 `--collect results` 只复算。此命令不改变正式实验设置。
+契约 18 沿 Graph V2 的实际依赖支持最多两次串联末轴归约。第二次必须读取依赖第一次的矩阵值。显式稳定 Softmax 依次执行 `amax → sub → exp → sum → div`，最大值用负无穷屏蔽越界列，求和前再次屏蔽为零。保持源码的转换和舍入顺序，不自动平移未减最大值的表达式。仅验证有限输入和有限输出，NaN、全负无穷行、零分母等不在适用范围。标准库 Softmax 单独对照。
+
+`--dual` 固定 10 项 × Local / Planner / Feedback，沿用每项预算，最多 30 次真实请求。九项为合成数据。Decode 从 [SmolLM2 冻结层输入](portfolio/source-eager-attention/evidence.zip) 恢复 [Transformers 4.57.6 eager_attention_forward 第 189 行](https://github.com/huggingface/transformers/blob/v4.57.6/src/transformers/models/llama/modeling_llama.py#L189)（Apache-2.0）前的已掩码 logits。先核对 FP32 Softmax 转回 FP16 与归档权重完全相等，再按头将 9×129 切成三个互不重叠的 3×129 分区。只测归一化片段，三组来自同一条消息。压缩数值只在本地证据里，模型只见公开布局、源码和执行事实。
+
+计时对照用四个冻结负载各跑正反序。仅用正序选择，限制在最低配对墙钟的 1.5 倍内，依次优先可分辨数、稳定数、较低相对噪声和较少时间。可分辨要求稳定且阈值低于两侧延迟。反序只作独立复测。已有本地 `kb1` 和 `kaf` 归档时可运行 `uv run --no-sync python -m benchmarks.row_protocol results/protocol.json --collect results`，去掉 `--collect results` 只复算。历史无轮次标识的协议仅接受已知冻结序列。校验能发现证据矛盾，不能证明采集来源真实。
+
+双归约实验以 128 次预热、21 个样本、每块 16 次调用、三轮配对计时。每块记录同一流的事件间隔、主机提交到结束事件入队、等待结束事件同步并读取时间后的墙钟，均折算每次调用。普通入口含分派和输出分配，事件间隔可能含提交空隙。三个时间范围重叠，不相加。Profiler 单独确认活动。Graph 诊断限可信纯函数、固定形状和地址，输出仅在下次重放前有效。`graph` 不含输入复制，`graph_copy` 包含原位刷新。只在相同模式内比较，捕获成本另列。图结果、冷缓存和缓存复用诊断都不能替代 Final。
+
+```powershell
+# 新建实验会按 .env 配置调用模型。预检计入原组
+uv run --no-sync --env-file .env python -m benchmarks.evaluate_agent results/dual --dual --first
+uv run --no-sync --env-file .env python -m benchmarks.evaluate_agent results/dual --dual --live --cache-check
+uv run --no-sync python -m benchmarks.device_control results/dual/softmax-0-local.zip results/control.json --native --collect
+# 离线复算
+uv run --no-sync python -m benchmarks.evaluate_agent results/dual --dual --replay --cache-check
+uv run --no-sync python -m benchmarks.device_control results/dual/softmax-0-local.zip results/control.json --native
+```
 
 ```powershell
 # 在上述编译环境中。前两条允许使用配置的模型，最后一条只读

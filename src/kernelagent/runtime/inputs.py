@@ -5,13 +5,18 @@ import math
 import re
 import sys
 
-from kernelagent.capture.attention_input import tensor_bytes
+from kernelagent.capture.attention_input import tensor_bytes, tensor_payload
 from kernelagent.capture.replay import capture_metadata, captured_digests, restore_arguments, restore_capture
 from kernelagent.optimization.rules import parse_entry
 from kernelagent.analysis.graph import Invocation, UnsupportedGraph, VERSION
 from kernelagent.benchmarking.pair import fingerprint
 
 DTYPES = {"float16", "bfloat16", "float32", "bool", "int64"}
+
+
+def packed_matrix(spec):
+    return tensor_payload(dict(shape=spec["shape"], stride=[spec["shape"][1], 1],
+                               dtype=spec["dtype"], data=spec["data"]))
 
 
 def validate_inputs(raw, source, entry):
@@ -56,7 +61,7 @@ def validate_inputs(raw, source, entry):
                 if type(spec["scalar"]) not in (float, bool, int) or not math.isfinite(spec["scalar"]):
                     raise ValueError(f"{label}: invalid scalar")
                 continue
-            if not isinstance(spec, dict) or set(spec) - {"distribution", "high", "layout"} != {"shape", "dtype", "device"}:
+            if not isinstance(spec, dict) or set(spec) - {"distribution", "high", "layout", "data"} != {"shape", "dtype", "device"}:
                 raise ValueError(f"{label}: each argument requires shape, dtype and device")
             shape, dtype = spec["shape"], spec["dtype"]
             if spec["device"] != "cuda" or not isinstance(dtype, str) or dtype not in DTYPES:
@@ -65,6 +70,10 @@ def validate_inputs(raw, source, entry):
                 raise ValueError(f"{label}: shape requires 1–5 positive integer dimensions")
             if spec.get("layout", "contiguous") not in ("contiguous", "strided"):
                 raise ValueError("invalid input layout")
+            if "data" in spec:
+                if len(spec) != 4 or len(shape) != 2 or dtype not in ("float16", "float32") or "final" not in raw:
+                    raise ValueError("expected a contiguous replay matrix with independent inputs")
+                packed_matrix(spec)
             dist = spec.get("distribution", "normal")
             if dtype == "int64":
                 if dist != "index" or type(spec.get("high")) is not int or not 0 < spec["high"] < 2**63:
@@ -79,7 +88,7 @@ def validate_inputs(raw, source, entry):
         normalized.append(case)
     if "final" in raw:
         if any("capture" in c for c in normalized) or len({c["seed"] for c in normalized}) != 3:
-            raise ValueError("independent synthetic inputs require three distinct seeds")
+            raise ValueError("independent inputs require three distinct seeds")
         settings["final"] = normalized.pop()
     settings["scenarios"] = normalized
     return settings
@@ -111,7 +120,9 @@ def inputs_for(case, device="cuda"):
             continue
         shape, dtype = spec["shape"], spec["dtype"]
         dist = spec.get("distribution")
-        if dtype == "int64":
+        if "data" in spec:
+            cpu = torch.frombuffer(bytearray(packed_matrix(spec)), dtype=getattr(torch, dtype)).reshape(shape)
+        elif dtype == "int64":
             cpu = torch.randint(spec["high"], shape, generator=generator)
         else:
             raw = torch.randn(shape, dtype=torch.float32, generator=generator)
@@ -181,7 +192,7 @@ def replacement(x, case, index, variant):
         value = (x + 1 + variant) % spec["high"]
     elif x.is_floating_point() and "seed" in case:
         seed = case["seed"] ^ (0x51A7E + index + variant * MAX_WITNESSES)
-        (value,), (digest,) = inputs_for(dict(args=[spec], seed=seed), "cpu")
+        (value,), (digest,) = inputs_for(dict(args=[{k: v for k, v in spec.items() if k != "data"}], seed=seed), "cpu")
         return value, digest
     elif x.is_floating_point():
         value = torch.where(x == .5, x * .5, x * .75 + .125)
@@ -202,6 +213,9 @@ def witness_plan(settings, digests, *, sealed=None):
             if actual != digests[name]:
                 raise ValueError("input changed before witness planning")
         else:
+            for spec, digest in zip(case["args"], digests[name], strict=True):
+                if "data" in spec and hashlib.sha256(packed_matrix(spec)).hexdigest() != digest:
+                    raise ValueError("replayed matrix digest differs")
             indexed = {r["index"]: r for r in sealed[name]}
         for index in witness_indices(case)[:MAX_WITNESSES]:
             if sealed is None:
@@ -549,10 +563,10 @@ def execution_totals(records):
             "device_copy_or_set_events": len(records) - len(kernels) if records else None}
 
 
-def measure_entry(function, inputs, settings, *, costs=None):
+def measure_entry(function, inputs, settings, *, costs=None, observe=None):
     from kernelagent.benchmarking.timing import measure
 
     block = settings["block_size"]
     samples = measure(function, inputs, warmup=settings["warmup"], samples=settings["samples"],
-                      block_size=block, costs=costs)
+                      block_size=block, costs=costs, observe=observe)
     return [value / block for value in samples]

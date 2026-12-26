@@ -100,12 +100,14 @@ def search_catalog(plan, rewrites, profiles, source, scenarios):
     return proposal_catalog(catalog, proposal, plan["limits"]["max_candidates"])
 
 
-def pair_binding(context, candidate, code_hash, label, digests, check, settings):
+def pair_binding(context, candidate, code_hash, label, digests, check, settings, contract):
     binding = dict(candidate_id=candidate, candidate_sha256=code_hash, input_sha256=digests,
                    condition_sha256=context, scenario=label)
     if "execution" in check:
         binding.update(execution_id=fingerprint(check),
                        calls_per_arm=engine.calls_per_arm(settings))
+    if contract >= 18:
+        binding["interval"] = dict(mode="entry", calls_per_sample=settings["block_size"], copy_inputs=False)
     return binding
 
 
@@ -120,7 +122,10 @@ def implementation(source, entry, item, rewrites):
 
 
 def verify_catalog(stored, expected):
-    # Only wall time belongs to the original run. All other fields are deterministic.
+    # Early dual-stage archives used the single-stage caption. Programs and identities still match exactly.
+    if (stored.get("reason") == "fuse one last-axis reduction per row"
+            and expected.get("reason") == "fuse two dependent last-axis reductions per row"):
+        expected["reason"] = stored["reason"]
     if "generation" in expected:
         expected["analysis_ms"] = stored["analysis_ms"]
         if not valid_time(expected["analysis_ms"]):

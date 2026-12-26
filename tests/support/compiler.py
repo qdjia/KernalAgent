@@ -2,12 +2,30 @@ import io
 import json
 import subprocess
 import sys
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
+from itertools import count
 from kernelagent import main
 from pathlib import Path
 from time import sleep
 from unittest.mock import patch
 from kernelagent.runtime import inductor as engine, trials as source_task
+
+
+@contextmanager
+def synthetic_clock():
+    # Simulated CUDA samples and enclosing task costs need the same time base.
+    tick = count(1).__next__
+    with (patch.object(source_task, "perf_counter", tick), patch("kernelagent.agent.runner.perf_counter", tick),
+          patch("kernelagent.agent.search.perf_counter", tick)):
+        yield
+
+
+def synthetic_samples(ms, settings, *, observe=None, **kwargs):
+    if observe:
+        block = ms * settings["block_size"]
+        for _ in range(settings["samples"]):
+            observe(block, block * 900, block * 1001)
+    return [ms] * settings["samples"]
 
 
 def cli_reply(action, reply, *args):

@@ -14,7 +14,7 @@ from kernelagent.optimization import fusion, reduction
 from kernelagent.runtime.inputs import MAX_WITNESSES, witness_indices
 from kernelagent.runtime.triton import Direct, launch_block, row_anchor, symbol
 
-POLICY_VERSION = 12
+POLICY_VERSION = 13
 CONFIG = dict(backend="inductor", mode="default", fullgraph=True, dynamic=False)
 
 
@@ -424,7 +424,9 @@ def expand(catalog, plan, visible, source=None):
     if direct or compiled and compiled[0]["implementation"] == "triton":
         catalog["reason"] = reason or fusion_reason or "fuse the complete visible pointwise chain before library compilation"
         if compiled and compiled[0]["strategy"] == "row_fusion":
-            catalog["reason"] = "fuse one last-axis reduction per row"
+            stages = compiled[0]["program"].get("reductions", ())
+            catalog["reason"] = ("fuse two dependent last-axis reductions per row" if len(stages) == 2
+                                 else "fuse one last-axis reduction per row")
     if compiled and plan.get("proposal"):
         catalog["mixed"] = True
     return catalog

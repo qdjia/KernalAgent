@@ -79,7 +79,7 @@ def run_source_search(directory, job, source_path, inputs_path, *, measure, back
         if "compiler" in job:
             if not (staged and independent):
                 raise ValueError("compiled search requires independent staged inputs")
-            if job["compiler"]["version"] not in range(3, 11):
+            if job["compiler"]["version"] not in range(3, engine.POLICY_VERSION + 1):
                 raise ValueError("legacy compile checks are replay-only; submit a new run")
             if job["compiler"]["version"] >= 8:
                 conditions["sm_count"] = torch.cuda.get_device_properties(torch.cuda.current_device()).multi_processor_count

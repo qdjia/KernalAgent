@@ -18,7 +18,8 @@ from kernelagent.agent.model_api import ChatBackend, ModelReply
 from kernelagent.benchmarking.experiment import load_object, save_result
 from kernelagent.benchmarking.pair import fingerprint
 from kernelagent.evidence.archive import export_source_zip
-from kernelagent.optimization.fusion import emit, lower
+from kernelagent.optimization import reduction
+from kernelagent.optimization.fusion import emit, lower, program_key
 from kernelagent.runtime import deployment, inductor, trials
 from kernelagent.runtime.inputs import load_entry
 from kernelagent.runtime.triton import Direct
@@ -208,6 +209,82 @@ class FusionTests(unittest.TestCase):
                         self.assertNotIn(result.data_ptr(), (a.data_ptr(), b.data_ptr()))
                         self.assertTrue(torch.equal(a, inputs[0][:n]) and torch.equal(b, inputs[1][:n]))
 
+    @isolated_profile
+    def test_row_programs_across_shapes_and_rounding(self):
+        from kernelagent.runtime.inputs import OutputMismatch, checked_call, profile_entry
+
+        with tempfile.TemporaryDirectory() as tmp, torch.no_grad():
+            path = Path(tmp) / "op.py"
+
+            def generate(expr, args):
+                source = "import torch\ndef op(x, w, r): return " + expr + "\n"
+                path.write_text(source)
+                base = load_entry(source, path, "op")
+                graph = profile_entry(base, path, args, graph=True)["graph"]
+                plan = lower(source, "op", graph, config=reduction.CONFIG)
+                return base, emit(plan), "_ka_" + program_key(plan)
+
+            def compile_fn(code, key):
+                target = path.with_name(f"{key}.py")
+                target.write_text(code)
+                return load_entry(code, target, "op", kernel=key)
+
+            def tensors(b, n, dtype):
+                return tuple(torch.randn(shape, dtype=dtype, device="cuda")
+                             for shape in ((b, n), (n,), (b, 1)))
+
+            settings = dict(rtol=.001, atol=.0001)
+            for dtype in (torch.float32, torch.float16):
+                args = tensors(7, 769, dtype)
+                expr = "x + ((x.float()+w+1).square().mean(-1, True)+1).rsqrt() * r"
+                base, code, key = generate(expr, args)
+                fn = compile_fn(code, key)
+                for seed, shape in enumerate(((1, 1), (7, 128), (256, 768), (127, 769), (513, 1024), (9, 2048), (3, 4096))):
+                    torch.manual_seed(seed)
+                    x, w, r = tensors(*shape, dtype)
+                    x[:3] = 0
+                    x[1:2] = 1e-6
+                    x[2:3] = -300
+                    actual = fn(x, w, r)
+                    torch.testing.assert_close(actual, base(x, w, r), **settings)
+                    self.assertNotEqual(actual.data_ptr(), x.data_ptr())
+                x, w, r = args
+                for bad in ((x.t().contiguous().t(), w, r), (x, w[:-1], r), (x, w, w), tensors(1, 4097, dtype)):
+                    with self.assertRaises(ValueError):
+                        fn(*bad)
+                for old, wrong in (("width * 1.0", "BLOCK * 1.0"), ("tl.where(mask,", "tl.where(col >= 0,"),
+                                   ("p1 + col, mask, other=0.", "p1 + row")):
+                    with self.subTest(fault=wrong):
+                        bad = compile_fn(code.replace(old, wrong), key)
+                        self.assertEqual(trials.check_candidate(base, bad, args, settings)["kind"], "numeric")
+                bad = compile_fn(code.replace("num_warps=4", "num_warps=8"), key)
+                check, _ = inductor.prepare(base, bad, args, dict(settings, kernel=key), "test")
+                self.assertEqual(check["kind"], "dispatch_mismatch")
+
+            args = tensors(5, 513, torch.float32)
+            for expr in ("(x+w).exp().sum(1, True)*r", "x + r * ((x+w).abs().mean(1, True)+1).sqrt().reciprocal()"):
+                base, code, key = generate(expr, args)
+                fn = compile_fn(code, key)
+                check, _ = inductor.prepare(base, fn, args, dict(settings, kernel=key), "test")
+                self.assertTrue(check["passed"], check)
+                case = dict(args=[dict(shape=list(x.shape)) for x in args])
+                inductor.validate_preparation(check, "test", case=case, kernel=key)
+                for k in ("width", "block", "grid", "num_warps", "activity"):
+                    changed = dict(check, execution=dict(check["execution"], **{k: 0}))
+                    with self.assertRaises(ValueError):
+                        inductor.validate_preparation(changed, "test", case=case, kernel=key)
+
+            base, code, key = generate("x + (x.half().float()-x).sum(-1,True)*100", args)
+            fn = compile_fn(code, key)
+            torch.testing.assert_close(fn(*args), base(*args), **settings)
+            bad = compile_fn(code.replace(".to(tl.float16)", ""), key)
+            self.assertEqual(trials.check_candidate(base, bad, args, settings)["kind"], "numeric")
+            for expr in ("x / x.mean(1, True)", "x + x.half().square().float().mean(1, True)"):
+                base, code, key = generate(expr, args)
+                for value in (float("nan"), float("inf"), 0 if "/" in expr else 300):
+                    with self.assertRaises(OutputMismatch):
+                        checked_call(compile_fn(code, key), (torch.full_like(args[0], value), *args[1:]))
+
     def test_committed_launches_and_persistent_restart_veto(self):
         def scene(name, seed):
             return dict(name=name, seed=seed, args=[dict(shape=[257, 129], dtype="float32", device="cuda")])
@@ -215,14 +292,16 @@ class FusionTests(unittest.TestCase):
         source = "import torch\ndef mix(t): return t.sigmoid() * t + 0.125\n"
         spec = dict(scenarios=[scene("visible", 7), scene("selection", 11)], final=scene("final", 13),
                     warmup=2, samples=5, block_size=2, rounds=2)
-        for backend, stage, boundary in (("auto", "resume", "visible-aa-candidate-1"),
-                                         ("triton", "fault", "visible-aa-candidate-1"),
-                                         ("triton", "resume", "check-visible")):
+        for backend, stage, boundary, code in (
+                ("auto", "resume", "visible-aa-candidate-1", source),
+                ("triton", "fault", "visible-aa-candidate-1", source),
+                ("triton", "resume", "check-visible", source),
+                ("triton", "resume", "visible-aa-candidate-1", "def mix(t): return t + (t+1).mean(-1, True)\n")):
             with self.subTest(backend=backend, boundary=boundary), tempfile.TemporaryDirectory() as root:
                 uid = uuid4().hex
                 service = Workbench(root)
                 with patch("kernelagent.workbench.service.subprocess.Popen"):
-                    service.submit_source(uid, "op.py", source, json.dumps(spec), "mix", "test", backend=backend,
+                    service.submit_source(uid, "op.py", code, json.dumps(spec), "mix", "test", backend=backend,
                                           max_candidates=1, compile_budget=1)
                 cmd = [sys.executable, "-m", "tests.gpu.test_fusion", root, uid]
                 subprocess.run([*cmd, boundary], check=True)

@@ -17,9 +17,11 @@ def revision_pairs(full_trial):
 
 def schedule_revision(parent, fact, policy, limits, attempts, available, *, sm_count=None):
     """Only a committed Visible observation may open one more launch configuration."""
-    block = parent["program"]["config"]["block"]
+    program = parent["program"]
+    launch = program.get("visible")
+    block = launch["block"] if launch else program["config"]["block"]
     n = parent["elements"]
-    grid = (n + block - 1) // block
+    grid = launch["grid"] if launch else (n + block - 1) // block
     strategy = policy["kernel_search"]
     need = revision_pairs(limits["pairs_per_candidate"])
     decision = dict(parent=parent["id"], evidence=fact["id"], block=block, grid=grid, elements=n,
@@ -27,6 +29,8 @@ def schedule_revision(parent, fact, policy, limits, attempts, available, *, sm_c
     outcome = fact["outcome"]
     if outcome not in MEASURED_OUTCOMES:
         reason = outcome
+    elif launch:
+        reason = "fixed_row_schedule"
     elif strategy == "single":
         reason = "single_shot"
     elif len(attempts) >= limits["max_candidates"]:
@@ -161,7 +165,8 @@ def observation(item, choice, trial, code, trace, *, include_grid=False):
     if "elements" in item:
         if include_grid:
             row["elements"] = item["elements"]
-        row.update(block=item["program"]["config"]["block"], parent=item.get("parent"))
+        program = item["program"]
+        row.update(block=program.get("visible", program["config"])["block"], parent=item.get("parent"))
     if proposal:
         row["edit"] = {k: proposal[k] for k in ("start_line", "end_line", "replacement")}
     elif not code:

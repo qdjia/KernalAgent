@@ -232,9 +232,9 @@ class Workbench:
                "mode": mode, "graph_version": VERSION, "search_version": 2, "quality_version": 1, "budget": limits["pair_budget"], "max_candidates": max_candidates,
                "pairs_per_candidate": limits["pairs_per_candidate"], "source_sha256": source_hash, "inputs_sha256": inputs_hash}
         if backend != "eager":
-            from kernelagent.runtime.inductor import policy
+            from kernelagent.runtime.inductor import POLICY_VERSION, policy
 
-            version = 10 if kernel_search else 4
+            version = POLICY_VERSION if kernel_search else 4
             job["compiler"] = policy(backend, expected_calls, compile_budget, version=version,
                                      kernel_search=kernel_search, calibrate=calibrate)
             if warning:

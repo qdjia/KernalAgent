@@ -1,6 +1,7 @@
 """Direct JIT execution. Triton is optional even when reading a dispatch record."""
 from time import perf_counter
 
+from kernelagent.optimization import reduction
 from kernelagent.optimization.fusion import CONFIG
 
 
@@ -15,6 +16,11 @@ def launch_block(name):
     return int(suffix) if marker else None
 
 
+def row_anchor(name):
+    _, marker, index = name.rpartition("_r")
+    return int(index) if marker else None
+
+
 class Direct:
     """Observe the generated wrapper's real non-warmup launches, including timed calls."""
 
@@ -27,11 +33,18 @@ class Direct:
         self.mismatch = False
         self.kernel = fn.__globals__[name]
         block = launch_block(name)
+        self.anchor = row_anchor(name)
         self.block = CONFIG["block"] if block is None else block
         run = type(self.kernel).run
 
         def observe(*args, **kwargs):
-            if args[-1] != self.block or kwargs["enable_fp_fusion"]:
+            if self.anchor is None:
+                matches = args[-1] == self.block
+            else:
+                rows, width = args[self.anchor].shape
+                matches = (kwargs["grid"] == (rows,) and args[-2:] == (width, 1 << (width - 1).bit_length())
+                           and kwargs["num_warps"] == reduction.WARPS)
+            if not matches or kwargs["enable_fp_fusion"]:
                 self.mismatch = True
                 raise RuntimeError("Triton launch differs from frozen schedule")
             binary = run(self.kernel, *args, **kwargs)
@@ -58,15 +71,21 @@ class Direct:
 
         prepare = "_prepare_" if self.fn.__name__ == "_prepare" else "_prepare"
         out, n, grid = self.fn.__globals__[prepare](*args)
+        options = {}
+        schedule = {}
+        if self.anchor is not None:
+            schedule = reduction.schedule(args[self.anchor].shape)
+            self.block = schedule["block"]
+            options["num_warps"] = schedule["num_warps"]
         hits = []
         previous = knobs.compilation.listener
         start = perf_counter()
         try:
             knobs.compilation.listener = lambda **kw: hits.append(kw["cache_hit"])
-            binary = self.kernel.warmup(*args, out, n, self.block, grid=grid, enable_fp_fusion=False)
+            binary = self.kernel.warmup(*args, out, n, self.block, grid=grid, enable_fp_fusion=False, **options)
         except CompilationError as exc:
             raise RuntimeError("Triton compilation failed") from exc
         finally:
             knobs.compilation.listener = previous
-        return dict(jit_ms=(perf_counter() - start) * 1000, binary=binary.hash,
+        return dict(jit_ms=(perf_counter() - start) * 1000, binary=binary.hash, **schedule,
                     cache="memory" if not hits else "disk" if all(hits) else "compiled")

@@ -10,10 +10,11 @@ from kernelagent.analysis.activity import capture_trace, read_trace
 from kernelagent.analysis.graph import valid_time
 from kernelagent.benchmarking.costs import assessment, cache_state, economics, research_break_even
 from kernelagent.benchmarking.pair import fingerprint
-from kernelagent.optimization import fusion
+from kernelagent.optimization import fusion, reduction
 from kernelagent.runtime.inputs import MAX_WITNESSES, witness_indices
-from kernelagent.runtime.triton import Direct, launch_block, symbol
+from kernelagent.runtime.triton import Direct, launch_block, row_anchor, symbol
 
+POLICY_VERSION = 11
 CONFIG = dict(backend="inductor", mode="default", fullgraph=True, dynamic=False)
 
 
@@ -258,6 +259,12 @@ def validate_preparation(check, identity, *, case=None, legacy=False, kernel=Non
             or any(type(record[k]) is not int or record[k] < 0 for k in ("calls", "graphs"))
             or any(type(hit) is not bool for hit in record["cache_hits"])):
         raise ValueError("backend preparation identity or counters differ")
+    block = launch_block(kernel) if kernel else None
+    if kernel and (anchor := row_anchor(kernel)) is not None and (check["passed"] or "binary" in record):
+        schedule = reduction.schedule(case["args"][anchor]["shape"])
+        if any(type(record.get(k)) is not int or record[k] != v for k, v in schedule.items()):
+            raise ValueError("Triton row schedule differs from input")
+        block = schedule["block"]
     if check["passed"]:
         if not legacy:
             rows = check.get("witnesses", [])
@@ -274,7 +281,7 @@ def validate_preparation(check, identity, *, case=None, legacy=False, kernel=Non
                     or check["cross_call_error"] != max(w["error"] for w in rows)):
                 raise ValueError("missing or inconsistent alternate-input evidence")
         if kernel and (record["activity"] != [kernel] or record["kernels"] != 1
-                       or record.get("block") != launch_block(kernel)
+                       or record.get("block") != block
                        or record["cache"] not in ("disk", "memory", "compiled")
                        or not valid_time(record["jit_ms"]) or record["jit_ms"] > record["wrapper_ms"]
                        or len(bytes.fromhex(record["binary"])) != 32):
@@ -416,6 +423,8 @@ def expand(catalog, plan, visible, source=None):
     catalog["reason"] = reason or "full-graph Inductor plans ranked by visible kernel evidence"
     if direct or compiled and compiled[0]["implementation"] == "triton":
         catalog["reason"] = reason or fusion_reason or "fuse the complete visible pointwise chain before library compilation"
+        if compiled and compiled[0]["strategy"] == "row_fusion":
+            catalog["reason"] = "fuse one last-axis reduction per row"
     if compiled and plan.get("proposal"):
         catalog["mixed"] = True
     return catalog
@@ -474,7 +483,8 @@ def deployment_decision(plan, winner, process):
         if binaries := expected_binaries(plan, winner):
             result["binaries"] = binaries
         if plan["contract"] >= 12:
-            result["config"] = dict(fusion.SCHEDULED, block=launch_block(result["symbol"]))
+            result["config"] = (reduction.CONFIG if row_anchor(result["symbol"]) is not None
+                                else dict(fusion.SCHEDULED, block=launch_block(result["symbol"])))
     if plan["contract"] >= 7:
         fresh = assessment(process, result, plan["input_digests"], contract=plan["contract"])
         if fresh["scope"] == "rejected":

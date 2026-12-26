@@ -17,6 +17,7 @@ from kernelagent.optimization.catalog import (implementation, model_guidance, pa
 from kernelagent.optimization.generation import ast_id
 from kernelagent.optimization.proposals import (apply_proposal, context_record, proposal_request, validate_edit,
                                                 visible_evidence)
+from kernelagent.optimization.reduction import verify_specializations
 from kernelagent.optimization.rules import find_rewrites, rewrite_source
 from kernelagent.runtime import inductor as engine
 from kernelagent.runtime.inputs import validate_inputs, validation_case, witness_plan
@@ -260,7 +261,8 @@ def verify_search(bundle, summary, names, *, publishing=False):
     context = fingerprint(plan)
     if "run_id" in plan and plan["run_id"] != summary["run_id"]:
         raise ValueError("run_id differs from sealed plan")
-    if type(plan["contract"]) is not int or plan["contract"] not in range(2, 16) or plan["contract"] != summary.get("contract", 2):
+    if (type(plan["contract"]) is not int or not 2 <= plan["contract"] <= engine.POLICY_VERSION + 5
+            or plan["contract"] != summary.get("contract", 2)):
         raise ValueError("search correctness contract differs")
     if any(plan[key] != summary[key] for key in ("source_sha256", "inputs_sha256", "entry", "runtime", "limits")):
         raise ValueError("source search plan differs from summary")
@@ -417,6 +419,14 @@ def verify_search(bundle, summary, names, *, publishing=False):
         from kernelagent.runtime.intake import verify_intake
 
         winner = verify_intake(bundle, plan, summary, cases, context, winner)
+    programs = {i["id"]: i["program"] for i in catalog["eligible"] if i.get("strategy") == "row_fusion"}
+    for trial in attempts:
+        if program := programs.get(trial["candidate_id"]):
+            checks = dict(trial["correctness"])
+            final = summary["final_validation"]
+            if final.get("candidate_id") == trial["candidate_id"]:
+                checks["final"] = final["check"]
+            verify_specializations(program, inputs, checks)
     compiled = winner and "economics" in winner
     if ("process.json" in names) != bool(compiled and plan["contract"] >= 7):
         raise ValueError("deployment process check differs from selection")

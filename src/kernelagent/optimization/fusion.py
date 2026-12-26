@@ -1,4 +1,4 @@
-"""Lower one complete visible Graph V2 to a bounded pointwise program. No GPU imports."""
+"""Lower one complete visible Graph V2 to a bounded pointwise or row program. No GPU imports."""
 
 import ast
 import hashlib
@@ -6,6 +6,7 @@ import math
 import re
 
 from kernelagent.benchmarking.pair import fingerprint
+from kernelagent.optimization import reduction
 from kernelagent.optimization.rules import parse_entry
 
 CONFIG = dict(backend="triton", generator=1, block=256, enable_fp_fusion=False,
@@ -29,13 +30,15 @@ def lower(source, entry, graph, *, config=CURRENT):
                                   ast.comprehension, ast.Try, ast.With, ast.Match, ast.NamedExpr, ast.Lambda))
                    for n in ast.walk(fn))):
         raise ValueError("only a straight-line tensor entry with explicit arguments is supported")
+    row = config == reduction.CONFIG
+    extra = reduction.UNARY | {"mean", "sum", "square", "pow", "dtype"} if row else set()
     locals_ = set(names) | {n.id for n in ast.walk(fn) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)}
     for node in ast.walk(fn):
         if isinstance(node, ast.Name) and node.id not in locals_ | {"torch", "F"}:
             raise ValueError(f"external dependency at line {node.lineno}")
         if isinstance(node, ast.stmt) and not isinstance(node, (ast.FunctionDef, ast.Assign, ast.Return, ast.Expr)):
             raise ValueError(f"unresolved statement at line {node.lineno}")
-        if isinstance(node, ast.Attribute) and node.attr not in UNARY | BINARY.keys() | {
+        if isinstance(node, ast.Attribute) and node.attr not in UNARY | extra | BINARY.keys() | {
                 "float", "half", "to", "float16", "float32", "nn", "functional"}:
             raise ValueError(f"unsupported attribute at line {node.lineno}: {node.attr}")
         if isinstance(node, ast.keyword) and node.arg in (None, "out", "inplace"):
@@ -50,7 +53,7 @@ def lower(source, entry, graph, *, config=CURRENT):
     if not 0 < math.prod(first["shape"]) < 2**31:
         raise ValueError("requires a nonempty, int32-indexable tensor")
     for key, meta in values.items():
-        if meta["shape"] != first["shape"]:
+        if not row and meta["shape"] != first["shape"]:
             raise ValueError(f"{key}: broadcasting or shape change")
         if not meta["contiguous"] or meta["storage"] != key:
             raise ValueError(f"{key}: non-contiguous or shared storage")
@@ -63,16 +66,20 @@ def lower(source, entry, graph, *, config=CURRENT):
     for node in graph["nodes"]:
         namespace, _, signature = node["operator"].partition(".")
         op, _, overload = signature.partition(".")
-        if namespace != "aten" or overload not in {"Tensor", "Scalar", "default"}:
-            raise ValueError(f"unsupported overload: {node['operator']}")
-        args, kwargs = node["arguments"]
-        cast = op == "_to_copy"
-        if (op not in UNARY and op not in BINARY or node["random"] or len(node["outputs"]) != 1
-                or len(args) != (2 if op in BINARY else 1)):
+        args, keywords = node["arguments"]
+        kwargs = dict(keywords["dict"])
+        if node["random"] or len(node["outputs"]) != 1:
             raise ValueError(f"{node['id']}: unsupported {node['operator']}")
         out, = node["outputs"]
         dtype = values[out]["dtype"]
-        if dict(kwargs["dict"]) != ({"dtype": dtype} if cast else {}):
+        if row and op in ("pow", "mean", "sum"):
+            op, args = reduction.normalize(node, args, kwargs, dtype)
+        elif namespace != "aten" or overload not in {"Tensor", "Scalar", "default"}:
+            raise ValueError(f"unsupported overload: {node['operator']}")
+        elif (op not in UNARY and op not in BINARY and not (row and op in reduction.UNARY)
+              or len(args) != (2 if op in BINARY else 1)):
+            raise ValueError(f"{node['id']}: unsupported {node['operator']}")
+        elif kwargs != ({"dtype": dtype} if op == "_to_copy" else {}):
             raise ValueError(f"{node['id']}: non-default argument semantics")
         operands = []
         for x in args:
@@ -87,11 +94,14 @@ def lower(source, entry, graph, *, config=CURRENT):
     if len(steps) < 2 or graph["returns"] != {"ref": graph["nodes"][-1]["outputs"][0]}:
         raise ValueError("requires a chain ending in one fresh tensor")
     return dict(entry=entry, arguments=names, dtypes=[TYPES[values[k]["dtype"]] for k in inputs],
-                steps=steps, config=config)
+                steps=steps, config=config, **(reduction.layout(graph, inputs, steps) if row else {}))
 
 
 def expression(op, operands):
     x, *rest = map(str, operands)
+    if op in ("sum", "mean"):
+        total = f"tl.sum(tl.where(mask, {x}, 0.0), axis=0)"
+        return total if op == "sum" else f"tl.div_rn({total}, width * 1.0)"
     if op == "div":
         return f"tl.div_rn({x}, {rest[0]})"
     if op in BINARY:
@@ -99,11 +109,14 @@ def expression(op, operands):
     sigmoid = f"tl.div_rn(1.0, 1.0 + libdevice.exp(-{x}))"
     return {"neg": f"-{x}", "abs": f"tl.abs({x})", "relu": f"tl.where({x} < 0.0, 0.0, {x})",
             "exp": f"libdevice.exp({x})", "sigmoid": sigmoid, "silu": f"{x} * {sigmoid}",
-            "_to_copy": x}[op]
+            "sqrt": f"tl.sqrt_rn({x})", "rsqrt": f"tl.rsqrt({x})",
+            "reciprocal": f"tl.div_rn(1.0, {x})", "_to_copy": x}[op]
 
 
 def program_key(plan):
     key = fingerprint(plan)[:16]
+    if plan["config"] == reduction.CONFIG:
+        return key + f"_r{plan['anchor']}"
     if plan["config"]["generator"] >= 3:
         block = plan["config"]["block"]
         if type(block) is not int or block not in BLOCKS:
@@ -120,18 +133,28 @@ def emit(plan):
     params = ", ".join(plan["arguments"])
     types = ", ".join(f"torch.{d}" for d in plan["dtypes"])
     symbol = "_ka_" + program_key(plan)
-    body = [f"    v{i} = tl.load(p{i} + idx, mask, other=0.).to(tl.float32)" for i in range(count)]
+    body = []
+    for i, scope in enumerate(plan.get("scopes", ["element"] * count)[:count]):
+        load = {"element": "idx, mask, other=0.", "row": "row",
+                "feature": "col, mask, other=0.", "feature2": "col, mask, other=0."}[scope]
+        body.append(f"    v{i} = tl.load(p{i} + {load}).to(tl.float32)")
     for i, (op, operands, dtype) in enumerate(plan["steps"], count):
         value = expression(op, operands)
         if dtype == "float16":
             value = f"({value}).to(tl.float16).to(tl.float32)"
         body.append(f"    v{i} = {value}")
-    body.append(f"    tl.store(out + idx, v{i}, mask)")
+    if "anchor" in plan and plan["scopes"][-1] == "row":
+        body.append(f"    tl.store(out + row, v{i})")
+    else:
+        body.append(f"    tl.store(out + idx, v{i}, mask)")
     operations = "\n".join(body)
     entry = plan["entry"]
     if entry == symbol:
         raise ValueError("entry conflicts with its kernel symbol")
-    body = f'''
+    if "anchor" in plan:
+        body = reduction.body(plan, symbol, pointers, types, operations)
+    else:
+        body = f'''
 
 @triton.jit
 def {symbol}({pointers}, out, n, BLOCK: tl.constexpr):
@@ -181,10 +204,14 @@ def _launch(*xs):
 
 def fusion_candidate(source, plan, visible, original):
     version = plan["compiler"]["version"]
-    config = SCHEDULED if version >= 7 else CURRENT if version >= 6 else CONFIG
-    program = lower(source, plan["entry"], visible[0]["graph"], config=config)
+    graph = visible[0]["graph"]
+    if version >= 11 and any(n["operator"] in reduction.REDUCTIONS for n in graph["nodes"]):
+        config = reduction.CONFIG
+    else:
+        config = SCHEDULED if version >= 7 else CURRENT if version >= 6 else CONFIG
+    program = lower(source, plan["entry"], graph, config=config)
     if version >= 7:
-        original = dict(original, elements=math.prod(visible[0]["graph"]["values"]["i0"]["shape"]))
+        original = dict(original, elements=math.prod(graph["values"][f"i{program.get('anchor', 0)}"]["shape"]))
     if version == 7:  # Archived contract 12 included descriptive fields in the catalog hash.
         original["test"] = dict(intermediates=len(program["steps"])-1, target_kernels=1,
                                 require="correct dispatch, stable paired full-entry gain beyond A/A and amortization",
@@ -195,14 +222,19 @@ def fusion_candidate(source, plan, visible, original):
 def configured(original, program):
     digest = hashlib.sha256(emit(program).encode()).hexdigest()
     return dict(original, id="triton-" + program_key(program), origin="graph_generation",
-                implementation="triton", strategy="pointwise_fusion", program=program,
+                implementation="triton", strategy="row_fusion" if "anchor" in program else "pointwise_fusion",
+                program=program,
                 source_sha256=digest, direct_inputs=False,
                 hypothesis="Fuse the visible chain into one launch without intermediate tensor stores",
-                risk="Preserve each cast, output layout, pointwise rounding and independent storage")
+                risk=("Preserve broadcast, cast boundaries and output layout; verify FP32 reduction order"
+                      if "anchor" in program else
+                      "Preserve each cast, output layout, pointwise rounding and independent storage"))
 
 
 def revise(parent, block):
     program = parent["program"]
+    if "anchor" in program:
+        raise ValueError("row blocks are bound to the runtime width")
     if block == program["config"]["block"]:
         raise ValueError("duplicate kernel configuration")
     revised = configured(parent, dict(program, config=dict(program["config"], block=block)))

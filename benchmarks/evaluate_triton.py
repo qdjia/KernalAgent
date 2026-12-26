@@ -80,12 +80,21 @@ CONTRASTS = (("eager", "inductor"), ("eager", "triton"), ("inductor", "triton"))
 def control_spec(plan, summary):
     case = summary["inputs"]["scenarios"][0]
     trial = next(iter(summary["attempts"]), None)
-    return dict(version=2, study=fingerprint([TIMING, BUDGET, CONTRASTS, PUBLIC["gate"]]),
+    kernel = engine.symbol(trial["candidate_id"]) if trial else None
+    row = kernel and engine.row_anchor(kernel) is not None
+    if row:
+        study = [TIMING, CONTRASTS, summary["limits"], plan["source_sha256"]]
+        item = next(i for i in summary["selection"]["eligible"] if i["id"] == trial["candidate_id"])
+        config = item["program"]["config"]
+    else:
+        study = [TIMING, BUDGET, CONTRASTS, PUBLIC["gate"]]
+        config = plan["compiler"]["config"]
+    return dict(version=3 if row else 2, study=fingerprint(study),
                 run_id=plan["run_id"], plan=fingerprint(plan), original=plan["source_sha256"],
                 scenario=case, inputs=plan["input_digests"]["visible"], timing=TIMING,
-                inductor=engine.CONFIG, triton=plan["compiler"]["config"],
+                inductor=engine.CONFIG, triton=config,
                 candidate=trial["candidate_sha256"] if trial else None,
-                symbol=engine.symbol(trial["candidate_id"]) if trial else None)
+                symbol=kernel)
 
 
 def binding_for(spec, checks, left, right):
@@ -274,8 +283,8 @@ def replay(root, tasks):
         tasks = {k:v for k,v in tasks.items() if k not in ("control_version", "contract")}
     elif "contract" not in frozen:
         tasks = {k:v for k,v in tasks.items() if k != "contract"}
-    elif frozen["contract"] == 14:
-        tasks = dict(tasks, contract=14)
+    elif frozen["contract"] in (14, 15):
+        tasks = dict(tasks, contract=frozen["contract"])
     if tasks != frozen:
         raise ValueError("suite definition changed")
     control = load_object(root / "control.json")
@@ -357,7 +366,7 @@ if __name__ == "__main__":
     parser.add_argument("--replay", action="store_true")
     parser.add_argument("--audit", action="store_true", help="gate and two unseen pointwise entries")
     args = parser.parse_args()
-    tasks = dict(cases=dict(suite(args.audit)), contract=15, control_version=2, budget=BUDGET, control="gate visible, all three direct paired contrasts")
+    tasks = dict(cases=dict(suite(args.audit)), contract=16, control_version=2, budget=BUDGET, control="gate visible, all three direct paired contrasts")
     if not args.replay:
         collect(args.root, tasks)
     replay(args.root, tasks)

@@ -16,7 +16,8 @@ from kernelagent.agent.feedback import schedule_revision
 from kernelagent.benchmarking.costs import research_break_even
 from kernelagent.benchmarking.pair import fingerprint
 from kernelagent.evidence.verify import verify_cost_scope
-from kernelagent.optimization.fusion import SCHEDULED, configured, emit, lower, revise
+from kernelagent.optimization.reduction import verify_specializations
+from kernelagent.optimization.fusion import SCHEDULED, configured, emit, fusion_candidate, lower, revise
 from kernelagent.runtime import inductor as engine
 from kernelagent.runtime.trials import calibrate_timing
 
@@ -166,6 +167,55 @@ class LoweringTests(unittest.TestCase):
         for block in (256, 256.0, 0, 384, 1024):
             with self.subTest(block=block), self.assertRaises(ValueError):
                 revise(base, block)
+
+    def test_last_axis_contract_and_public_schedule(self):
+        source = "def op(x, r): return x.mean(-1, True) + x"
+        graph = self.graph
+        for k, v in graph["values"].items():
+            v["shape"] = [3, 1 if k in ("n1.0", "i1") else 513]
+            v["stride"] = [v["shape"][1], 1]
+        reduce, add = graph["nodes"]
+        reduce.update(operator="aten.mean.dim", arguments=[[{"ref":"i0"}, {"list":[-1]}, True], {"dict":[]}])
+        add.update(operator="aten.add.Tensor", arguments=[[{"ref":"n1.0"}, {"ref":"i0"}], {"dict":[]}])
+        policy = engine.policy("triton", 100000, 2, version=11, kernel_search="feedback")
+        plan = dict(entry="op", compiler=policy, limits=dict(pairs_per_candidate=18, max_candidates=2),
+                    contract=16, sm_count=24, input_digests={"final": "private"})
+        profile = dict(graph=graph, rows=[], repeats=1)
+        item = fusion_candidate(source, plan, [profile], dict(top_hotspots=[]))
+        self.assertEqual(item["strategy"], "row_fusion")
+        payload = hypotheses.request(source, "goal", profile, [item], 36, plan, [], [])
+        self.assertNotIn("private", json.dumps(payload))
+        action = payload["actions"][item["id"]]
+        self.assertEqual((action["grid"], action["width"], action["block"]), (3, 513, 1024))
+        self.assertIsNone(hypotheses.call_reason([item], [], plan))
+        revision = schedule_revision(item, dict(id="obs", outcome="passed"), policy, plan["limits"], [], 27)
+        self.assertEqual((revision["grid"], revision["next_block"]), (3, None))
+        with self.assertRaises(ValueError):
+            revise(item, 128)
+        with self.assertRaises(ValueError):
+            fusion_candidate(source, dict(plan, compiler=dict(policy, version=10)), [profile], {})
+        settings = dict(scenarios=[dict(name="visible", args=[dict(shape=[3, n], dtype="float32") for n in (513, 1)])],
+                        final=dict(name="final", args=[dict(shape=[5, n], dtype="float32") for n in (128, 1)]))
+        checks = dict(visible=dict(execution=dict(binary="a", block=1024)),
+                      final=dict(execution=dict(binary="b", block=128)))
+        verify_specializations(item["program"], settings, checks)
+        checks["final"]["execution"]["binary"] = "a"
+        with self.assertRaisesRegex(ValueError, "constexpr"):
+            verify_specializations(item["program"], settings, checks)
+        settings["final"]["args"][1]["shape"] = [128]
+        with self.assertRaisesRegex(ValueError, "input roles"):
+            verify_specializations(item["program"], settings, checks)
+        for axis, keep in (([0], True), ([0, 1], True), ([-1], False)):
+            with self.subTest(axis=axis, keep=keep), self.assertRaises(ValueError):
+                reduce["arguments"][0][1:] = [{"list":axis}, keep]
+                fusion_candidate(source, plan, [profile], {})
+        reduce["arguments"][0][1:] = [{"list":[1]}, True]
+        for change in (dict(shape=[3, 4097]), dict(shape=[3, 512]), dict(contiguous=False),
+                       dict(storage="i1"), dict(dtype="torch.bfloat16")):
+            bad = deepcopy(graph)
+            bad["values"]["i0"].update(change)
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                fusion_candidate(source, plan, [dict(graph=bad)], {})
 
     def test_feedback_changes_action_with_identical_plan(self):
         parent = dict(id="first", program=dict(config=SCHEDULED), elements=32001)

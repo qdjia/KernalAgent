@@ -42,7 +42,8 @@ def call_reason(options, history, plan):
         return "short_horizon"
     item = options[0]
     if config["kernel_search"] == "feedback" and item.get("implementation") == "triton":
-        if item["elements"] <= (plan["sm_count"] - 1) * item["program"]["config"]["block"]:
+        program = item["program"]
+        if "anchor" not in program and item["elements"] <= (plan["sm_count"] - 1) * program["config"]["block"]:
             return "grid_tradeoff"
 
 
@@ -75,7 +76,12 @@ def request(source, goal, profile, options, budget, plan, history, decisions):
             facts[key] = {k: op[k] for k in ("line", "operator", "cuda_us")}
             refs.append(key)
         actions[item["id"]] = dict(path=kind, strategy=item["strategy"], hypotheses=EFFECTS[kind], ops=refs)
-        if guided and kind in ("triton", "revision"):
+        if item["strategy"] == "row_fusion":
+            program = item["program"]
+            actions[item["id"]].update(**program["visible"], axis=program["axis"], scopes=program["scopes"],
+                                        steps=program["steps"], precision=program["config"]["precision"],
+                                        target_kernels=1, elements=item["elements"])
+        elif guided and kind in ("triton", "revision"):
             block = item["program"]["config"]["block"]
             n = item["elements"]
             actions[item["id"]].update(elements=n, block=block, grid=(n + block - 1)//block)
@@ -104,7 +110,7 @@ def request(source, goal, profile, options, budget, plan, history, decisions):
                           latency_assessment={"候选更快": "supported", "候选更慢": "refuted"}.get(verdict, "inconclusive"))
             if "block" in info:
                 n = previous["elements"]
-                result.update(elements=n, grid=(n + info["block"] - 1) // info["block"])
+                result.update(elements=n, grid=info.get("grid", (n + info["block"] - 1) // info["block"]))
     return dict(goal=goal[:500], source=source[:4000], remaining_pairs=budget, **extra,
                 expected_calls=plan["compiler"]["expected_calls"], layouts=layouts, nodes=nodes,
                 profile_repeats=profile["repeats"], observed_kernels=observed,
